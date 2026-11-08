@@ -154,7 +154,7 @@ class _ConfigPersistenceMixin:
 
             ek = config.get("engine_kwargs") or {}
             self.opencv_stitcher_mode_combo.setCurrentIndex(
-                max(0, self.opencv_stitcher_mode_combo.findData(ek.get("stitcher_mode", 0)))
+                max(0, self.opencv_stitcher_mode_combo.findData(ek.get("stitcher_mode", 1)))
             )
             self.opencv_registration_resol_spin.setValue(ek.get("registration_resol", 0.6))
 

@@ -167,9 +167,12 @@ class _UIConfigMixin:
         self.opencv_stitcher_mode_combo = QComboBox()
         self.opencv_stitcher_mode_combo.addItem("0 — Panorama", 0)
         self.opencv_stitcher_mode_combo.addItem("1 — SCANS", 1)
+        # SCANS by default: Panorama misfits flat pans (a 21-frame pan asked
+        # for a 198 GB canvas, 2026-11-08).
+        self.opencv_stitcher_mode_combo.setCurrentIndex(1)
         self.opencv_stitcher_mode_combo.setToolTip(
-            "Panorama: rotating-camera/perspective transform.\n"
-            "SCANS: affine/flat — small pan shots, near-duplicate frames."
+            "SCANS (default): affine/flat — pans, scrolls, near-duplicate frames.\n"
+            "Panorama: rotating-camera/perspective transform."
         )
         opencv_layout.addRow("Stitcher mode:", self.opencv_stitcher_mode_combo)
         self.opencv_registration_resol_spin = QDoubleSpinBox()

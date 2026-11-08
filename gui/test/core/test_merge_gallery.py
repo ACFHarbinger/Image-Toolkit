@@ -97,3 +97,12 @@ def test_ctrl_d_clears_gallery_selection(q_app, tmp_path):
     tab.select_all_items()
     assert len(tab.selected_files) == 6
     tab.close()
+
+
+def test_opencv_mode_defaults_to_scans(q_app):
+    tab = MergeTab()
+    assert tab.opencv_stitcher_mode_combo.currentData() == 1
+    tab.opencv_stitcher_mode_combo.setCurrentIndex(0)
+    tab.set_config({"engine": "opencv", "engine_kwargs": {}})
+    assert tab.opencv_stitcher_mode_combo.currentData() == 1
+    tab.close()
