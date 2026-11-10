@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Sampler resize, for GIFs and stills, goes through one backend registry. `.gif` inputs keep a shared palette and ordered dither, and `gif_upscale.weights_policy` (`on_demand`, `prefetch_all`, `offline`) controls weight downloads. Licenses are recorded and do not block a backend. Classical backends cover deringed Lanczos, Catmull-Rom, bicubic-sharper, EWA/Jinc, FSR1, edge-directed interpolation, guided detail, Scale2x/3x, EPX, xBRZ, hqx, integer nearest, area, linear-light, SSIM downscale, and Anime4K. Real-ESRGAN anime-6B is registered through the existing wrapper. The Python Sampler lists the same algorithms.
 - Sampler upscales and downscales a GIF by resizing every frame when the selected file ends in `.gif`, keeping each frame's duration and the loop count. Any other extension stays on the still-image resize path.
 
+### Changed
+
+- The Extractor's Snapshot button works as soon as a video is loaded. It opens the frame picker at the current playback position instead of requiring a range Start first.
+
 ### Fixed
 
 - Parallel queue extraction of frame ranges from the same video names every frame with its own timestamp. Workers shared temporary file names in the output folder, so one could rename another's frames or leave a range empty. Each extraction now writes to its own temporary folder.
