@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Parallel queue extraction of frame ranges from the same video names every frame with its own timestamp. Workers shared temporary file names in the output folder, so one could rename another's frames or leave a range empty. Each extraction now writes to its own temporary folder.
 - The Merge tab's OpenCV stitcher defaults to SCANS mode, which fits pans and scrolls of flat frames. Saved configs keep the mode they were saved with.
 - The OpenCV stitcher estimates the panorama canvas before compositing and stops with a clear error when it won't fit in free memory, instead of failing on a huge allocation. Panorama mode on flat pans asked for 198 GB; the error points to SCANS mode.
 - Ctrl+D in the Merge gallery deselects all images, clearing their highlights and removing them from the canvas and queue. Ctrl+A also goes through the gallery selection.
