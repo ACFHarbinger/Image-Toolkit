@@ -61,6 +61,7 @@ class VideoExtractorSubTabHostProtocol(AbstractClassSingleGalleryHostProtocol, P
     _slider_scrubbing: bool
     _storyboard_builder: Optional[StoryboardBuilder]
     _storyboard_meta: Optional[StoryboardMeta]
+    _storyboard_video_path: Optional[str]
     _storyboard_pages: List[QPixmap]
     _subtabs: QTabWidget
     _video_item: Optional[QGraphicsVideoItem]

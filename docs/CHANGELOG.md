@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- The Extractor's drag-scrub preview always shows frames from the open video. A storyboard build cancelled by switching videos could still deliver its frames, so one episode previewed another's.
 - Clicking blank space in the Merge gallery no longer deselects every image picked for the merge. Other galleries still clear on a blank click.
 - Parallel queue extraction of frame ranges from the same video names every frame with its own timestamp. Workers shared temporary file names in the output folder, so one could rename another's frames or leave a range empty. Each extraction now writes to its own temporary folder.
 - The Merge tab's OpenCV stitcher defaults to SCANS mode, which fits pans and scrolls of flat frames. Saved configs keep the mode they were saved with.

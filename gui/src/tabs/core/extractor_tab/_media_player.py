@@ -525,6 +525,7 @@ class ExtractorMediaPlayerController(TabBoundController):
             self._storyboard_builder = None
         self._storyboard_pages: List[QPixmap] = []
         self._storyboard_meta = None
+        self._storyboard_video_path = None
         self._hide_scrub_popup()
         self.storyboard_progress_bar.hide()
 
@@ -541,11 +542,16 @@ class ExtractorMediaPlayerController(TabBoundController):
         if duration_ms <= 0:
             return
 
-        self._storyboard_builder = StoryboardBuilder(self.video_path, duration_ms, self.tab)
-        self._storyboard_builder.finished.connect(self._on_storyboard_ready)
-        self._storyboard_builder.error.connect(self._on_storyboard_failed_err)
-        self._storyboard_builder.progress_changed.connect(self._on_storyboard_progress)
-        builder = self._storyboard_builder
+        builder = StoryboardBuilder(self.video_path, duration_ms, self.tab)
+        self._storyboard_builder = builder
+        # Results are tied to their builder: a build cancelled by a video
+        # switch can still deliver a queued result, which must not replace
+        # the new video's storyboard (or clear its builder).
+        builder.finished.connect(lambda meta, b=builder: self._on_builder_finished(b, meta))
+        builder.error.connect(lambda err, b=builder: self._on_builder_failed(b, err))
+        builder.progress_changed.connect(
+            lambda e, d, b=builder: b is self._storyboard_builder and self._on_storyboard_progress(e, d)
+        )
         self._storyboard_builder.finished.connect(lambda _r=None: builder.deleteLater())
         self.storyboard_progress_bar.setValue(0)
         self.storyboard_progress_bar.show()
@@ -556,6 +562,14 @@ class ExtractorMediaPlayerController(TabBoundController):
             return
         meta_path = storyboard_meta_path_for(self.video_path)
         self._on_storyboard_ready(str(meta_path))
+
+    def _on_builder_finished(self: "VideoExtractorSubTabHostProtocol", builder, meta_path):
+        if builder is self._storyboard_builder:
+            self._on_storyboard_ready(meta_path)
+
+    def _on_builder_failed(self: "VideoExtractorSubTabHostProtocol", builder, err: object):
+        if builder is self._storyboard_builder:
+            self._on_storyboard_failed(str(err))
 
     @Slot(int, int)
     def _on_storyboard_progress(self: "VideoExtractorSubTabHostProtocol", elapsed_ms: int, duration_ms: int):
@@ -569,6 +583,9 @@ class ExtractorMediaPlayerController(TabBoundController):
             return
         self.storyboard_progress_bar.hide()
         try:
+            # Only the open video's storyboard (cache dirs are per path).
+            if not self.video_path or Path(meta_path) != storyboard_meta_path_for(self.video_path):
+                return
             meta = StoryboardMeta.load(Path(meta_path))
         except (OSError, ValueError, TypeError):
             return
@@ -586,10 +603,8 @@ class ExtractorMediaPlayerController(TabBoundController):
 
         self._storyboard_pages = pages
         self._storyboard_meta = meta
+        self._storyboard_video_path = self.video_path
         self._storyboard_builder = None
-
-    def _on_storyboard_failed_err(self: "VideoExtractorSubTabHostProtocol", err: object):
-        self._on_storyboard_failed(str(err))
 
     @Slot(str)
     def _on_storyboard_failed(self: "VideoExtractorSubTabHostProtocol", message: str):
@@ -644,7 +659,11 @@ class ExtractorMediaPlayerController(TabBoundController):
         self.slider.blockSignals(False)
         cast(QLabel, self.lbl_current_time).setText(self._format_time(position_ms)) # pyrefly: ignore [missing-attribute]
 
-        if self._storyboard_pages and self._storyboard_meta is not None:
+        if (
+            self._storyboard_pages
+            and self._storyboard_meta is not None
+            and getattr(self, "_storyboard_video_path", None) == self.video_path
+        ):
             page_index, x, y, w, h = self._storyboard_meta.tile_location_for(position_ms)
             if 0 <= page_index < len(self._storyboard_pages):
                 self._ensure_scrub_popup().show_at(
