@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from ....components import ScrollVideoExportDialog
 from ....helpers import MergeWorker, ScrollVideoExportWorker
+from ....utils.save_as_path import suggested_save_as_path
 from ....windows import ImagePreviewWindow
 
 logger = logging.getLogger(__name__)
@@ -236,9 +237,17 @@ class _MergeExecutionMixin:
 
         elif clicked in (save_as_btn, save_add_btn):
             # "Save As…" / "Save and Add to Canvas" — always opens a file-chooser.
-            filter_str = "GIF (*.gif)" if result_path.lower().endswith(".gif") else "PNG (*.png)"
-            start_dir = self.last_output_dir if self.last_output_dir else self.last_browsed_scan_dir
-            out, _ = QFileDialog.getSaveFileName(self, "Save Merged Image As…", start_dir, filter_str)
+            is_gif = result_path.lower().endswith(".gif")
+            filter_str = "GIF (*.gif)" if is_gif else "PNG (*.png)"
+            ext = ".gif" if is_gif else ".png"
+            fallback_dir = self.last_output_dir if self.last_output_dir else self.last_browsed_scan_dir
+            start_path = suggested_save_as_path(
+                self.output_filename_input.text(),
+                extension=ext,
+                output_dir=self.output_dir,
+                fallback_dir=fallback_dir,
+            )
+            out, _ = QFileDialog.getSaveFileName(self, "Save Merged Image As…", start_path, filter_str)
             if out:
                 try:
                     shutil.move(result_path, out)
