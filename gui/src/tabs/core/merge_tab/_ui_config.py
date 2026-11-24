@@ -74,6 +74,14 @@ class _UIConfigMixin:
             "merged_image (Extension added automatically)"
         )
         output_layout.addRow("Filename:", self.output_filename_input)
+
+        self.output_filename_counter_checkbox = QCheckBox("Append a counter suffix")
+        self.output_filename_counter_checkbox.setChecked(False)
+        self.output_filename_counter_checkbox.setToolTip(
+            "Save as name1, name2, … using the lowest number not already "
+            "present in the output folder (for example panorama6.png if 1–5 and 7–12 exist)."
+        )
+        output_layout.addRow("", self.output_filename_counter_checkbox)
         content_layout.addWidget(output_group)
 
     def _build_merge_settings_section(self, content_layout) -> None:
