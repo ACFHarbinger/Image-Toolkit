@@ -34,6 +34,9 @@ class _ConfigPersistenceMixin:
             "canvas_height": self.canvas_h_spin.value(),
             "canvas_background": self.canvas_bg_combo.currentText().lower(),
             "output_path": output_path,
+            "output_directory": self.output_directory_path.text().strip(),
+            "output_filename": self.output_filename_input.text().strip(),
+            "output_filename_counter": self.output_filename_counter_checkbox.isChecked(),
             "input_formats": [
                 f.strip().lstrip(".") for f in SUPPORTED_IMG_FORMATS if f.strip()
             ],
@@ -93,6 +96,7 @@ class _ConfigPersistenceMixin:
             "scan_directory": "",
             "output_directory": "",
             "output_filename": "",
+            "output_filename_counter": False,
             "align_mode": "Default (Top/Center)",
             "canvas_width": 1920,
             "canvas_height": 1080,
@@ -142,6 +146,8 @@ class _ConfigPersistenceMixin:
             out_fname = config.get("output_filename")
             if out_fname:
                 self.output_filename_input.setText(out_fname)
+
+            self.output_filename_counter_checkbox.setChecked(bool(config.get("output_filename_counter", False)))
 
             engine = config.get("engine")
             if engine is None:

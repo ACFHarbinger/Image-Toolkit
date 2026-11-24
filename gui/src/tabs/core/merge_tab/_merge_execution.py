@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from ....components import ScrollVideoExportDialog
 from ....helpers import MergeWorker, ScrollVideoExportWorker
-from ....utils.save_as_path import suggested_save_as_path
+from ....utils.save_as_path import next_available_counter_path, suggested_save_as_path
 from ....windows import ImagePreviewWindow
 
 logger = logging.getLogger(__name__)
@@ -103,11 +103,15 @@ class _MergeExecutionMixin:
         self.pending_save_path = None
         if self.output_dir and os.path.isdir(self.output_dir):
             filename = self.output_filename_input.text().strip()
+            user_filename = bool(filename)
             if not filename:
                 filename = next(tempfile._get_candidate_names())  # pyrefly: ignore [missing-attribute]
             if not filename.lower().endswith(ext):
                 filename += ext
-            self.pending_save_path = os.path.join(self.output_dir, filename)
+            if user_filename and self.output_filename_counter_checkbox.isChecked():
+                self.pending_save_path = next_available_counter_path(self.output_dir, filename, extension=ext)
+            else:
+                self.pending_save_path = os.path.join(self.output_dir, filename)
 
         merge_config = self.collect(self.temp_file_path)
 
@@ -246,6 +250,7 @@ class _MergeExecutionMixin:
                 extension=ext,
                 output_dir=self.output_dir,
                 fallback_dir=fallback_dir,
+                use_counter=self.output_filename_counter_checkbox.isChecked(),
             )
             out, _ = QFileDialog.getSaveFileName(self, "Save Merged Image As…", start_path, filter_str)
             if out:
