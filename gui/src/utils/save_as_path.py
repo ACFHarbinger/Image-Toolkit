@@ -56,11 +56,15 @@ def next_available_counter_path(
     An empty filename yields the directory (or ``""``) with no counter.
 
     If *filename* already ends in a trailing integer (a previous Save As
-    prefill or a persisted ``panorama19`` / ``panorama1``), that suffix is
-    peeled when ``prefix1.ext`` exists in the directory, so the series
-    continues as ``panorama20`` rather than ``panorama191`` or
-    ``panorama110``. A stem like ``img2024`` is kept as the base unless
-    ``img1.ext`` already exists, so the first counted name is ``img20241``.
+    prefill, a persisted name, or the name the tab is already showing),
+    that suffix is kept as-is when it is the lowest free counter for the
+    prefix — so ``panorama1`` in an empty directory stays ``panorama1.png``
+    instead of becoming ``panorama11.png``. If the suffix is already taken,
+    it is peeled when ``prefix1.ext`` exists, so a series continues as
+    ``panorama20`` rather than ``panorama191`` or ``panorama110``. A stem
+    like ``img2024`` is kept as the base unless ``img1.ext`` already exists
+    (or the stem is already the next free name), so the first counted name
+    is ``img20241``.
     """
     if not os.path.basename((filename or "").strip()):
         return (directory or "").strip()
@@ -69,14 +73,19 @@ def next_available_counter_path(
         path = (directory or "").strip()
         return os.path.join(path, ext) if path else ext
 
+    prefix, trailing = _split_trailing_counter(base)
+    # The tab may already be showing the resolved name (panorama1.png).
+    # If that name is still the next free counter, do not append again.
+    if (
+        prefix is not None
+        and trailing is not None
+        and trailing == _lowest_free(_taken_counters(directory, prefix, ext))
+    ):
+        return _counted_path(directory, f"{base}{ext}")
+
     base = _series_base(directory, base, ext)
-    taken = _taken_counters(directory, base, ext)
-    n = 1
-    while n in taken:
-        n += 1
-    counted = f"{base}{n}{ext}"
-    path = (directory or "").strip()
-    return os.path.join(path, counted) if path else counted
+    n = _lowest_free(_taken_counters(directory, base, ext))
+    return _counted_path(directory, f"{base}{n}{ext}")
 
 
 def _resolve_base_and_ext(filename: str, extension: str = "") -> tuple[str, str]:
@@ -92,18 +101,36 @@ def _resolve_base_and_ext(filename: str, extension: str = "") -> tuple[str, str]
     return found_base, found_ext
 
 
+def _split_trailing_counter(stem: str) -> tuple[str, int] | tuple[None, None]:
+    match = re.fullmatch(r"(.*?)(\d+)", stem)
+    if not match or not match.group(1):
+        return None, None
+    return match.group(1), int(match.group(2))
+
+
+def _lowest_free(taken: set[int]) -> int:
+    n = 1
+    while n in taken:
+        n += 1
+    return n
+
+
+def _counted_path(directory: str | None, name: str) -> str:
+    path = (directory or "").strip()
+    return os.path.join(path, name) if path else name
+
+
 def _series_base(directory: str | None, stem: str, ext: str) -> str:
     """Peel a trailing counter from *stem* when it already belongs to a series.
 
     ``prefix1.ext`` is the signal that *prefix* is an in-use counter series
     started at 1, which is how this helper always names the first file.
     Without that file, a stem that merely ends in digits (``img2024``,
-    ``v2``) is left intact.
+    ``v2``) is left intact unless it is already the next free name.
     """
-    match = re.fullmatch(r"(.*?)(\d+)", stem)
-    if not match or not match.group(1):
+    prefix, _trailing = _split_trailing_counter(stem)
+    if prefix is None:
         return stem
-    prefix = match.group(1)
     if 1 in _taken_counters(directory, prefix, ext):
         return prefix
     return stem

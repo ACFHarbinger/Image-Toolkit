@@ -216,3 +216,29 @@ class TestNextAvailableCounterPath:
             use_counter=True,
         )
         assert got == str(tmp_path / "merged_image20.png")
+
+    def test_empty_dir_keeps_a_name_that_is_already_the_next_counter(self, tmp_path):
+        # Bug: the tab shows panorama1.png (field prefilled / resolved name)
+        # but a second pass treated "panorama1" as the base and wrote panorama11.png.
+        for field in ("panorama1", "panorama1.png"):
+            got = next_available_counter_path(str(tmp_path), field, extension=".png")
+            assert got == str(tmp_path / "panorama1.png"), field
+
+    def test_empty_dir_still_appends_one_to_a_non_numbered_name(self, tmp_path):
+        got = next_available_counter_path(str(tmp_path), "panorama", extension=".png")
+        assert got == str(tmp_path / "panorama1.png")
+
+    def test_existing_series_from_a_numbered_or_plain_field_uses_the_next_free(self, tmp_path):
+        _touch(tmp_path, "panorama1.png", "panorama2.png")
+        for field in ("panorama", "panorama1", "panorama2", "panorama2.png"):
+            got = next_available_counter_path(str(tmp_path), field, extension=".png")
+            assert got == str(tmp_path / "panorama3.png"), field
+
+    def test_suggested_save_as_path_does_not_double_append_in_an_empty_dir(self, tmp_path):
+        got = suggested_save_as_path(
+            "panorama1",
+            extension=".png",
+            output_dir=str(tmp_path),
+            use_counter=True,
+        )
+        assert got == str(tmp_path / "panorama1.png")
