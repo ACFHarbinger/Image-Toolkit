@@ -170,3 +170,49 @@ class TestNextAvailableCounterPath:
         _touch(tmp_path, "merged_image1.png")
         got = suggested_save_as_path("", extension=".png", output_dir=str(tmp_path), use_counter=True)
         assert got == str(tmp_path)
+
+    def test_peels_a_prefilled_counter_so_nineteen_becomes_twenty(self, tmp_path):
+        # Bug: field still held "panorama1" (Save As prefill / persisted name),
+        # so panorama11–19 were read as counters 1–9 and the next name was
+        # panorama110.
+        _touch(tmp_path, *[f"panorama{i}.png" for i in range(1, 20)])
+        for field in ("panorama", "panorama1", "panorama19", "panorama19.png"):
+            got = next_available_counter_path(str(tmp_path), field, extension=".png")
+            assert got == str(tmp_path / "panorama20.png"), field
+
+    def test_peels_a_prefilled_counter_so_ninety_nine_becomes_one_hundred(self, tmp_path):
+        _touch(tmp_path, *[f"panorama{i}.png" for i in range(1, 100)])
+        for field in ("panorama", "panorama1", "panorama99", "panorama99.png"):
+            got = next_available_counter_path(str(tmp_path), field, extension=".png")
+            assert got == str(tmp_path / "panorama100.png"), field
+
+    def test_prefilled_name_still_fills_a_gap(self, tmp_path):
+        _touch(tmp_path, *[f"panorama{i}.png" for i in list(range(1, 6)) + list(range(7, 13))])
+        got = next_available_counter_path(str(tmp_path), "panorama12.png", extension=".png")
+        assert got == str(tmp_path / "panorama6.png")
+
+    def test_digit_ending_base_is_kept_when_no_prefix1_series_exists(self, tmp_path):
+        # "img2024" is a literal stem (a year), not "img" plus counter 2024,
+        # unless img1 already started an "img" series.
+        _touch(tmp_path, "img2024.png", "img20241.png")
+        got = next_available_counter_path(str(tmp_path), "img2024.png", extension=".png")
+        assert got == str(tmp_path / "img20242.png")
+
+    def test_digit_ending_base_starts_at_one_in_an_empty_directory(self, tmp_path):
+        got = next_available_counter_path(str(tmp_path), "img2024.png", extension=".png")
+        assert got == str(tmp_path / "img20241.png")
+
+    def test_digit_ending_base_peels_when_a_prefix1_series_exists(self, tmp_path):
+        _touch(tmp_path, "img1.png", "img2.png", "img2024.png")
+        got = next_available_counter_path(str(tmp_path), "img2024.png", extension=".png")
+        assert got == str(tmp_path / "img3.png")
+
+    def test_suggested_save_as_path_peels_a_prefilled_counter(self, tmp_path):
+        _touch(tmp_path, *[f"merged_image{i}.png" for i in range(1, 20)])
+        got = suggested_save_as_path(
+            "merged_image19",
+            extension=".png",
+            output_dir=str(tmp_path),
+            use_counter=True,
+        )
+        assert got == str(tmp_path / "merged_image20.png")
