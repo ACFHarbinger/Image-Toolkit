@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from ....components import ScrollVideoExportDialog
 from ....helpers import MergeWorker, ScrollVideoExportWorker
+from ....utils.qt_signal import safe_disconnect
 from ....utils.save_as_path import next_available_counter_path, suggested_save_as_path
 from ....windows import ImagePreviewWindow
 
@@ -59,12 +60,9 @@ class _MergeExecutionMixin:
         self.current_merge_worker = None
         self.current_merge_thread = None
         if worker is not None:
-            try:
-                worker.finished.disconnect()
-                worker.error.disconnect()
-                worker.progress.disconnect()
-            except Exception:
-                logger.debug("Suppressed Exception in _MergeExecutionMixin.cleanup_merge_worker", exc_info=True)
+            safe_disconnect(worker.finished)
+            safe_disconnect(worker.error)
+            safe_disconnect(worker.progress)
             worker.cancel()
             worker.requestInterruption()
             worker.quit()
