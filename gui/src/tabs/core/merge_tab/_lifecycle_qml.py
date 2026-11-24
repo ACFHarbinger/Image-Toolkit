@@ -12,14 +12,15 @@ import os
 from PySide6.QtCore import QEvent, Qt, Slot
 from PySide6.QtWidgets import QFileDialog
 
+from gui.src.utils.qt_signal import safe_disconnect
+
 
 class _LifecycleQmlMixin:
     """Cancel-on-close cleanup and the QML bridge slots."""
 
     def cancel_loading(self):
         if self.current_scan_worker:
-            with contextlib.suppress(Exception):
-                self.current_scan_worker.scan_finished.disconnect()
+            safe_disconnect(getattr(self.current_scan_worker, "scan_finished", None))
             with contextlib.suppress(Exception):
                 self.current_scan_worker.stop()
                 self.current_scan_worker.requestInterruption()

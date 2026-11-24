@@ -125,6 +125,10 @@ class BaseQThreadWorker(QThread):
         except Exception as exc:
             self._handle_exception(exc)
             result = None
+        # Cancel is cooperative; a long stitch may still finish. Do not
+        # deliver a success payload after cancel() so the UI stays cancelled.
+        if self._cancelled:
+            result = None
         self.finished.emit(result)
 
     def _handle_exception(self, exc: Exception) -> None:

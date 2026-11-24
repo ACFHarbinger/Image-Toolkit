@@ -1,0 +1,172 @@
+"""Unit tests for Save As default-path helper used by output-config filename fields."""
+
+from pathlib import Path
+
+from gui.src.utils.save_as_path import next_available_counter_path, suggested_save_as_path
+
+
+class TestSuggestedSaveAsPath:
+    def test_empty_filename_is_blank_without_directories(self):
+        assert suggested_save_as_path("") == ""
+        assert suggested_save_as_path("   ") == ""
+        assert suggested_save_as_path("", extension=".png") == ""
+
+    def test_empty_filename_returns_output_directory_only(self, tmp_path):
+        assert suggested_save_as_path("", output_dir=str(tmp_path)) == str(tmp_path)
+        assert suggested_save_as_path("  ", extension=".png", output_dir=str(tmp_path)) == str(tmp_path)
+
+    def test_empty_filename_falls_back_to_fallback_directory(self, tmp_path):
+        fallback = tmp_path / "fallback"
+        fallback.mkdir()
+        assert suggested_save_as_path("", fallback_dir=str(fallback)) == str(fallback)
+
+    def test_appends_format_extension_when_filename_has_none(self, tmp_path):
+        got = suggested_save_as_path("merged_image", extension=".png", output_dir=str(tmp_path))
+        assert got == str(tmp_path / "merged_image.png")
+
+    def test_accepts_extension_without_a_leading_dot(self, tmp_path):
+        got = suggested_save_as_path("merged_image", extension="png", output_dir=str(tmp_path))
+        assert got == str(tmp_path / "merged_image.png")
+
+    def test_does_not_double_an_existing_extension(self, tmp_path):
+        got = suggested_save_as_path("merged_image.PNG", extension=".png", output_dir=str(tmp_path))
+        assert got == str(tmp_path / "merged_image.PNG")
+
+    def test_appends_format_extension_when_user_extension_differs(self, tmp_path):
+        # Matches Merge "Save" path construction in _merge_execution.start_merge.
+        got = suggested_save_as_path("shot.jpg", extension=".png", output_dir=str(tmp_path))
+        assert got == str(tmp_path / "shot.jpg.png")
+
+    def test_prefers_configured_output_directory_over_fallback(self, tmp_path):
+        output_dir = tmp_path / "out"
+        fallback = tmp_path / "fallback"
+        output_dir.mkdir()
+        fallback.mkdir()
+        got = suggested_save_as_path(
+            "shot",
+            extension=".png",
+            output_dir=str(output_dir),
+            fallback_dir=str(fallback),
+        )
+        assert got == str(output_dir / "shot.png")
+
+    def test_uses_fallback_when_output_directory_is_missing(self, tmp_path):
+        fallback = tmp_path / "fallback"
+        fallback.mkdir()
+        got = suggested_save_as_path(
+            "shot",
+            extension=".gif",
+            output_dir=str(tmp_path / "missing"),
+            fallback_dir=str(fallback),
+        )
+        assert got == str(fallback / "shot.gif")
+
+    def test_filename_only_when_no_directory_is_available(self):
+        assert suggested_save_as_path("shot", extension=".png") == "shot.png"
+
+    def test_strips_directory_components_from_the_filename_field(self, tmp_path):
+        got = suggested_save_as_path("../escape.png", extension=".png", output_dir=str(tmp_path))
+        assert got == str(tmp_path / "escape.png")
+
+
+def _touch(directory: Path, *names: str) -> None:
+    for name in names:
+        (directory / name).write_bytes(b"")
+
+
+class TestNextAvailableCounterPath:
+    def test_first_file_is_one_when_none_exist(self, tmp_path):
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama1.png")
+
+    def test_uses_next_integer_after_a_contiguous_run(self, tmp_path):
+        _touch(tmp_path, *[f"panorama{i}.png" for i in range(1, 13)])
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama13.png")
+
+    def test_fills_the_lowest_gap(self, tmp_path):
+        _touch(tmp_path, *[f"panorama{i}.png" for i in list(range(1, 6)) + list(range(7, 13))])
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama6.png")
+
+    def test_ignores_files_with_a_different_extension(self, tmp_path):
+        _touch(tmp_path, "panorama1.jpg", "panorama2.jpg", "panorama1.png")
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama2.png")
+
+    def test_ignores_the_unnumbered_base_filename(self, tmp_path):
+        _touch(tmp_path, "panorama.png", "panorama1.png")
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama2.png")
+
+    def test_leading_zeros_occupy_the_parsed_integer(self, tmp_path):
+        _touch(tmp_path, "panorama03.png", "panorama1.png", "panorama2.png")
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama4.png")
+
+    def test_leading_zero_only_leaves_one_free(self, tmp_path):
+        _touch(tmp_path, "panorama03.png")
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama1.png")
+
+    def test_zero_is_not_a_positive_taken_slot(self, tmp_path):
+        _touch(tmp_path, "panorama0.png", "panorama00.png")
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama1.png")
+
+    def test_base_already_ending_in_digits_is_not_stripped(self, tmp_path):
+        _touch(tmp_path, "panorama2.png", "panorama21.png")
+        got = next_available_counter_path(str(tmp_path), "panorama2.png", extension=".png")
+        assert got == str(tmp_path / "panorama22.png")
+
+    def test_base_ending_in_digits_starts_at_one_when_free(self, tmp_path):
+        got = next_available_counter_path(str(tmp_path), "v2.png", extension=".png")
+        assert got == str(tmp_path / "v21.png")
+
+    def test_missing_directory_starts_at_one(self, tmp_path):
+        missing = tmp_path / "missing"
+        got = next_available_counter_path(str(missing), "panorama.png", extension=".png")
+        assert got == str(missing / "panorama1.png")
+
+    def test_no_directory_returns_the_counted_filename_only(self):
+        assert next_available_counter_path("", "panorama.png", extension=".png") == "panorama1.png"
+        assert next_available_counter_path(None, "panorama", extension=".png") == "panorama1.png"
+
+    def test_empty_filename_returns_the_directory_only(self, tmp_path):
+        assert next_available_counter_path(str(tmp_path), "") == str(tmp_path)
+        assert next_available_counter_path("", "  ") == ""
+
+    def test_unreadable_directory_starts_at_one(self, tmp_path, monkeypatch):
+        def boom(_path):
+            raise OSError("permission denied")
+
+        monkeypatch.setattr("gui.src.utils.save_as_path.os.listdir", boom)
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama1.png")
+
+    def test_appends_extension_when_the_filename_has_none(self, tmp_path):
+        _touch(tmp_path, "panorama1.png")
+        got = next_available_counter_path(str(tmp_path), "panorama", extension=".png")
+        assert got == str(tmp_path / "panorama2.png")
+
+    def test_case_sensitive_platforms_do_not_count_a_different_case(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("gui.src.utils.save_as_path.os.path.normcase", lambda s: s)
+        _touch(tmp_path, "Panorama1.png")
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama1.png")
+
+    def test_case_insensitive_platforms_count_a_folded_name(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("gui.src.utils.save_as_path.os.path.normcase", lambda s: s.lower())
+        _touch(tmp_path, "Panorama1.PNG")
+        got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
+        assert got == str(tmp_path / "panorama2.png")
+
+    def test_suggested_save_as_path_applies_the_counter_when_asked(self, tmp_path):
+        _touch(tmp_path, "merged_image1.png", "merged_image2.png")
+        got = suggested_save_as_path("merged_image", extension=".png", output_dir=str(tmp_path), use_counter=True)
+        assert got == str(tmp_path / "merged_image3.png")
+
+    def test_suggested_save_as_path_counter_keeps_blank_name_when_filename_is_empty(self, tmp_path):
+        _touch(tmp_path, "merged_image1.png")
+        got = suggested_save_as_path("", extension=".png", output_dir=str(tmp_path), use_counter=True)
+        assert got == str(tmp_path)

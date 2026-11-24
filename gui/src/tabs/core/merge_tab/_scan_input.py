@@ -13,6 +13,7 @@ from PySide6.QtCore import QEventLoop, QTimer, Slot
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from gui.src.helpers import ImageScannerWorker
+from gui.src.utils.qt_signal import on_thread_finished, safe_disconnect
 
 
 class _ScanInputMixin:
@@ -56,8 +57,7 @@ class _ScanInputMixin:
     def populate_scan_gallery(self, directory: str):
         self.scanned_dir = directory
         if self.current_scan_worker:
-            with contextlib.suppress(Exception):
-                self.current_scan_worker.scan_finished.disconnect()
+            safe_disconnect(getattr(self.current_scan_worker, "scan_finished", None))
             with contextlib.suppress(Exception):
                 self.current_scan_worker.stop()
                 self.current_scan_worker.requestInterruption()
@@ -82,7 +82,7 @@ class _ScanInputMixin:
     @Slot(object)
     def cleanup_scan_thread_ref(self, _result=None):
         sender = self.sender()
-        if sender:
+        if sender is not None and hasattr(sender, "deleteLater"):
             sender.deleteLater()
         if self.current_scan_thread == sender:
             self.current_scan_thread = None
@@ -90,20 +90,16 @@ class _ScanInputMixin:
             self.current_scan_worker = None
 
     def _track_and_cleanup_thread(self, thread):
-        if not thread:
+        if thread is None or not hasattr(thread, "deleteLater"):
             return
-        if thread.isFinished():
+        if hasattr(thread, "isFinished") and thread.isFinished():
             thread.deleteLater()
             return
         self._threads_to_cleanup.add(thread)
-        with contextlib.suppress(Exception):
-            thread.finished.disconnect(self.cleanup_scan_thread_ref)
-
-        def clean_up_func(t=thread, _result=None):
-            self._threads_to_cleanup.discard(t)
-            t.deleteLater()
-
-        thread.finished.connect(clean_up_func)
+        # Merge workers never connect this slot; disconnecting it anyway
+        # used to emit "Failed to disconnect ... finished(PyObject)".
+        safe_disconnect(thread.finished, self.cleanup_scan_thread_ref)
+        thread.finished.connect(on_thread_finished(thread, discard=self._threads_to_cleanup.discard))
 
     @Slot(object)
     def on_scan_finished(self, paths):
