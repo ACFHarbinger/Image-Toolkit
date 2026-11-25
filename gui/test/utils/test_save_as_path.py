@@ -114,14 +114,16 @@ class TestNextAvailableCounterPath:
         got = next_available_counter_path(str(tmp_path), "panorama.png", extension=".png")
         assert got == str(tmp_path / "panorama1.png")
 
-    def test_base_already_ending_in_digits_is_not_stripped(self, tmp_path):
+    def test_typed_panorama2_is_not_kept_as_the_prefix(self, tmp_path):
+        # Typed "panorama2.png" must use stem "panorama", not append X onto
+        # "panorama2" (panorama21, panorama22, …).
         _touch(tmp_path, "panorama2.png", "panorama21.png")
         got = next_available_counter_path(str(tmp_path), "panorama2.png", extension=".png")
-        assert got == str(tmp_path / "panorama22.png")
+        assert got == str(tmp_path / "panorama1.png")
 
-    def test_base_ending_in_digits_starts_at_one_when_free(self, tmp_path):
+    def test_short_digit_suffix_is_stripped_in_an_empty_directory(self, tmp_path):
         got = next_available_counter_path(str(tmp_path), "v2.png", extension=".png")
-        assert got == str(tmp_path / "v21.png")
+        assert got == str(tmp_path / "v1.png")
 
     def test_missing_directory_starts_at_one(self, tmp_path):
         missing = tmp_path / "missing"
@@ -176,7 +178,15 @@ class TestNextAvailableCounterPath:
         # so panorama11–19 were read as counters 1–9 and the next name was
         # panorama110.
         _touch(tmp_path, *[f"panorama{i}.png" for i in range(1, 20)])
-        for field in ("panorama", "panorama1", "panorama19", "panorama19.png"):
+        for field in (
+            "panorama",
+            "panorama1",
+            "panorama1.png",
+            "panorama2",
+            "panorama2.png",
+            "panorama19",
+            "panorama19.png",
+        ):
             got = next_available_counter_path(str(tmp_path), field, extension=".png")
             assert got == str(tmp_path / "panorama20.png"), field
 
@@ -242,3 +252,81 @@ class TestNextAvailableCounterPath:
             use_counter=True,
         )
         assert got == str(tmp_path / "panorama1.png")
+
+    def test_series_without_file_one_does_not_turn_nineteen_into_110_or_191(self, tmp_path):
+        # Leftover of the empty-dir double-append: the tab showed panorama1..19
+        # but the disk has panorama11..19 and no panorama1.png. Requiring
+        # prefix1.ext to peel left the field "panorama1" as the base (next 10
+        # → panorama110) or "panorama19" as a literal stem (→ panorama191).
+        # Match ^panorama(\d+)\.png$; lowest unused N is 1.
+        _touch(tmp_path, *[f"panorama{i}.png" for i in range(11, 20)])
+        for field in ("panorama", "panorama1", "panorama19", "panorama19.png"):
+            written = next_available_counter_path(str(tmp_path), field, extension=".png")
+            displayed = suggested_save_as_path(field, extension=".png", output_dir=str(tmp_path), use_counter=True)
+            assert written == str(tmp_path / "panorama1.png"), field
+            assert displayed == written, field
+
+    def test_displayed_name_equals_written_name_from_one_through_twenty(self, tmp_path):
+        # The tab may feed the last shown/written name back as the next prefix.
+        field = "panorama1"
+        for n in range(1, 21):
+            written = next_available_counter_path(str(tmp_path), field, extension=".png")
+            displayed = suggested_save_as_path(field, extension=".png", output_dir=str(tmp_path), use_counter=True)
+            assert displayed == written
+            assert Path(written).name == f"panorama{n}.png"
+            Path(written).write_bytes(b"")
+            field = Path(written).name
+
+    def test_nine_becomes_ten_and_ninety_nine_becomes_one_hundred(self, tmp_path):
+        _touch(tmp_path, *[f"panorama{i}.png" for i in range(1, 10)])
+        for field in ("panorama", "panorama9", "panorama9.png"):
+            written = next_available_counter_path(str(tmp_path), field, extension=".png")
+            displayed = suggested_save_as_path(field, extension=".png", output_dir=str(tmp_path), use_counter=True)
+            assert written == str(tmp_path / "panorama10.png"), field
+            assert displayed == written, field
+
+        _touch(tmp_path, *[f"panorama{i}.png" for i in range(10, 100)])
+        for field in ("panorama", "panorama99", "panorama99.png"):
+            written = next_available_counter_path(str(tmp_path), field, extension=".png")
+            displayed = suggested_save_as_path(field, extension=".png", output_dir=str(tmp_path), use_counter=True)
+            assert written == str(tmp_path / "panorama100.png"), field
+            assert displayed == written, field
+
+    def test_akane_stitch_series_and_literal_digit_underscore_stem(self, tmp_path):
+        _touch(tmp_path, *[f"Akane_stitch{i}.png" for i in range(1, 20)])
+        for field in ("Akane_stitch", "Akane_stitch19", "Akane_stitch19.png"):
+            written = next_available_counter_path(str(tmp_path), field, extension=".png")
+            displayed = suggested_save_as_path(field, extension=".png", output_dir=str(tmp_path), use_counter=True)
+            assert written == str(tmp_path / "Akane_stitch20.png"), field
+            assert displayed == written, field
+
+        # "img2024_" is a literal base (underscore after the year), not a peel.
+        got = next_available_counter_path(str(tmp_path), "img2024_", extension=".png")
+        assert got == str(tmp_path / "img2024_1.png")
+        assert suggested_save_as_path("img2024_", extension=".png", output_dir=str(tmp_path), use_counter=True) == got
+
+    def test_numbered_field_still_fills_the_lowest_gap(self, tmp_path):
+        _touch(tmp_path, *[f"panorama{i}.png" for i in list(range(1, 6)) + list(range(7, 13))])
+        for field in ("panorama", "panorama5", "panorama12", "panorama12.png"):
+            written = next_available_counter_path(str(tmp_path), field, extension=".png")
+            displayed = suggested_save_as_path(field, extension=".png", output_dir=str(tmp_path), use_counter=True)
+            assert written == str(tmp_path / "panorama6.png"), field
+            assert displayed == written, field
+
+    def test_typed_panoramaY_png_strips_Y_and_uses_lowest_unused(self, tmp_path):
+        # Owner: typing panorama1.png / panorama2.png / panorama19.png must
+        # strip Y and use stem "panorama". Keeping Y in the prefix produced
+        # panorama1+10=panorama110 and panorama2+X=panorama2X.
+        _touch(tmp_path, *[f"panorama{i}.png" for i in range(1, 20)])
+        for field in ("panorama1.png", "panorama2.png", "panorama19.png"):
+            written = next_available_counter_path(str(tmp_path), field, extension=".png")
+            displayed = suggested_save_as_path(field, extension=".png", output_dir=str(tmp_path), use_counter=True)
+            assert written == str(tmp_path / "panorama20.png"), field
+            assert displayed == written, field
+
+    def test_typed_panorama2_png_in_empty_dir_is_not_panorama21(self, tmp_path):
+        for field in ("panorama2", "panorama2.png"):
+            written = next_available_counter_path(str(tmp_path), field, extension=".png")
+            displayed = suggested_save_as_path(field, extension=".png", output_dir=str(tmp_path), use_counter=True)
+            assert written == str(tmp_path / "panorama1.png"), field
+            assert displayed == written, field

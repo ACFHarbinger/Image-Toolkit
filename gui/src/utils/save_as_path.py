@@ -55,16 +55,21 @@ def next_available_counter_path(
     missing or unreadable directory is treated as empty, so N starts at 1.
     An empty filename yields the directory (or ``""``) with no counter.
 
-    If *filename* already ends in a trailing integer (a previous Save As
-    prefill, a persisted name, or the name the tab is already showing),
-    that suffix is kept as-is when it is the lowest free counter for the
-    prefix — so ``panorama1`` in an empty directory stays ``panorama1.png``
-    instead of becoming ``panorama11.png``. If the suffix is already taken,
-    it is peeled when ``prefix1.ext`` exists, so a series continues as
-    ``panorama20`` rather than ``panorama191`` or ``panorama110``. A stem
-    like ``img2024`` is kept as the base unless ``img1.ext`` already exists
-    (or the stem is already the next free name), so the first counted name
-    is ``img20241``.
+    If *filename* already ends in a trailing integer (the user typed
+    ``panorama1.png`` / ``panorama2.png`` / ``panorama19.png``, a previous
+    Save As prefill, or a persisted name), that full integer is stripped
+    to get the series stem — never kept as part of the prefix, or
+    ``panorama1`` plus 10 would become ``panorama110`` and ``panorama2``
+    plus X would become ``panorama2X``. The suffix is kept as-is only
+    when it is already the lowest free counter for that stem (so
+    ``panorama1`` in an empty directory stays ``panorama1.png`` instead of
+    becoming ``panorama11.png``). Existing files matching
+    ``^prefix(\\d+)<ext>$`` supply the taken numbers; the next name is
+    the lowest unused positive integer, so typed ``panorama19.png``
+    becomes ``panorama20`` when 1–19 exist, or ``panorama1`` when only
+    11–19 exist. A 4+ digit literal like ``img2024`` is kept as the base
+    unless an ``img`` series is already in the folder, so the first
+    counted name is ``img20241``.
     """
     if not os.path.basename((filename or "").strip()):
         return (directory or "").strip()
@@ -121,19 +126,39 @@ def _counted_path(directory: str | None, name: str) -> str:
 
 
 def _series_base(directory: str | None, stem: str, ext: str) -> str:
-    """Peel a trailing counter from *stem* when it already belongs to a series.
+    """Peel a trailing counter from *stem* to get the series prefix.
 
-    ``prefix1.ext`` is the signal that *prefix* is an in-use counter series
-    started at 1, which is how this helper always names the first file.
-    Without that file, a stem that merely ends in digits (``img2024``,
-    ``v2``) is left intact unless it is already the next free name.
+    The trailing run is matched as a full integer (``19``, not ``9``).
+    A short sequence suffix (fewer than four digits: ``panorama1``,
+    ``panorama2``, ``panorama19``) is always stripped so the stem is
+    ``panorama`` and the next name is the lowest unused N — never
+    ``panorama110`` or ``panorama21``. A 4+ digit literal (``img2024``)
+    is left intact unless existing files matching
+    ``^prefix(\\d+)<ext>$`` already look like a counter series
+    (``prefix1.ext`` is present, or two or more consecutive counters
+    exist even if file 1 is missing).
     """
-    prefix, _trailing = _split_trailing_counter(stem)
-    if prefix is None:
+    prefix, trailing = _split_trailing_counter(stem)
+    if prefix is None or trailing is None:
         return stem
-    if 1 in _taken_counters(directory, prefix, ext):
+    if _is_sequence_suffix(trailing):
+        return prefix
+    taken = _taken_counters(directory, prefix, ext)
+    if _is_counter_series(taken):
         return prefix
     return stem
+
+
+def _is_sequence_suffix(value: int) -> bool:
+    """True for a short counter (1–999), not a 4+ digit literal such as 2024."""
+    return 1 <= value < 1000
+
+
+def _is_counter_series(taken: set[int]) -> bool:
+    """True when *taken* is an in-use counter series for a peeled prefix."""
+    if 1 in taken:
+        return True
+    return any((n + 1) in taken for n in taken)
 
 
 def _taken_counters(directory: str | None, base: str, ext: str) -> set[int]:
