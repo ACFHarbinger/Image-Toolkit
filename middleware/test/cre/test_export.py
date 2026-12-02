@@ -27,6 +27,7 @@ _EXTRA_ITEMS = [
         "abstract": "The Transformer, based solely on attention.",
         "local_file": "/papers/attention.pdf",
         "source": "arxiv",
+        "note": None,
         "citations": [1, 2],
     },
     {"id": "m-1", "title": "Berserk", "type": "manga", "volumes": 41, "tags": "dark fantasy"},

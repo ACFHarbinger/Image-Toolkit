@@ -28,11 +28,11 @@ logger = logging.getLogger(__name__)
 def export_items(store: Any, limit: Optional[int] = None) -> list[dict]:
     """Every row of *store* (SQLiteStore or EncryptedSQLiteStore) as ingest input.
 
-    Keys use the input aliases (status, year, episodes, local_file, review);
-    unset fields are left out and MediaItem extra keys come back top-level.
+    Keys use the input aliases (status, year, episodes, local_file, review)
+    and MediaItem extra keys come back top-level.
     """
     rows = islice(store.iter_metadata(), limit)
-    return [row_to_item(r).model_dump(by_alias=True, exclude_none=True) for r in rows]
+    return [row_to_item(r).model_dump(by_alias=True) for r in rows]
 
 
 @click.command()

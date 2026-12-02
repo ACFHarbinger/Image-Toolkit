@@ -62,7 +62,7 @@ recommend query  "TEXT" [--json | --format json] [-k N] [--rerank] [--no-explain
 
 The CLI uses its own plaintext store at `SQLITE_PATH`, not the app's library.db. With `--json`, stdout carries exactly one JSON document and progress goes to stderr. Summaries: `ingest` `{"ingested", "embedded", "unchanged", "skipped", "total"}`, `sync` `{"synced", "embedded", "unchanged", "skipped", "total"}` (`ingested`/`synced` = `embedded` + `unchanged`), `export` `{"exported", "output"}`, `delete` `{"id", "deleted"}`, `info` `{"storage", "items", "settings", "anthropic_api_key_set"}` (the key itself is never printed). A failure prints `{"error": "…", "exit_code": n}`.
 
-`query --json` prints an array, best first. It carries every table column, plus the item `id` (the listing UUID) and the full component breakdown; the components multiply to `recommendation_value`:
+`query --json` prints an array, best first. It carries every column of the results table, plus the item `id` (the listing UUID) and the full component breakdown; the components multiply to `recommendation_value`:
 
 ```json
 [{"rank": 1, "id": "…", "title": "…", "type": "anime", "year": 1998, "rating": 9.0,
@@ -86,7 +86,7 @@ Exit codes, the same for every command:
 
 **Dedup key.** `id` is the dedup key: a stable, caller-supplied identifier. In the Qt app it is the listing UUID (`RecommendationWorker._entry_to_payload`). Re-ingesting an id replaces its whole row, metadata and (when the text changed) vectors; ids absent from the file stay. When one file repeats an id, the last record wins and a warning names both indexes.
 
-**Export.** `export` writes every row (paged by id; `--limit` caps it) in the ingest input format above, so `recommend ingest --input backup.json` rebuilds the same items. Vectors are not exported; ingest re-embeds. `--store PATH` exports another plaintext store. The CLI cannot open the encrypted library (it needs the vault unlock); in-process callers pass an `EncryptedSQLiteStore` to `export_items(store)`. Rows stored before schema v1 have no `review`/`abstract`/`volumes`/extras to export until they are re-ingested.
+**Export.** `export` writes every row (paged by id; `--limit` caps it) in the ingest input format above (unset fields as `null`), so `recommend ingest --input backup.json` rebuilds the same items. Vectors are not exported; ingest re-embeds. `--store PATH` exports another plaintext store. The CLI cannot open the encrypted library (it needs the vault unlock); in-process callers pass an `EncryptedSQLiteStore` to `export_items(store)`. Rows stored before schema v1 have no `review`/`abstract`/`volumes`/extras to export until they are re-ingested.
 
 **Parsing without Claude.** With no `ANTHROPIC_API_KEY`, or when the API call or its JSON fails, `QueryParser` uses a rule-based parser. It turns type words (anime, show, movie/film, book/novel, manga, paper, game), watch-status phrases ("haven't seen", "plan to watch", "currently reading", "I've watched", "dropped", "on hold"), ratings ("rated above 8", "highly rated" = 8+), years (decades, before/after/since/from/in YYYY, ranges) and lengths ("under 26 episodes", "over 30 volumes", bare "short" = `LENGTH_ORIGIN`) into filters, and keeps the rest as the semantic query. A query with none of these passes through unchanged. Only real store columns and the eight operators reach the SQL; other filters are dropped with a warning.
 
