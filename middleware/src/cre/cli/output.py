@@ -12,6 +12,7 @@ matched_tags, component scores, and media links.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from rich.console import Console
 from rich.table import Table
@@ -34,6 +35,7 @@ def to_json(results: list[ExplainedResult], indent: int = 2) -> str:
         rows.append(
             {
                 "rank": r.rank,
+                "id": r.item.id,
                 "title": r.item.title,
                 "type": r.item.type,
                 "year": r.item.year_released,
@@ -45,6 +47,7 @@ def to_json(results: list[ExplainedResult], indent: int = 2) -> str:
                 "matched_tags": r.matched_tags,
                 "genres": r.item.genres,
                 "tags": r.item.tags,
+                "associated_entities": r.item.associated_entities,
                 "web_link": r.item.web_link,
                 "local_file": r.item.local_file_location,
             }
@@ -78,6 +81,19 @@ def _score_bar(value: float, width: int = 10) -> str:
     return "█" * filled + "░" * (width - filled)
 
 
+# Header, the to_json keys that carry the same data, Rich column options.
+# test_output.py checks every key exists so JSON stays a superset of the table.
+TABLE_COLUMNS: list[tuple[str, tuple[str, ...], dict[str, Any]]] = [
+    ("#", ("rank",), {"style": "dim", "width": 3}),
+    ("Title", ("title",), {"min_width": 22, "max_width": 36}),
+    ("Type", ("type",), {"width": 7}),
+    ("Year", ("year",), {"width": 5}),
+    ("⭐", ("rating",), {"width": 5}),
+    ("Score", ("recommendation_value", "component_scores"), {"width": 13}),
+    ("Reasons", ("reasons", "matched_tags", "web_link", "local_file"), {"min_width": 40}),
+]
+
+
 def print_table(results: list[ExplainedResult]) -> None:
     """Render results to the console as a Rich table."""
     if not results:
@@ -91,13 +107,8 @@ def print_table(results: list[ExplainedResult]) -> None:
         expand=False,
         leading=1,
     )
-    table.add_column("#", style="dim", width=3)
-    table.add_column("Title", min_width=22, max_width=36)
-    table.add_column("Type", width=7)
-    table.add_column("Year", width=5)
-    table.add_column("⭐", width=5)
-    table.add_column("Score", width=13)
-    table.add_column("Reasons", min_width=40)
+    for header, _keys, kwargs in TABLE_COLUMNS:
+        table.add_column(header, **kwargs)
 
     for r in results:
         item = r.item
@@ -108,9 +119,7 @@ def print_table(results: list[ExplainedResult]) -> None:
         rating_str = f"{item.rating:.1f}" if item.rating else "—"
         year_str = str(item.year_released) if item.year_released else "—"
 
-        reason_lines = (
-            "\n".join(f"• {r_}" for r_ in r.reasons[:3]) if r.reasons else "—"
-        )
+        reason_lines = "\n".join(f"• {r_}" for r_ in r.reasons[:3]) if r.reasons else "—"
         if r.matched_tags:
             reason_lines += "\n[dim]Tags: " + ", ".join(r.matched_tags[:5]) + "[/dim]"
 
@@ -135,5 +144,6 @@ def print_table(results: list[ExplainedResult]) -> None:
     console.print(table)
     console.print(
         f"[dim]Showing {len(results)} result(s) · "
-        "RecVal = rrf_score × rating_boost × recency_decay × length_decay[/dim]"
+        "RecVal = rrf_score × rating_boost × recency_decay × length_decay"
+        " × history_boost[/dim]"
     )

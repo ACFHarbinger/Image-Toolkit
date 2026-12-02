@@ -11,9 +11,7 @@ import json
 from middleware.src.cre.core.schema import ComponentScores, ExplainedResult, MediaItem
 
 
-def _make_explained(
-    item: MediaItem, rank: int, rv: float, reasons=None, matched_tags=None
-) -> ExplainedResult:
+def _make_explained(item: MediaItem, rank: int, rv: float, reasons=None, matched_tags=None) -> ExplainedResult:
     return ExplainedResult(
         item=item,
         recommendation_value=rv,
@@ -35,10 +33,7 @@ class TestToJson:
         from middleware.src.cre.search.scorer import Scorer
 
         ranked = Scorer(cfg).score(scored_candidates)
-        explained = [
-            ExplainedResult(**r.model_dump(), reasons=["test"], matched_tags=[])
-            for r in ranked
-        ]
+        explained = [ExplainedResult(**r.model_dump(), reasons=["test"], matched_tags=[]) for r in ranked]
         raw = to_json(explained)
         data = json.loads(raw)
         assert isinstance(data, list)
@@ -49,10 +44,7 @@ class TestToJson:
         from middleware.src.cre.search.scorer import Scorer
 
         ranked = Scorer(cfg).score(scored_candidates[:1])
-        explained = [
-            ExplainedResult(**r.model_dump(), reasons=["r"], matched_tags=[])
-            for r in ranked
-        ]
+        explained = [ExplainedResult(**r.model_dump(), reasons=["r"], matched_tags=[]) for r in ranked]
         data = json.loads(to_json(explained))
         row = data[0]
         for key in (
@@ -75,10 +67,7 @@ class TestToJson:
         from middleware.src.cre.search.scorer import Scorer
 
         ranked = Scorer(cfg).score(scored_candidates[:1])
-        explained = [
-            ExplainedResult(**r.model_dump(), reasons=[], matched_tags=[])
-            for r in ranked
-        ]
+        explained = [ExplainedResult(**r.model_dump(), reasons=[], matched_tags=[]) for r in ranked]
         data = json.loads(to_json(explained))
         cs = data[0]["component_scores"]
         assert "rrf_score" in cs
@@ -96,10 +85,7 @@ class TestToJson:
         from middleware.src.cre.search.scorer import Scorer
 
         ranked = Scorer(cfg).score(scored_candidates[:1])
-        explained = [
-            ExplainedResult(**r.model_dump(), reasons=[], matched_tags=[])
-            for r in ranked
-        ]
+        explained = [ExplainedResult(**r.model_dump(), reasons=[], matched_tags=[]) for r in ranked]
         compact = to_json(explained, indent=None)
         pretty = to_json(explained, indent=4)
         assert len(pretty) > len(compact)
@@ -113,12 +99,7 @@ class TestPrintTable:
         from middleware.src.cre.search.scorer import Scorer
 
         ranked = Scorer(cfg).score(scored_candidates)
-        explained = [
-            ExplainedResult(
-                **r.model_dump(), reasons=["match"], matched_tags=["cyberpunk"]
-            )
-            for r in ranked
-        ]
+        explained = [ExplainedResult(**r.model_dump(), reasons=["match"], matched_tags=["cyberpunk"]) for r in ranked]
         print_table(explained)  # should not raise
 
     def test_empty_results_does_not_crash(self, capsys):
@@ -162,3 +143,62 @@ class TestPrintTable:
         for t in ("anime", "movie", "book", "manga", "show", "paper"):
             badge = _type_badge(t)
             assert badge.plain == t.upper()
+
+
+class TestJsonTableParity:
+    def _row(self, cfg, scored_candidates) -> dict:
+        from middleware.src.cre.cli.output import to_json
+        from middleware.src.cre.search.scorer import Scorer
+
+        ranked = Scorer(cfg).score(scored_candidates[:1])
+        explained = [ExplainedResult(**r.model_dump(), reasons=["r"]) for r in ranked]
+        return json.loads(to_json(explained))[0]
+
+    def test_every_table_column_has_json_keys(self, cfg, scored_candidates):
+        from middleware.src.cre.cli.output import TABLE_COLUMNS
+
+        row = self._row(cfg, scored_candidates)
+        for header, keys, _ in TABLE_COLUMNS:
+            missing = [k for k in keys if k not in row]
+            assert not missing, f"table column {header!r} has no JSON key {missing}"
+
+    def test_printed_headers_come_from_table_columns(self, monkeypatch, cfg, scored_candidates):
+        from rich.console import Console
+
+        from middleware.src.cre.cli import output
+        from middleware.src.cre.search.scorer import Scorer
+
+        rec = Console(record=True, width=200)
+        monkeypatch.setattr(output, "console", rec)
+        ranked = Scorer(cfg).score(scored_candidates[:1])
+        output.print_table([ExplainedResult(**r.model_dump()) for r in ranked])
+        header_line = rec.export_text().splitlines()[1]
+        assert [h for h, _, _ in output.TABLE_COLUMNS] == [c.strip() for c in header_line.split("┃")[1:-1]]
+
+    def test_id_and_entities_present(self, cfg, scored_candidates):
+        row = self._row(cfg, scored_candidates)
+        assert row["id"] == scored_candidates[0].item.id
+        assert row["associated_entities"] == scored_candidates[0].item.associated_entities
+
+    def test_component_scores_explain_the_value(self, cfg, scored_candidates):
+        from middleware.src.cre.core.schema import HistoryProfile
+        from middleware.src.cre.search.scorer import Scorer
+
+        profile = HistoryProfile(preferred_tags=frozenset({"cyberpunk"}), item_count=1)
+        r = Scorer(cfg).score(scored_candidates[:1], history_profile=profile)[0]
+        cs = r.component_scores
+        assert cs.history_boost > 1.0
+        product = cs.rrf_score * cs.rating_boost * cs.recency_decay * cs.length_decay * cs.history_boost
+        assert abs(product - r.recommendation_value) < 1e-3 * r.recommendation_value
+
+    def test_footer_formula_includes_history(self, monkeypatch, cfg, scored_candidates):
+        from rich.console import Console
+
+        from middleware.src.cre.cli import output
+        from middleware.src.cre.search.scorer import Scorer
+
+        rec = Console(record=True, width=200)
+        monkeypatch.setattr(output, "console", rec)
+        ranked = Scorer(cfg).score(scored_candidates[:1])
+        output.print_table([ExplainedResult(**r.model_dump()) for r in ranked])
+        assert "× history_boost" in rec.export_text()
