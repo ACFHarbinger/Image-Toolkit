@@ -121,6 +121,7 @@ benchmark-eval = [
 [project.scripts]
 # The entry point is now 'app.py' (found in 'middleware/src')
 image-toolkit = "app:launch_app"
+recommend = "middleware.src.cre.cli.cli:cli"
 
 # Corrected 'dev' dependencies
 [dependency-groups]

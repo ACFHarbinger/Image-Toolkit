@@ -51,9 +51,7 @@ class TestUpsert:
         info = store.collection_info()
         assert info["points_count"] == 3
 
-    def test_upsert_payload_contains_required_fields(
-        self, cfg, sample_items, mock_embedder
-    ):
+    def test_upsert_payload_contains_required_fields(self, cfg, sample_items, mock_embedder):
         store = SQLiteStore(cfg)
         store.create_collection()
         embedded = mock_embedder.embed_batch(sample_items[:1])
@@ -116,10 +114,20 @@ class TestDelete:
         embedded = mock_embedder.embed_batch(sample_items[:1])
         store.upsert(embedded)
         item_id = sample_items[0].id
-        store.delete(item_id)
+        assert store.delete(item_id) == 1
         assert store.collection_info()["points_count"] == 0
 
     def test_delete_nonexistent_is_silent(self, cfg):
         store = SQLiteStore(cfg)
         store.create_collection()
-        store.delete("nonexistent-id")  # should not raise
+        assert store.delete("nonexistent-id") == 0  # should not raise
+
+    def test_encrypted_delete_returns_row_count(self):
+        from middleware.src.cre.data.store import EncryptedSQLiteStore
+
+        class _Db:
+            def execute(self, sql, params=()):
+                return 1 if params == ("x",) else 0
+
+        store = EncryptedSQLiteStore(_Db())
+        assert (store.delete("x"), store.delete("y")) == (1, 0)
