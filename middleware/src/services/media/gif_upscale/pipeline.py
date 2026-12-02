@@ -10,10 +10,12 @@ from typing import Any
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, ResampleCancelled
-from middleware.src.services.media.gif_upscale.encode import encode_gif
+from middleware.src.services.media.gif_upscale.classical._resize import NOTE_KEYS
+from middleware.src.services.media.gif_upscale.encode import PALETTE_MODES, open_animation_writer
 from middleware.src.services.media.gif_upscale.io import GifClip, decode_gif, iter_gif_frames
 from middleware.src.services.media.gif_upscale.job_settings import with_job_settings
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
+from middleware.src.services.media.gif_upscale.threads import job_thread_limits, ordered_map
 
 __all__ = ["ResampleCancelled", "list_algorithms", "resample_gif", "resample_still"]
 
@@ -21,6 +23,11 @@ __all__ = ["ResampleCancelled", "list_algorithms", "resample_gif", "resample_sti
 def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> dict[str, Any]:
     """Raises ResampleCancelled when ``params["progress"]`` raises it. The partial output is removed."""
     params = with_job_settings(params)
+    with job_thread_limits(_workers(params)):
+        return _resample_gif(input_path, output_path, params)
+
+
+def _resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> dict[str, Any]:
     progress = params.get("progress")
     try:
         _report(progress, "decode", 0, 1)
@@ -33,6 +40,7 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
         _report(progress, "decode", 1, 1)
         algorithm_id = str(params.get("algorithm") or "lanczos").strip().lower()
         chosen_encoder = str(params.get("encoder") or "temporal").strip().lower()
+        palette_mode = _palette_mode(params)
         if algorithm_id == "lanczos3-dering" and chosen_encoder == "temporal":
             gpu_res = _resample_gif_in_memory_gpu(clip, output_path, params, timings, progress)
             if gpu_res is not None:
@@ -44,23 +52,27 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
             opts["_gpu_fallback"] = params["_gpu_fallback"]
         _tick(timings, "scale", started)
         _report(progress, "encode", 0, 1)
-        started = time.perf_counter()
+        encoder_notes: list[str] = []
         try:
-            encoder = encode_gif(
+            writer = open_animation_writer(
+                "gif",
                 output_path,
-                scaled,
-                clip.durations,
                 clip.loop,
-                encoder=str(params.get("encoder") or "temporal"),
+                encoder=chosen_encoder,
                 dither=str(params.get("dither") or "ordered"),
                 quality=str(params.get("quality") or "balanced"),
+                palette_mode=palette_mode,
                 progress=progress,
+                timings=timings,
+                notes=encoder_notes,
+                workers=_workers(params),
             )
+            for frame, duration in zip(scaled, clip.durations, strict=True):
+                writer.add_frame(frame, duration)
+            encoder = writer.close()
         except ResampleCancelled:
             Path(output_path).unlink(missing_ok=True)
             raise
-        # encode_gif hides index versus LZW, so the whole call is lzw and index stays 0.
-        _tick(timings, "lzw", started)
         _report(progress, "encode", 1, 1)
     except (AlgorithmError, OSError, ValueError) as exc:
         return {"success": False, "message": str(exc)}
@@ -70,8 +82,9 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
         output_path,
         encoder,
         timings,
-        _path_record(opts, algorithm_id, encoder),
+        _path_record(opts, algorithm_id, _palette_label(encoder, palette_mode)),
         opts.get("_gpu_fallback"),
+        encoder_notes + _notes(opts),
     )
 
 
@@ -133,13 +146,19 @@ def resample_still(input_path: str, output_path: str, params: dict[str, Any]) ->
         with Image.open(input_path) as image:
             frame = np.asarray(image.convert("RGBA")).astype(np.float32) / 255.0
         _report(progress, "decode", 1, 1)
-        scaled, width, height, _algorithm_id, _opts = _scale_frames([frame], params, "still")
+        scaled, width, height, _algorithm_id, opts = _scale_frames([frame], params, "still")
         _report(progress, "encode", 0, 1)
         _save_still(scaled[0], output_path)
         _report(progress, "encode", 1, 1)
     except (AlgorithmError, OSError, ValueError) as exc:
         return {"success": False, "message": str(exc)}
-    return {"success": True, "message": f"Wrote {width}x{height} {output_path}", "width": width, "height": height}
+    message = f"Wrote {width}x{height} {output_path}"
+    result: dict[str, Any] = {"success": True, "message": message, "width": width, "height": height}
+    notes = _notes(opts)
+    if notes:
+        result["message"] += f" ({', '.join(f'note={note}' for note in notes)})"
+        result["notes"] = notes
+    return result
 
 
 def _needs_stream(input_path: str, params: dict[str, Any]) -> bool:
@@ -161,11 +180,7 @@ def _resample_gif_stream(
     progress: Any,
 ) -> dict[str, Any]:
     """Scale and write one frame (or GPU batch) at a time. The palette comes from a spread of frames."""
-    from middleware.src.services.media.gif_upscale.encode import (
-        IndexedGifWriter,
-        _shared_palette,
-        index_frame,
-    )
+    from middleware.src.services.media.gif_upscale.encode import IndexedGifWriter, _shared_palette
     from middleware.src.services.media.gif_upscale.gpu_schedule import acquire_gpu_sessions
 
     timings = _stage_timings()
@@ -236,34 +251,28 @@ def _resample_gif_stream(
     writer = IndexedGifWriter(
         output_path, width, height, palette, loop, transparent=transparent, workers=_workers(params)
     )
+    frame_job = _cpu_stream_job(registered, float(scale), opts, algorithm_id, palette, transparent, dither, quality)
     cancelled = False
     decoded = None
+    indexed_frames = None
     try:
         _report(progress, "scale_encode", 0, count)
         decoded = _frame_iter(input_path, params)
-        for seen, (frame, duration, _frame_loop) in enumerate(_timed_frames(decoded, timings), start=1):
-            _write_cpu_stream_frame(
-                seen,
-                frame,
-                duration,
-                registered,
-                float(scale),
-                opts,
-                algorithm_id,
-                palette,
-                transparent,
-                dither,
-                quality,
-                writer,
-                timings,
-                progress,
-                count,
-                index_frame,
-            )
+        indexed_frames = ordered_map(frame_job, _timed_frames(decoded, timings), _workers(params))
+        for seen, (indexed, duration, scale_s, index_s) in enumerate(indexed_frames, start=1):
+            # Summed per-frame seconds: with workers > 1 these exceed wall time.
+            timings["scale"] += scale_s
+            timings["index"] += index_s
+            started = time.perf_counter()
+            writer.add_frame(indexed, duration)
+            _tick(timings, "lzw", started)
+            _report(progress, "scale_encode", seen, count)
     except ResampleCancelled:
         cancelled = True
         raise
     finally:
+        if indexed_frames is not None:
+            indexed_frames.close()  # cancels queued frames and joins the frame threads
         if decoded is not None:
             decoded.close()  # stops the decode pool on cancel or error
         writer.close()
@@ -278,6 +287,7 @@ def _resample_gif_stream(
         timings,
         _path_record(opts, algorithm_id, palette_mode),
         opts.get("_gpu_fallback"),
+        _notes(opts, params, streamed=True),
     )
 
 
@@ -333,6 +343,7 @@ def _resample_gif_in_memory_scheduled(
     from middleware.src.services.media.gif_upscale.gpu_schedule import schedule_gif_frames
 
     total = len(clip.frames)
+    palette_mode = _palette_mode(params)
     dither = str(params.get("dither") or "ordered")
     quality = str(params.get("quality") or "balanced")
     fallback = _cpu_batch_fallback(registered, scale, opts, algorithm_id, None, True, dither, quality)
@@ -351,8 +362,9 @@ def _resample_gif_in_memory_scheduled(
     )["frames"]
     transparent = any(int(frame[:, :, 3].min()) < 128 for frame in scaled)
     colors = 255 if transparent else 256
+    _report(progress, "palette", 0, 1)
     started = time.perf_counter()
-    palette = _shared_palette(scaled, colors, _palette_mode(params))
+    palette = _shared_palette(scaled, colors, palette_mode)
     _tick(timings, "palette", started)
     if transparent:
         palette = np.vstack([np.zeros((1, 3), dtype=np.float32), palette])
@@ -395,8 +407,9 @@ def _resample_gif_in_memory_scheduled(
         output_path,
         "temporal",
         timings,
-        _path_record(opts, algorithm_id, "temporal"),
+        _path_record(opts, algorithm_id, palette_mode),
         opts.get("_gpu_fallback"),
+        _notes(opts),
     )
 
 
@@ -490,13 +503,11 @@ def _resample_gif_stream_scheduled(
         timings,
         _path_record(opts, algorithm_id, palette_mode),
         opts.get("_gpu_fallback"),
+        _notes(opts, params, streamed=True),
     )
 
 
-def _write_cpu_stream_frame(
-    seen: int,
-    frame: np.ndarray,
-    duration: int,
+def _cpu_stream_job(
     registered: Any,
     scale: float,
     opts: dict[str, Any],
@@ -505,22 +516,25 @@ def _write_cpu_stream_frame(
     transparent: bool,
     dither: str,
     quality: str,
-    writer: Any,
-    timings: dict[str, float],
-    progress: Any,
-    count: int,
-    index_frame_fn: Any,
-) -> None:
-    started = time.perf_counter()
-    scaled = _one_frame(registered, frame.astype(np.float32) / 255.0, scale, opts, algorithm_id)
-    _tick(timings, "scale", started)
-    started = time.perf_counter()
-    indexed = index_frame_fn(_uint8(scaled), palette, transparent=transparent, dither=dither, quality=quality)
-    _tick(timings, "index", started)
-    started = time.perf_counter()
-    writer.add_frame(indexed, duration)
-    _tick(timings, "lzw", started)
-    _report(progress, "scale_encode", seen, count)
+) -> Any:
+    """Scale and index one decoded frame. Safe to run on several threads at once."""
+    from middleware.src.services.media.gif_upscale.encode import _bayer_grid, build_palette_lut, index_frame
+
+    # Build the shared caches here: their eviction is not thread-safe.
+    colors = palette[1:] if transparent else palette
+    lut = build_palette_lut(colors) if str(quality).strip().lower() != "exact" else None
+    height, width = opts["size"][1], opts["size"][0]
+    _bayer_grid(height, width)
+
+    def job(item: tuple[np.ndarray, int, int]) -> tuple[np.ndarray, int, float, float]:
+        frame, duration, _loop = item
+        started = time.perf_counter()
+        scaled = _uint8(_one_frame(registered, frame.astype(np.float32) / 255.0, scale, opts, algorithm_id))
+        scaled_at = time.perf_counter()
+        indexed = index_frame(scaled, palette, transparent=transparent, dither=dither, quality=quality, lut=lut)
+        return indexed, duration, scaled_at - started, time.perf_counter() - scaled_at
+
+    return job
 
 
 def _first_size(input_path: str) -> tuple[int, int]:
@@ -573,13 +587,13 @@ def _collect_samples(
         started = time.perf_counter()
         if gpu_session is not None:
             try:
-                samples.extend(gpu_session.scale_batch_uint8([frame]))
+                samples.extend(_gpu_sample(gpu_session, frame, opts))
                 _tick(timings, "scale", started)
             except Exception as exc:
                 gpu_session.close()
                 gpu_session = None
                 opts["_device"] = "cpu"
-                opts["_gpu_fallback"] = f"GPU sample scale failed ({exc}); fell back to CPU"
+                _add_gpu_note(opts, f"GPU sample scale failed ({exc}); fell back to CPU")
                 scaled = _one_frame(registered, frame.astype(np.float32) / 255.0, scale, opts, algorithm_id)
                 _tick(timings, "scale", started)
                 samples.append(_uint8(scaled))
@@ -589,6 +603,37 @@ def _collect_samples(
             samples.append(_uint8(scaled))
         if len(samples) == len(wanted):
             break
+
+
+def _gpu_sample(session: Any, frame: np.ndarray, opts: dict[str, Any]) -> list[np.ndarray]:
+    """Scale one palette sample on the card. An OOM frees the cache and retries once.
+
+    Same rule as the scheduler (#1172): only a second OOM at batch size 1 retires the card,
+    so one spike during sampling does not send a long clip to the CPU.
+    """
+    from middleware.src.services.media.gif_upscale.gpu_schedule import (
+        _device_label,
+        _free_session_cache,
+        _is_cuda_oom,
+    )
+
+    try:
+        return session.scale_batch_uint8([frame])
+    except Exception as exc:
+        if not _is_cuda_oom(exc):
+            raise
+    _free_session_cache(session)
+    label = _device_label(session)
+    _add_gpu_note(opts, f"{label} out of memory on a palette sample and retried on {label}")
+    return session.scale_batch_uint8([frame])
+
+
+def _add_gpu_note(opts: dict[str, Any], note: str) -> None:
+    previous = opts.get("_gpu_fallback")
+    if not isinstance(previous, str) or not previous:
+        opts["_gpu_fallback"] = note
+    elif note not in previous.split("; "):
+        opts["_gpu_fallback"] = f"{previous}; {note}"
 
 
 def _iter_rgba(input_path: str, workers: int = 1):
@@ -602,15 +647,31 @@ def _iter_rgba(input_path: str, workers: int = 1):
 def _palette_mode(params: dict[str, Any]) -> str:
     """The shared-palette method: ``params["palette_mode"]``, else median cut. An unknown name raises."""
     mode = str(params.get("palette_mode") or "mediancut").strip().lower()
-    if mode not in ("mediancut", "libimagequant"):
+    if mode not in PALETTE_MODES:
         raise AlgorithmError(f"Unknown palette_mode {mode!r}; use mediancut or libimagequant.")
     return mode
 
 
-def _workers(params: dict[str, Any]) -> int:
-    """Processes for one request. The global ``workers`` setting; 1 keeps the in-process decoder and encoder.
+def _palette_label(encoder: str, palette_mode: str) -> str:
+    """gifski and the libimagequant encoder pick their own palette; the temporal writer used ``palette_mode``."""
+    return encoder if encoder in ("gifski", "libimagequant") else palette_mode
 
-    Decode and encode each use a pool of this size, so up to twice this many processes run at once.
+
+def _notes(opts: dict[str, Any], params: dict[str, Any] | None = None, *, streamed: bool = False) -> list[str]:
+    notes = [opts[key] for key in NOTE_KEYS if isinstance(opts.get(key), str) and opts[key]]
+    encoder = str((params or {}).get("encoder") or "temporal").strip().lower()
+    if streamed and encoder != "temporal":
+        # The stream writer indexes one frame at a time; gifski and auto need the whole clip.
+        notes.insert(0, f"encoder {encoder} not used: long clips stream through the temporal writer")
+    return notes
+
+
+def _workers(params: dict[str, Any]) -> int:
+    """The global ``workers`` setting for one request; 1 keeps everything in this process and thread.
+
+    Budget with N workers and no GPU: N decode processes and N encode processes with one native
+    thread each, plus N frame threads here (scale and index) with cores // N native threads each
+    (``threads.job_thread_limits``). A GPU job adds one scheduler thread per leased card.
     """
     try:
         return max(1, int(params.get("workers") or 1))
@@ -728,6 +789,7 @@ def _finish_message(
     path: dict[str, str],
     timings: dict[str, float],
     fallback_note: str | None = None,
+    notes: list[str] | None = None,
 ) -> str:
     route = (
         f"device={path['device']}, kernel={path['kernel']}, palette={path['palette_mode']}, delta={path['delta_mode']}"
@@ -737,6 +799,8 @@ def _finish_message(
         route = f"{route}, lease={lease}"
     if fallback_note:
         route = f"{route}, fallback={fallback_note}"
+    for note in notes or ():
+        route = f"{route}, note={note}"
     stages = ", ".join(f"{stage} {timings[stage]:.3f}s" for stage in _TIMING_STAGES)
     return f"Wrote {width}x{height} {output_path} ({route}; {stages})"
 
@@ -749,15 +813,17 @@ def _gif_success(
     timings: dict[str, float],
     path: dict[str, str],
     fallback_note: str | None = None,
+    notes: list[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "success": True,
-        "message": _finish_message(width, height, output_path, path, timings, fallback_note),
+        "message": _finish_message(width, height, output_path, path, timings, fallback_note, notes),
         "width": width,
         "height": height,
         "encoder": encoder,
         "timings": timings,
         "path": path,
+        "notes": list(notes or ()),
     }
 
 
@@ -778,9 +844,10 @@ def _scale_frames(
         raise AlgorithmError(refusal)
     scale = width / source_width
     progress = params.get("progress")
-    # No callback keeps the one batch call. A callback has to run between frames,
-    # so those jobs scale one frame at a time.
-    if progress is None or registered.spec.needs_gpu:
+    workers = _workers(params)
+    # No callback and one worker keep the one batch call. A callback has to run between
+    # frames and a frame pool needs single frames, so those jobs scale one frame at a time.
+    if (progress is None and workers <= 1) or registered.spec.needs_gpu:
         opts = {"size": (width, height), "params": params}
         _report(progress, "scale", 0, len(frames))
         scaled = registered.upscale(frames, float(scale), opts)
@@ -788,7 +855,7 @@ def _scale_frames(
     else:
         backend_params = {key: value for key, value in params.items() if key != "progress"}
         opts = {"size": (width, height), "params": backend_params}
-        scaled = _scale_frame_by_frame(registered, frames, float(scale), opts, progress, algorithm_id)
+        scaled = _scale_frame_by_frame(registered, frames, float(scale), opts, progress, algorithm_id, workers)
     if len(scaled) != len(frames):
         raise AlgorithmError(f"{algorithm_id} returned {len(scaled)} frames for {len(frames)} inputs.")
     return scaled, width, height, algorithm_id, opts
@@ -801,16 +868,19 @@ def _scale_frame_by_frame(
     opts: dict[str, Any],
     progress: Any,
     algorithm_id: str,
+    workers: int = 1,
 ) -> list[np.ndarray]:
     total = len(frames)
     scaled: list[np.ndarray] = []
     _report(progress, "scale", 0, total)
-    for index, frame in enumerate(frames):
-        one = registered.upscale([frame], scale, opts)
-        if len(one) != 1:
-            raise AlgorithmError(f"{algorithm_id} returned {len(one)} frames for 1 input.")
-        scaled.append(one[0])
-        _report(progress, "scale", index + 1, total)
+
+    def job(frame: np.ndarray) -> np.ndarray:
+        return _one_frame(registered, frame, scale, opts, algorithm_id)
+
+    with contextlib.closing(ordered_map(job, frames, workers)) as results:
+        for index, one in enumerate(results):
+            scaled.append(one)
+            _report(progress, "scale", index + 1, total)
     return scaled
 
 

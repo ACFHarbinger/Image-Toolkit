@@ -198,3 +198,112 @@ def test_adversarial_geometries_and_alpha_match_reference():
                 np.testing.assert_allclose(actual[..., 3], reference[..., 3], atol=_LEVEL, rtol=0)
                 visible = reference[..., 3] > 1e-6
                 np.testing.assert_allclose(actual[..., :3][visible], reference[..., :3][visible], atol=_LEVEL, rtol=0)
+
+
+def test_dering_strength_notes_name_what_ran() -> None:
+    """#1167: a strength below 1 that a route ignores, and downscale aliasing, are named."""
+    frame = _step(12, 16, 0.2, 0.8)
+    _down, down_opts = _upscale(frame, (8, 6), {"quality": "fast", "dering_strength": 0.5})
+    assert down_opts["_scale_path"] == "cpu-taps-mask"
+    assert down_opts["_dering_note"] == "dering strength 0.5 not used: downscales keep the full clamp"
+    assert down_opts["_alias_note"] == "dering on a downscale can alias"
+
+    _balanced, balanced_opts = _upscale(frame, (32, 24), {"quality": "balanced", "dering_strength": 0.5})
+    assert balanced_opts["_dering_note"] == "dering strength 0.5 not used: balanced keeps the full clamp"
+    assert "_alias_note" not in balanced_opts
+
+    _fast, fast_opts = _upscale(frame, (32, 24), {"quality": "fast", "dering_strength": 0.5})
+    assert fast_opts["_scale_path"] == "cpu-sgemm-opencv-strength"
+    assert "_dering_note" not in fast_opts and "_alias_note" not in fast_opts
+
+    _full, full_opts = _upscale(frame, (8, 6), {"quality": "fast"})
+    assert "_dering_note" not in full_opts
+    assert full_opts["_alias_note"] == "dering on a downscale can alias"
+
+    other = {"size": (8, 6), "params": {"quality": "fast", "dering_strength": 0.5}}
+    get_algorithm("lanczos").upscale([frame], 0.5, other)
+    assert "_dering_note" not in other and "_alias_note" not in other
+
+
+def test_dering_strength_note_on_the_fallback_routes(monkeypatch) -> None:
+    _out, opts = _upscale(_step(6, 8, 0.0, 1.0), (16, 10), {"quality": "fast", "dering_strength": 0.25})
+    assert opts["_scale_path"] == "cpu-taps-mask-fallback"
+    assert opts["_dering_note"] == f"dering strength 0.25 not used: {_resize._WINDOW_UNFIT}"
+    monkeypatch.setattr(_resize, "cv2", None)
+    _out, opts = _upscale(_step(12, 16, 0.0, 1.0), (32, 24), {"quality": "fast", "dering_strength": 0.25})
+    assert opts["_dering_note"] == "dering strength 0.25 not used: OpenCV is missing"
+
+
+def test_note_dering_follows_the_gpu_route() -> None:
+    """gpu_batch passes its own window check; the helper is the whole GPU change."""
+    opts = {"params": {"dering_strength": 0.5}}
+    _resize.note_dering(opts, "fast", False, None)
+    assert "_dering_note" not in opts
+    _resize.note_dering(opts, "fast", False, _resize._WINDOW_UNFIT)
+    assert opts["_dering_note"] == f"dering strength 0.5 not used: {_resize._WINDOW_UNFIT}"
+    _resize.note_dering(opts, "exact", True, _resize._WINDOW_UNFIT)
+    assert opts["_dering_note"] == "dering strength 0.5 not used: exact keeps the full clamp"
+    assert opts["_alias_note"] == "dering on a downscale can alias"
+    _resize.note_dering(opts, "fast", False, None)
+    assert "_dering_note" not in opts and "_alias_note" not in opts
+
+
+def test_finish_messages_carry_the_dering_notes(tmp_path) -> None:
+    from middleware.src.services.media.gif_upscale.pipeline import resample_gif, resample_still
+    from PIL import Image
+
+    source = tmp_path / "clip.gif"
+    frames = [Image.new("RGB", (16, 12), color) for color in ((200, 40, 40), (40, 40, 200))]
+    frames[0].save(source, format="GIF", save_all=True, append_images=frames[1:], duration=40, loop=0)
+    params = {"algorithm": "lanczos3-dering", "quality": "fast", "dering_strength": 0.5, "factor": 0.5}
+    result = resample_gif(str(source), str(tmp_path / "down.gif"), dict(params))
+    assert result["success"] is True, result["message"]
+    assert result["notes"] == [
+        "dering strength 0.5 not used: downscales keep the full clamp",
+        "dering on a downscale can alias",
+    ]
+    assert "note=dering strength 0.5 not used: downscales keep the full clamp" in result["message"]
+    assert "note=dering on a downscale can alias" in result["message"]
+
+    still = tmp_path / "still.png"
+    frames[0].save(still)
+    for frame in frames:
+        frame.close()
+    still_result = resample_still(str(still), str(tmp_path / "still-down.png"), dict(params))
+    assert still_result["success"] is True
+    assert still_result["notes"] == result["notes"]
+    assert "note=dering on a downscale can alias" in still_result["message"]
+
+    up = resample_gif(str(source), str(tmp_path / "up.gif"), {**params, "factor": 2})
+    assert up["notes"] == [] and "note=" not in up["message"]
+
+
+def test_gpu_leases_keep_the_dering_notes_on_the_callers_opts(monkeypatch) -> None:
+    """A pinned device under an arbiter, and two devices, lease on per-device copies of opts."""
+    from types import SimpleNamespace
+
+    from middleware.src.core.gpu_lease_arbiter import GpuLeaseArbiter
+    from middleware.src.services.media.gif_upscale import gpu_schedule
+
+    def fake_acquire(**kwargs):
+        # Stands in for GpuResampleSession.__init__, which notes on the dict it receives.
+        _resize.note_dering(kwargs["opts"], "exact", True, None)
+        device = kwargs["opts"]["params"]["device"]
+        return SimpleNamespace(device_index=int(device.split(":")[1]), device_name=device), None
+
+    monkeypatch.setattr(gpu_schedule, "acquire_gpu_session", fake_acquire)
+    devices = (
+        {"index": 0, "total_gb": 24.0, "free_gb": 10.0},
+        {"index": 1, "total_gb": 24.0, "free_gb": 8.0},
+    )
+    expected = {
+        "_dering_note": "dering strength 0.5 not used: exact keeps the full clamp",
+        "_alias_note": "dering on a downscale can alias",
+    }
+    for params in ({"dering_strength": 0.5}, {"dering_strength": 0.5, "device": "cuda:1"}):
+        opts = {"params": params}
+        sessions, reason = gpu_schedule.acquire_gpu_sessions(
+            src_h=8, src_w=8, dst_h=4, dst_w=4, opts=opts, arbiter=GpuLeaseArbiter(devices=devices)
+        )
+        assert reason is None and sessions
+        assert {key: opts.get(key) for key in expected} == expected, params

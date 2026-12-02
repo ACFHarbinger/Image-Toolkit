@@ -290,6 +290,13 @@ def _resize_frame(
     )
     if algorithm_id == _LANCZOS_DERING:
         opts["_scale_path"] = _SCALE_PATH[route]
+        if dering:
+            unfit = None
+            if not plan["window"]:
+                unfit = _WINDOW_UNFIT
+            elif cv2 is None:
+                unfit = "OpenCV is missing"
+            note_dering(opts, quality, dst_w < src_w or dst_h < src_h, unfit)
     if route in ("sgemm", "strength"):
         strength = None if route != "strength" else _dering_strength(opts)
         return _resize_lanczos_sgemm(array, plan, algorithm_id, clip_unit=clip_unit, strength=strength)
@@ -381,6 +388,38 @@ def _dering_strength(opts: dict) -> float:
     if not np.isfinite(value):
         return 1.0
     return float(min(1.0, max(0.0, value)))
+
+
+_WINDOW_UNFIT = "the 6x6 clamp window does not fit this size"
+
+# Keys note_dering writes; pipeline._notes reads them and gpu_schedule copies them off per-device opts.
+NOTE_KEYS = ("_dering_note", "_alias_note")
+
+
+def note_dering(opts: dict, quality: str, downscale: bool, unfit: str | None) -> None:
+    """Name a dering_strength below 1 that did not apply, and downscale aliasing (#1167).
+
+    Only ``fast`` upscales whose 6x6 window fits (``unfit`` is None) blend by strength;
+    every other route clamps fully. mpv's antiring docs warn that a clamp on a
+    downscale adds aliasing. Rewritten per frame, so a reused opts stays current.
+    """
+    strength = _dering_strength(opts)
+    reason = None
+    if strength < 1.0:
+        if quality != "fast":
+            reason = f"{quality} keeps the full clamp"
+        elif downscale:
+            reason = "downscales keep the full clamp"
+        else:
+            reason = unfit
+    if reason:
+        opts["_dering_note"] = f"dering strength {strength:g} not used: {reason}"
+    else:
+        opts.pop("_dering_note", None)
+    if downscale:
+        opts["_alias_note"] = "dering on a downscale can alias"
+    else:
+        opts.pop("_alias_note", None)
 
 
 def _frame_opaque(frame: np.ndarray) -> bool:
@@ -631,7 +670,9 @@ def _ewa(image: np.ndarray, dst_w: int, dst_h: int, algorithm_id: str) -> np.nda
     chunk = _ewa_chunk(dst_w, y_off.size, x_off.size)
     for start in range(0, dst_h, chunk):
         stop = min(dst_h, start + chunk)
-        out[start:stop] = _ewa_rows(image, src_x, src_y[start:stop], x_off, y_off, blur_x, blur_y, support, algorithm_id)
+        out[start:stop] = _ewa_rows(
+            image, src_x, src_y[start:stop], x_off, y_off, blur_x, blur_y, support, algorithm_id
+        )
     return out
 
 

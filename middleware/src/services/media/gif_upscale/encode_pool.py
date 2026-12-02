@@ -7,11 +7,12 @@ parent process stays the only writer and emits frames in sequence order.
 from __future__ import annotations
 
 import multiprocessing
-import os
 from collections.abc import Callable
 from typing import Any
 
 import numpy as np
+
+from middleware.src.services.media.gif_upscale.threads import limit_native_threads
 
 # Set in worker processes only. A worker must not start another encode pool.
 _IN_ENCODE_WORKER = False
@@ -21,11 +22,8 @@ def _limit_worker_threads() -> None:
     """Cap native thread pools inside one encode process."""
     global _IN_ENCODE_WORKER
     _IN_ENCODE_WORKER = True
-    # The child inherits the parent's environment, then overrides these.
-    # Assignments here do not change the parent process.
-    os.environ["OPENBLAS_NUM_THREADS"] = "1"
-    os.environ["OMP_NUM_THREADS"] = "1"
-    os.environ["OPENCV_NUM_THREADS"] = "1"
+    # numpy is already loaded here, so the env vars alone would not cap OpenBLAS.
+    limit_native_threads(1)
 
 
 def encode_indexed_frame(index: np.ndarray, use_pillow_lzw: bool) -> bytes:

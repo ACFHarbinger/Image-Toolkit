@@ -45,8 +45,8 @@ def test_many_frames_need_the_stream_path(tmp_path) -> None:
 
 
 def test_detailed_indexed_round_trip(tmp_path):
-    from PIL import Image
     from middleware.src.services.media.gif_upscale.encode import IndexedGifWriter
+    from PIL import Image
 
     for size in (32, 128, 256):
         pixels = np.random.default_rng(size).integers(0, 256, (size, size), dtype=np.uint8)

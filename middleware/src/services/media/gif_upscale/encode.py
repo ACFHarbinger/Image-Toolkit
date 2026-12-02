@@ -8,17 +8,21 @@ previous frame), and keeps a transparent index when any frame needs it.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, Protocol
 
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
 from middleware.src.services.media.gif_upscale.encode_pool import FrameEncodePool
+from middleware.src.services.media.gif_upscale.threads import ordered_map
 
 _BAYER_8 = np.array(
     [
@@ -37,6 +41,8 @@ _BAYER_8 = np.array(
 
 # Above this size of scaled RGBA floats, a clip is written one frame at a time.
 STREAM_RGBA_BYTES = 256 * 1024 * 1024
+
+PALETTE_MODES = ("mediancut", "libimagequant")
 
 
 class IndexedGifWriter:
@@ -244,45 +250,156 @@ def encode_gif(
     encoder: str = "temporal",
     dither: str = "ordered",
     quality: str = "balanced",
+    palette_mode: str = "mediancut",
     progress: Callable[[str, int, int], None] | None = None,
+    timings: dict[str, float] | None = None,
+    notes: list[str] | None = None,
+    workers: int = 1,
 ) -> str:
-    """Write an animated GIF. Returns the encoder that actually ran."""
+    """Write an animated GIF. Returns the encoder that actually ran.
+
+    ``palette_mode`` is the temporal writer's shared-palette method. ``timings`` gains
+    palette, index and lzw seconds; a gifski run is all lzw. ``notes`` gains one line
+    when the requested encoder did not run, and why, so the fallback is never silent.
+    ``workers`` above 1 indexes that many frames at once; Pillow's save stays serial,
+    so the bytes match ``workers=1``.
+    """
     if not frames:
         raise ValueError("GIF has no frames.")
     if len(durations) != len(frames):
         raise ValueError("each frame needs a duration")
+    if palette_mode not in PALETTE_MODES:
+        raise AlgorithmError(f"Unknown palette_mode {palette_mode!r}; use mediancut or libimagequant.")
     chosen = encoder.strip().lower()
-    if chosen == "gifski":
-        if _encode_gifski(path, frames, durations, loop):
-            return "gifski"
+
+    def write(method: str) -> None:
         _write_palette_gif(
-            path, frames, durations, loop, dither=dither, method="mediancut", quality=quality, progress=progress
+            path,
+            frames,
+            durations,
+            loop,
+            dither=dither,
+            method=method,
+            quality=quality,
+            progress=progress,
+            timings=timings,
+            workers=workers,
         )
+
+    def fell_back(ran: str, why: str) -> None:
+        # No '=' or commas: the finish line lists these as note=... entries.
+        if notes is not None:
+            notes.append(f"encoder {chosen} fell back to {ran}: {why}")
+
+    if chosen == "gifski":
+        if _timed_gifski(path, frames, durations, loop, timings):
+            return "gifski"
+        write(palette_mode)
+        fell_back("the temporal writer", _GIFSKI_UNEVEN)
         return "temporal"
     if chosen == "libimagequant":
-        _write_palette_gif(
-            path, frames, durations, loop, dither=dither, method="libimagequant", quality=quality, progress=progress
-        )
+        write("libimagequant")
         return "libimagequant"
     if chosen not in {"temporal", "auto"}:
         raise AlgorithmError(f"Unknown GIF encoder {encoder!r}.")
-    if chosen == "auto" and shutil.which("gifski"):
-        try:
-            if _encode_gifski(path, frames, durations, loop):
-                return "gifski"
-        except (OSError, subprocess.CalledProcessError):
-            pass
-        try:
-            _write_palette_gif(
-                path, frames, durations, loop, dither=dither, method="libimagequant", quality=quality, progress=progress
-            )
-            return "libimagequant"
-        except AlgorithmError:
-            pass
-    _write_palette_gif(
-        path, frames, durations, loop, dither=dither, method="mediancut", quality=quality, progress=progress
-    )
+    if chosen == "auto":
+        ran, why = _encode_auto(lambda: _timed_gifski(path, frames, durations, loop, timings), write)
+        if why:
+            fell_back("libimagequant" if ran == "libimagequant" else "the temporal writer", why)
+        if ran != "temporal":
+            return ran
+    write(palette_mode)
     return "temporal"
+
+
+_GIFSKI_UNEVEN = "the frame delays do not fit one gifski fps"
+
+
+def _encode_auto(gifski: Callable[[], bool], write: Callable[[str], None]) -> tuple[str, str]:
+    """gifski, then libimagequant. Returns the encoder that wrote, or temporal for the caller, and why gifski did not."""
+    if not shutil.which("gifski"):
+        return "temporal", "gifski is not installed"
+    try:
+        if gifski():
+            return "gifski", ""
+        why = _GIFSKI_UNEVEN
+    except (OSError, subprocess.CalledProcessError):
+        why = "gifski failed"
+    try:
+        write("libimagequant")
+    except AlgorithmError:
+        return "temporal", f"{why}; libimagequant is not available"
+    return "libimagequant", why
+
+
+def _add_seconds(timings: dict[str, float] | None, stage: str, started: float) -> None:
+    if timings is not None:
+        timings[stage] = timings.get(stage, 0.0) + time.perf_counter() - started
+
+
+def _timed_gifski(
+    path: str, frames: list[np.ndarray], durations: list[int], loop: int, timings: dict[str, float] | None
+) -> bool:
+    started = time.perf_counter()
+    try:
+        return _encode_gifski(path, frames, durations, loop)
+    finally:
+        _add_seconds(timings, "lzw", started)
+
+
+class AnimationWriter(Protocol):
+    """One animated output container. GIF is the only one; APNG or WebP would be another class."""
+
+    def open(self, path: str, loop: int) -> None: ...
+
+    def add_frame(self, rgba: np.ndarray, duration_ms: int) -> None: ...
+
+    def close(self) -> str:
+        """Write the file and return the encoder that ran."""
+        ...
+
+
+class GifAnimationWriter:
+    """``encode_gif`` behind ``AnimationWriter``. It buffers: the shared palette needs every frame first."""
+
+    def __init__(self, **options: Any) -> None:
+        self._options = options
+        self._path: str | None = None
+        self._loop = 0
+        self._frames: list[np.ndarray] = []
+        self._durations: list[int] = []
+
+    def open(self, path: str, loop: int) -> None:
+        self._path = path
+        self._loop = int(loop)
+        self._frames = []
+        self._durations = []
+
+    def add_frame(self, rgba: np.ndarray, duration_ms: int) -> None:
+        if self._path is None:
+            raise AlgorithmError("Open the GIF writer before adding frames.")
+        self._frames.append(rgba)
+        self._durations.append(int(duration_ms))
+
+    def close(self) -> str:
+        if self._path is None:
+            raise AlgorithmError("The GIF writer was never opened.")
+        path, frames, durations = self._path, self._frames, self._durations
+        self._path, self._frames, self._durations = None, [], []
+        return encode_gif(path, frames, durations, self._loop, **self._options)
+
+
+_WRITERS: dict[str, Callable[..., AnimationWriter]] = {"gif": GifAnimationWriter}
+
+
+def open_animation_writer(container: str, path: str, loop: int, **options: Any) -> AnimationWriter:
+    """An opened writer for ``container``. ``options`` go to that container's encoder."""
+    factory = _WRITERS.get(str(container).strip().lower())
+    if factory is None:
+        raise AlgorithmError(f"Unknown animation container {container!r}; supported: {', '.join(_WRITERS)}.")
+    writer = factory(**options)
+    writer.open(path, loop)
+    return writer
 
 
 def _as_uint8(frame: np.ndarray) -> np.ndarray:
@@ -302,29 +419,48 @@ def _write_palette_gif(
     method: str,
     quality: str = "balanced",
     progress: Callable[[str, int, int], None] | None = None,
+    timings: dict[str, float] | None = None,
+    workers: int = 1,
 ) -> None:
+    started = time.perf_counter()
     uint8 = [_as_uint8(frame) for frame in frames]
     transparent = any(int(frame[:, :, 3].min()) < 128 for frame in uint8)
     colors = 255 if transparent else 256
+    if progress is not None:
+        progress("palette", 0, 1)
     palette = _shared_palette(uint8, colors, method)
     if transparent:
         palette = np.vstack([np.zeros((1, 3), dtype=np.float32), palette])
+    _add_seconds(timings, "palette", started)
+    started = time.perf_counter()
     active_colors = palette[1:] if transparent else palette
     lut = build_palette_lut(active_colors) if _normalize_quality(quality) != "exact" else None
-    images = []
-    frame_count = len(uint8)
-    for frame_index, frame in enumerate(uint8):
-        if progress is not None:
-            progress("encode", frame_index, frame_count)
+    # Built before any frame thread starts: the cache eviction is not thread-safe.
+    _bayer_grid(*uint8[0].shape[:2])
+
+    def index_one(frame: np.ndarray) -> np.ndarray:
         index = _indexes(frame[:, :, :3], active_colors, dither, quality=quality, lut=lut)
         if transparent:
             index = index + 1
             index[frame[:, :, 3] < 128] = 0
-        images.append(_paletted(index, palette))
+        return index
+
+    images = []
+    frame_count = len(uint8)
+    if progress is not None:
+        progress("encode", 0, frame_count)
+    with contextlib.closing(ordered_map(index_one, uint8, workers)) as indexed:
+        for frame_index, index in enumerate(indexed):
+            # Reported after the frame, so cancel lands between frames for any worker count.
+            if progress is not None and frame_index + 1 < frame_count:
+                progress("encode", frame_index + 1, frame_count)
+            images.append(_paletted(index, palette))
+    _add_seconds(timings, "index", started)
     extra: dict = {"disposal": 2, "optimize": False}
     if transparent:
         extra["transparency"] = 0
     Path(path).parent.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
     images[0].save(
         path,
         format="GIF",
@@ -334,6 +470,7 @@ def _write_palette_gif(
         loop=int(loop),
         **extra,
     )
+    _add_seconds(timings, "lzw", started)
     for image in images:
         image.close()
 
