@@ -1,7 +1,8 @@
 """Standalone HIE PySide6 application entry point.
 
 Run from the repo root with ``python -m gui.src.legacy.hie_gui.main [--image PATH]``,
-or through the ``hie-gui`` console script.
+or ``just hie-gui``. There is no console script: the editable install does
+not put ``gui`` on sys.path.
 """
 
 from __future__ import annotations

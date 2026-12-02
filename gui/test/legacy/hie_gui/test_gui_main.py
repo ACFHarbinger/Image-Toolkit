@@ -3,8 +3,6 @@
 import os
 import subprocess
 import sys
-import tomllib
-from importlib import import_module
 from pathlib import Path
 
 from PIL import Image
@@ -40,19 +38,20 @@ def test_create_window_reports_an_unreadable_image(q_app, tmp_path, capsys):
     assert "could not open image" in capsys.readouterr().err
 
 
-def test_hie_gui_console_script_targets_main():
-    project = tomllib.loads((REPO_ROOT / "gui" / "pyproject.toml").read_text(encoding="utf-8"))
-    module_name, _, attr = project["project"]["scripts"]["hie-gui"].partition(":")
-    assert getattr(import_module(module_name), attr) is import_module("gui.src.legacy.hie_gui.main").main
+def test_hie_gui_just_recipe_runs_the_package_module():
+    recipe = (REPO_ROOT / "tools" / "gui" / "justfile").read_text(encoding="utf-8")
+    assert "python -m gui.src.legacy.hie_gui.main {{ARGS}}" in recipe
 
 
 def test_runner_resolves_as_a_package_module():
+    # Mirror the just recipe: cwd is the repo root and nothing else is on the path.
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     result = subprocess.run(
         [sys.executable, "-m", "gui.src.legacy.hie_gui.main", "--help"],
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "CUDA_VISIBLE_DEVICES": "", "PYTHONPATH": str(REPO_ROOT)},
+        env={**env, "QT_QPA_PLATFORM": "offscreen", "CUDA_VISIBLE_DEVICES": ""},
         timeout=120,
     )
     assert result.returncode == 0, result.stderr
