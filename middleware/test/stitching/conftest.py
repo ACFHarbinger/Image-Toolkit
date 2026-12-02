@@ -1,10 +1,10 @@
 """Shared pytest fixtures for the absorbed ASP stitching tests.
 
 Stitching code, benchmarks and tests still import the pre-absorption names
-``asp_backend``, ``asp_backend_benchmark``, ``asp_backend_evaluation`` and
-``middleware.src.stitching_{benchmark,evaluation}``. They are served here as
-aliases of the real packages, so both spellings return the same module
-objects.
+``asp_backend``, ``asp_backend_benchmark``, ``asp_backend_evaluation``,
+``middleware.src.stitching_{benchmark,evaluation}`` and ``asp_gui``. They are
+served here as aliases of the real packages, so both spellings return the
+same module objects.
 """
 
 from __future__ import annotations
