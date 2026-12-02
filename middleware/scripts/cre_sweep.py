@@ -14,6 +14,8 @@ Usage:
 Reads the store at SQLITE_PATH (run ``recommend ingest`` first), or embeds
 the --data files into an in-memory store:
     python middleware/scripts/cre_sweep.py --data data/cre/sample.json --data data/cre/sample_books.json
+
+Bad input (unreadable or invalid --golden/--data, missing or empty store) exits 2.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import click  # noqa: E402
 import cre_evaluate as ev  # noqa: E402
 from rich.console import Console  # noqa: E402
+from rich.markup import escape  # noqa: E402
 from rich.table import Table  # noqa: E402
 
 console = Console()
@@ -113,12 +116,15 @@ def sweep(
     """
     from middleware.src.cre.core.config import get_settings
     from middleware.src.cre.data.embedder import Embedder
-    from middleware.src.cre.data.store import SQLiteStore
 
-    golden_queries = json.loads(Path(golden_path).read_text())
+    try:
+        golden_queries = json.loads(Path(golden_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        console.print(f"[red]Error:[/red] {escape(str(e))}")
+        sys.exit(2)
     cfg = get_settings()
     embedder = ev.MemoEmbedder(Embedder(cfg.embed_model, cfg.embed_max_length, cfg.sparse_max_length))
-    store = ev.build_store([Path(p) for p in data_paths], embedder, cfg) if data_paths else SQLiteStore(cfg)
+    store = ev.open_store([Path(p) for p in data_paths], embedder, cfg)
 
     combinations = []
     for lam, fusion, (dw, sw) in itertools.product(lambdas, fusions, weights):

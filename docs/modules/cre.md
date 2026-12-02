@@ -232,7 +232,7 @@ python middleware/scripts/cre_evaluate.py --data data/cre/sample.json --data dat
     [--rerank] [--k 10] [--baseline FILE] [--fail-under X] [--write-baseline FILE] [--csv out.csv]
 ```
 
-`--data` embeds the files into an in-memory store; without it the script reads the store at `SQLITE_PATH`. It exits 1 when mean NDCG@K is below `--fail-under`, or below the baseline's value for the mode (`rerank` / `no_rerank`) by more than `--tolerance` (0.005); 2 on bad input. A baseline file is `{"k": 10, "mean_ndcg": {"no_rerank": …, "rerank": …}, "embed_model": …, "data": […]}`; `--write-baseline` records the current mode. Before a reranker or retrieval change, run both modes against the baseline.
+`--data` embeds the files into an in-memory store; without it the script reads the store at `SQLITE_PATH`. It exits 1 when mean NDCG@K is below `--fail-under`, or below the baseline's value for the mode (`rerank` / `no_rerank`) by more than `--tolerance` (0.005); 2 on bad input (unreadable or invalid `--golden`, `--baseline` or `--data`, or a missing or empty store), so a gate never mistakes bad input for a regression. `cre_sweep.py` uses the same exit 2. A baseline file is `{"k": 10, "mean_ndcg": {"no_rerank": …, "rerank": …}, "embed_model": …, "data": […]}`; `--write-baseline` records the current mode. Before a reranker or retrieval change, run both modes against the baseline.
 
 No baseline is committed yet: it has to come from a run with the real BGE-M3 and reranker weights. `middleware/test/cre/test_evaluate.py` unit-tests the metrics and gates, checks that every golden query's filters admit its expected ids, and smoke-runs both scripts with a mock embedder so they cannot rot. `cre_sweep.py` takes the same `--data` option.
 

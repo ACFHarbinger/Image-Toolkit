@@ -41,6 +41,7 @@ sys.path.insert(0, str(_REPO))
 
 import click  # noqa: E402
 from rich.console import Console  # noqa: E402
+from rich.markup import escape  # noqa: E402
 from rich.table import Table  # noqa: E402
 
 console = Console()
@@ -113,21 +114,51 @@ class MemoEmbedder:
         return self._inner.embed_batch(*args, **kwargs)
 
 
-def build_store(data_paths: list[Path], embedder: Any, cfg: Any) -> Any:
-    """Embed *data_paths* into a fresh in-memory SQLiteStore."""
+def load_items(data_paths: list[Path]) -> list:
+    """Validate *data_paths*; raise ValueError/OSError on unreadable or invalid input."""
     from middleware.src.cre.data.ingest import load_and_validate
-    from middleware.src.cre.data.store import SQLiteStore
 
     items = []
     for path in data_paths:
         valid, skipped = load_and_validate(Path(path), Console(file=io.StringIO()))
         if skipped:
-            raise ValueError(f"{path}: {len(skipped)} invalid item(s)")
+            raise ValueError(f"{path}: {len(skipped)} invalid item(s); run `recommend ingest` on it to see them")
         items.extend(valid)
+    return items
+
+
+def build_store(data_paths: list[Path], embedder: Any, cfg: Any, items: Optional[list] = None) -> Any:
+    """Embed *data_paths* (or pre-loaded *items*) into a fresh in-memory SQLiteStore."""
+    from middleware.src.cre.data.store import SQLiteStore
+
+    if items is None:
+        items = load_items(data_paths)
     store = SQLiteStore(cfg.model_copy(update={"sqlite_path": ":memory:"}))
     store.create_collection()
     store.upsert(embedder.embed_batch(items, batch_size=cfg.batch_size))
     return store
+
+
+def open_store(data_paths: list[Path], embedder: Any, cfg: Any) -> Any:
+    """Return the store to evaluate; bad input exits 2 so it never reads as a regression."""
+    import sqlite3
+
+    from middleware.src.cre.data.store import SQLiteStore
+
+    # Only loading is guarded: an embedding failure is a crash, not bad input.
+    try:
+        items = load_items(data_paths) if data_paths else None
+        if items is None:
+            if cfg.sqlite_path != ":memory:" and not Path(cfg.sqlite_path).is_file():
+                raise ValueError(f"no store at {cfg.sqlite_path}; run `recommend ingest` or pass --data")
+            store = SQLiteStore(cfg)
+            if store.collection_info()["points_count"] == 0:
+                raise ValueError(f"store at {cfg.sqlite_path} is empty; run `recommend ingest` or pass --data")
+            return store
+    except (OSError, ValueError, sqlite3.Error) as e:
+        console.print(f"[red]Error:[/red] {escape(str(e))}")
+        sys.exit(2)
+    return build_store(data_paths, embedder, cfg, items=items)
 
 
 # ------------------------------------------------------------------
@@ -289,18 +320,17 @@ def evaluate(
     """Evaluate retrieval (and optionally the reranker) against the golden query set."""
     from middleware.src.cre.core.config import get_settings
     from middleware.src.cre.data.embedder import Embedder
-    from middleware.src.cre.data.store import SQLiteStore
 
     try:
         golden = json.loads(Path(golden_path).read_text(encoding="utf-8"))
         baseline = json.loads(Path(baseline_path).read_text(encoding="utf-8")) if baseline_path else None
     except (OSError, ValueError) as e:
-        console.print(f"[red]Error:[/red] {e}")
+        console.print(f"[red]Error:[/red] {escape(str(e))}")
         sys.exit(2)
 
     cfg = get_settings()
     embedder = Embedder(cfg.embed_model, cfg.embed_max_length, cfg.sparse_max_length)
-    store = build_store([Path(p) for p in data_paths], embedder, cfg) if data_paths else SQLiteStore(cfg)
+    store = open_store([Path(p) for p in data_paths], embedder, cfg)
     reranker = None
     if rerank:
         from middleware.src.cre.search.reranker import Reranker

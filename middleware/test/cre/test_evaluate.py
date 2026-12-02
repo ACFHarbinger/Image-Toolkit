@@ -209,3 +209,45 @@ def test_sweep_cli_smoke(mocked):
     assert res.exit_code == 0, res.output
     assert "Best config" in res.output
     assert len(csv_path.read_text(encoding="utf-8").splitlines()) == 3
+
+
+_BAD_RECORD = {"id": "x", "title": "X", "type": "anime", "rating": 42}
+
+
+@pytest.mark.parametrize("cmd", ["evaluate", "sweep"])
+@pytest.mark.parametrize(
+    "content",
+    [json.dumps({"a": 1}), json.dumps([_BAD_RECORD]), "[{not json"],
+    ids=["not-array", "invalid-record", "malformed"],
+)
+def test_bad_data_exits_2_not_regression(mocked, cmd, content):
+    bad = mocked / "bad.json"
+    bad.write_text(content, encoding="utf-8")
+    fn = ev.evaluate if cmd == "evaluate" else sweep_mod.sweep
+    res = CliRunner().invoke(fn, ["--data", str(bad)])
+    assert res.exit_code == 2, res.output
+    assert "Traceback" not in res.output and "Error:" in res.output
+
+
+@pytest.mark.parametrize("cmd", ["evaluate", "sweep"])
+def test_missing_or_empty_sqlite_store_exits_2(mocked, cmd):
+    from middleware.src.cre.core.config import get_settings
+    from middleware.src.cre.data.store import SQLiteStore
+
+    fn = ev.evaluate if cmd == "evaluate" else sweep_mod.sweep
+    missing = CliRunner().invoke(fn, [])
+    assert missing.exit_code == 2 and "no store" in missing.output
+    assert not Path(get_settings().sqlite_path).exists()
+
+    store = SQLiteStore(get_settings())
+    store.create_collection()
+    store.close()
+    empty = CliRunner().invoke(fn, [])
+    assert empty.exit_code == 2 and "empty" in empty.output
+
+
+def test_sweep_bad_golden_exits_2(mocked):
+    bad = mocked / "golden.json"
+    bad.write_text("{oops", encoding="utf-8")
+    res = CliRunner().invoke(sweep_mod.sweep, ["--golden", str(bad), *_data_args()])
+    assert res.exit_code == 2 and "Traceback" not in res.output
