@@ -16,9 +16,13 @@ def _inspect_exit_code(exit_code: int) -> List[str]:
     if exit_code == 0:
         return []
     if exit_code in (134, -6):
-        return ["Process aborted via SIGABRT (exit 134/abort) — typically glibc heap corruption assertion or uncaught C++ exception."]
+        return [
+            "Process aborted via SIGABRT (exit 134/abort) — typically glibc heap corruption assertion or uncaught C++ exception."
+        ]
     if exit_code in (139, -11):
-        return ["Process terminated via SIGSEGV (exit 139/segmentation fault) — invalid pointer dereference or use-after-free."]
+        return [
+            "Process terminated via SIGSEGV (exit 139/segmentation fault) — invalid pointer dereference or use-after-free."
+        ]
     return [f"Process exited with non-zero error code {exit_code}."]
 
 
@@ -37,9 +41,13 @@ def _inspect_session(session: "Session") -> List[str]:
             f"Active in-flight operations at termination ({len(orphans)} orphaned): Subsystems involved: {', '.join(sorted(orphan_categories))} ({', '.join(sorted(orphan_names)[:4])})."
         )
         if "downloader" in orphan_categories or any("download" in n for n in orphan_names):
-            out.append("Network/Downloader concurrency pattern: Download worker was actively processing HTTP/TLS requests during the fault. Verify socket notifier and thread safety.")
+            out.append(
+                "Network/Downloader concurrency pattern: Download worker was actively processing HTTP/TLS requests during the fault. Verify socket notifier and thread safety."
+            )
         if "scanner" in orphan_categories and "extractor" in orphan_categories:
-            out.append("Multi-worker pipeline contention: Gallery directory scanner and video extractor were running simultaneously.")
+            out.append(
+                "Multi-worker pipeline contention: Gallery directory scanner and video extractor were running simultaneously."
+            )
 
     overlaps = session.overlapping_windows()
     if overlaps:
@@ -55,13 +63,19 @@ def _inspect_gdb(gdb_trace: str) -> List[str]:
     out: List[str] = []
     trace_lower = gdb_trace.lower()
     if "deleteorphaned" in trace_lower:
-        out.append("Native Qt crash signature: Corrupted connection list in QObjectPrivate::ConnectionData::deleteOrphaned.")
+        out.append(
+            "Native Qt crash signature: Corrupted connection list in QObjectPrivate::ConnectionData::deleteOrphaned."
+        )
     elif "qsocketnotifier" in trace_lower or "invalid socket" in trace_lower:
-        out.append("Qt socket notifier cross-thread violation: Socket notifiers were accessed or freed from a non-owner thread.")
+        out.append(
+            "Qt socket notifier cross-thread violation: Socket notifiers were accessed or freed from a non-owner thread."
+        )
     elif "corrupted size vs. prev_size" in trace_lower or "malloc" in trace_lower:
         out.append("Glibc memory corruption: Heap chunk header corruption during malloc/free consolidation.")
     elif "qobject::connect" in trace_lower:
-        out.append("Native Qt connection crash: QObject::connect executed on corrupted receiver/sender object pointers.")
+        out.append(
+            "Native Qt connection crash: QObject::connect executed on corrupted receiver/sender object pointers."
+        )
     return out
 
 
@@ -71,7 +85,10 @@ def generate_hypothesis(
     gdb_trace: str = "",
 ) -> str:
     """Generate a structured, natural-language hypothesis explaining a run's findings."""
-    if exit_code == 0 and (session is None or (not session.truncated_final_line and not session.orphaned_spans() and not session.overlapping_windows())):
+    if exit_code == 0 and (
+        session is None
+        or (not session.truncated_final_line and not session.orphaned_spans() and not session.overlapping_windows())
+    ):
         return "Clean execution: Process exited with code 0 without truncated events, orphaned spans, or worker collisions."
 
     hypotheses: List[str] = []

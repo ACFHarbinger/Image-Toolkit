@@ -43,14 +43,16 @@ def investigation(store, tmp_path):
     # D1 run sidecar: <session>.run.json with command/cwd/exit.
     sidecar = session_path.with_suffix(session_path.suffix + ".run.json")
     sidecar.write_text(
-        json.dumps({
-            "run": {
-                "verb": "test",
-                "command": [sys.executable, "-c", "print('replayed-ok')"],
-                "cwd": str(tmp_path),
-                "exit_code": 0,
+        json.dumps(
+            {
+                "run": {
+                    "verb": "test",
+                    "command": [sys.executable, "-c", "print('replayed-ok')"],
+                    "cwd": str(tmp_path),
+                    "exit_code": 0,
+                }
             }
-        }),
+        ),
         encoding="utf-8",
     )
     return inv

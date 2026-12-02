@@ -33,6 +33,7 @@ def _resolve_session_path(args: Any) -> Optional[Path]:
 # export (A2)
 # ---------------------------------------------------------------------------
 
+
 def cmd_export(args: Any) -> int:
     from ..export import export_session
 
@@ -51,6 +52,7 @@ def cmd_export(args: Any) -> int:
 # diff (A2/A5)
 # ---------------------------------------------------------------------------
 
+
 def cmd_diff(args: Any) -> int:
     from ..queries import diff_sessions, format_diff
 
@@ -67,6 +69,7 @@ def cmd_diff(args: Any) -> int:
 # ---------------------------------------------------------------------------
 # resolve-offset (A2)
 # ---------------------------------------------------------------------------
+
 
 def _print_resolved(lib: str, offset: int) -> None:
     from resolve_qt_offset import find_library, resolve
@@ -104,6 +107,7 @@ def cmd_resolve_offset(args: Any) -> int:
 # prune (A2)
 # ---------------------------------------------------------------------------
 
+
 def cmd_prune(args: Any) -> int:
     sessions = list_sessions()
     keep = args.keep
@@ -119,6 +123,7 @@ def cmd_prune(args: Any) -> int:
 # ---------------------------------------------------------------------------
 # repro (A4)
 # ---------------------------------------------------------------------------
+
 
 def cmd_repro(args: Any) -> int:  # noqa: C901
     """Run a command or named scenario under telemetry (optionally gdb), then write an
@@ -170,7 +175,10 @@ def cmd_repro(args: Any) -> int:  # noqa: C901
             return 2
 
     if not cmd:
-        print("repro requires a command or scenario (tool repro --scenario <NAME> OR tool repro -- CMD ARGS...)", file=sys.stderr)
+        print(
+            "repro requires a command or scenario (tool repro --scenario <NAME> OR tool repro -- CMD ARGS...)",
+            file=sys.stderr,
+        )
         return 2
 
     env = os.environ.copy()
@@ -306,6 +314,7 @@ def _summarize(session_path: Optional[Path], exit_code: int, gdb_output: str) ->
 # bundle (D5, #391)
 # ---------------------------------------------------------------------------
 
+
 def cmd_bundle(args: Any) -> int:
     """Bundle one investigation into a portable D5 artifact.
 
@@ -334,8 +343,11 @@ def cmd_bundle(args: Any) -> int:
     print(f"  investigation: {result.investigation}")
     print(f"  sessions linked: {result.n_sessions}")
     print(f"  repro command: {' '.join(result.command) or '(none captured)'}")
-    print(f"  captures included: {result.n_captures} (--include-captures)" if result.include_captures
-          else "  captures: excluded (D20 redaction; use --include-captures)")
+    print(
+        f"  captures included: {result.n_captures} (--include-captures)"
+        if result.include_captures
+        else "  captures: excluded (D20 redaction; use --include-captures)"
+    )
     return 0
 
 
@@ -362,14 +374,21 @@ def add_parsers(sub) -> None:
     p_repro.add_argument("--scenario", default=None, help="Scenario or investigation name")
     p_repro.add_argument("--list-scenarios", action="store_true", help="List all catalogued reproduction scenarios")
     p_repro.add_argument("--gdb", action="store_true", help="Run under gdb (SIGABRT stop)")
-    p_repro.add_argument("--from-bundle", default=None, metavar="ARTIFACT",
-                         help="Replay a D5 bundle artifact (zip or folder) instead of running a new command (#391)")
+    p_repro.add_argument(
+        "--from-bundle",
+        default=None,
+        metavar="ARTIFACT",
+        help="Replay a D5 bundle artifact (zip or folder) instead of running a new command (#391)",
+    )
     p_repro.add_argument("cmd", nargs=argparse.REMAINDER, help="Command + args to run")
 
     p_bundle = sub.add_parser("bundle", help="One-click investigation bundle (D5, #391)")
     p_bundle.add_argument("investigation", help="Investigation name to bundle")
-    p_bundle.add_argument("--include-captures", action="store_true",
-                          help="Include telemetry JSONL + run sidecars (D20 redaction: off by default)")
+    p_bundle.add_argument(
+        "--include-captures",
+        action="store_true",
+        help="Include telemetry JSONL + run sidecars (D20 redaction: off by default)",
+    )
     p_bundle.add_argument("--out", default=None, help="Output directory for the artifact (default: cwd)")
     p_bundle.add_argument("--no-zip", action="store_true", help="Emit a folder instead of a zip")
     return None

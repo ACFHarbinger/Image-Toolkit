@@ -84,7 +84,10 @@ TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "term": {"type": "string"},
-                "category": {"type": "string", "enum": ["all", "notes", "investigations", "events", "sessions", "evals", "benchmarks"]},
+                "category": {
+                    "type": "string",
+                    "enum": ["all", "notes", "investigations", "events", "sessions", "evals", "benchmarks"],
+                },
             },
             "required": ["term"],
         },

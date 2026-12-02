@@ -146,18 +146,14 @@ def build_bundle(  # noqa: C901
     folder.mkdir(parents=True, exist_ok=True)
 
     # 1. Manifest + notes (D20 content).
-    (folder / MANIFEST_FILENAME).write_text(
-        json.dumps(inv.manifest, indent=2), encoding="utf-8"
-    )
+    (folder / MANIFEST_FILENAME).write_text(json.dumps(inv.manifest, indent=2), encoding="utf-8")
     notes_path = inv.notes_path
     if notes_path.exists():
         shutil.copy2(notes_path, folder / NOTES_FILENAME)
 
     # 2. Repro script.
     if command:
-        (folder / REPRO_FILENAME).write_text(
-            _repro_script(command, cwd), encoding="utf-8"
-        )
+        (folder / REPRO_FILENAME).write_text(_repro_script(command, cwd), encoding="utf-8")
 
     # 3. gdb backtrace if present.
     gdb_src = inv.root / GDB_FILENAME
@@ -264,12 +260,17 @@ def replay_bundle(artifact: Path, store: WorkspaceStore) -> Dict[str, Any]:
         raise ValueError("bundle repro.sh has no exec line")
 
     import os
+
     env = dict(os.environ)
     env["IMAGE_TOOLKIT_TELEMETRY"] = "1"
     before = time.time()
     try:
         proc = subprocess.run(
-            cmd, cwd=cwd or str(Path.cwd()), env=env, capture_output=True, text=True,
+            cmd,
+            cwd=cwd or str(Path.cwd()),
+            env=env,
+            capture_output=True,
+            text=True,
             timeout=120,
         )
     except subprocess.TimeoutExpired:

@@ -8,7 +8,15 @@ from tool.queries.hypothesis import generate_hypothesis
 
 
 def _ev(t, category, event, tid=1, tname="MainThread", **fields):
-    base = {"t": t, "wall": 1786567965.0 + t, "pid": 999, "tid": tid, "tname": tname, "category": category, "event": event}
+    base = {
+        "t": t,
+        "wall": 1786567965.0 + t,
+        "pid": 999,
+        "tid": tid,
+        "tname": tname,
+        "category": category,
+        "event": event,
+    }
     base.update(fields)
     return base
 

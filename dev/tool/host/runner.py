@@ -105,9 +105,7 @@ def run_workflow(
 
     started = time.time()
     if capture_output:
-        proc = subprocess.run(
-            command, cwd=str(cwd), env=env, capture_output=True, text=True
-        )
+        proc = subprocess.run(command, cwd=str(cwd), env=env, capture_output=True, text=True)
         stdout, stderr = proc.stdout, proc.stderr
     else:
         proc = subprocess.run(command, cwd=str(cwd), env=env, check=check)

@@ -63,8 +63,14 @@ class TestExport:
 
 class TestDiff:
     def test_event_set_delta(self, tmp_path):
-        a = Session.open(_write_session(tmp_path / "telemetry-1.jsonl", [_ev(1.0, "a", "x.start"), _ev(2.0, "a", "x.end")]))
-        b = Session.open(_write_session(tmp_path / "telemetry-2.jsonl", [_ev(1.0, "a", "x.start"), _ev(2.0, "a", "x.end"), _ev(3.0, "b", "new")]))
+        a = Session.open(
+            _write_session(tmp_path / "telemetry-1.jsonl", [_ev(1.0, "a", "x.start"), _ev(2.0, "a", "x.end")])
+        )
+        b = Session.open(
+            _write_session(
+                tmp_path / "telemetry-2.jsonl", [_ev(1.0, "a", "x.start"), _ev(2.0, "a", "x.end"), _ev(3.0, "b", "new")]
+            )
+        )
         d = diff_sessions(a, b)
         assert d["event_count_delta"] == 1
         assert "b/new" in d["only_in_b"]
@@ -78,7 +84,12 @@ class TestDiff:
 
 class TestRss:
     def test_trajectory(self, tmp_path):
-        s = Session.open(_write_session(tmp_path / "telemetry-1.jsonl", [_ev(1.0, "lifecycle", "snap", rss_mb=100.0), _ev(2.0, "lifecycle", "snap", rss_mb=200.0)]))
+        s = Session.open(
+            _write_session(
+                tmp_path / "telemetry-1.jsonl",
+                [_ev(1.0, "lifecycle", "snap", rss_mb=100.0), _ev(2.0, "lifecycle", "snap", rss_mb=200.0)],
+            )
+        )
         assert rss_trajectory(s) == [(1.0, 100.0), (2.0, 200.0)]
 
 

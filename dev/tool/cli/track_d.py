@@ -68,8 +68,7 @@ def compare_benchmarks(path_a: Path, path_b: Path, *, cwd: Optional[Path] = None
         "format": "tool.bench.compare",
         "version": 1,
         "declaration": (
-            "Evidence only. Metric deltas are not a winner claim; "
-            "human ratings outrank automated numbers."
+            "Evidence only. Metric deltas are not a winner claim; human ratings outrank automated numbers."
         ),
         "a": {
             "id": path_a.name,
