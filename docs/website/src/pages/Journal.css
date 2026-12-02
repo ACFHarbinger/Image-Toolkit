@@ -435,6 +435,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #00f0ff;
   font-size: 0.9375rem;
+  overflow-x: auto;
 }
 
 .article-ordered-list {
@@ -502,4 +503,17 @@
   .canvas-frame-preview {
     grid-template-columns: 1fr;
   }
+}
+
+/* Markdown directive failures stay visible in place (see components/journal/markdown.ts). */
+.journal-widget-error {
+  margin: 1.5rem 0;
+  padding: 0.875rem 1.25rem;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px dashed rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
 }
