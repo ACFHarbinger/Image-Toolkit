@@ -175,6 +175,10 @@ def _resample_gif_stream(
     _tick(timings, "decode", started)
     prepared = _prepare_scale(params, "gif", source_width, source_height)
     registered, scale, width, height, algorithm_id = prepared
+    if registered.spec.temporal:
+        raise AlgorithmError(
+            f"{algorithm_id} needs the whole clip at once, and this clip is too large to hold in memory; reduce clip size."
+        )
     if registered.spec.needs_gpu:
         raise AlgorithmError(
             "Neural processing of streaming clips requires a prepared temporal inference session; reduce clip size."
@@ -779,8 +783,9 @@ def _scale_frames(
     scale = width / source_width
     progress = params.get("progress")
     # No callback keeps the one batch call. A callback has to run between frames,
-    # so those jobs scale one frame at a time.
-    if progress is None or registered.spec.needs_gpu:
+    # so those jobs scale one frame at a time. A temporal backend needs every frame
+    # in one call; a GPU backend would reload its weights for each frame.
+    if progress is None or registered.spec.temporal or registered.spec.needs_gpu:
         opts = {"size": (width, height), "params": params}
         _report(progress, "scale", 0, len(frames))
         scaled = registered.upscale(frames, float(scale), opts)

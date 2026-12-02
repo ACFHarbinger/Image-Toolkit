@@ -22,7 +22,13 @@ class ResampleCancelled(Exception):
 
 @dataclass(frozen=True)
 class AlgorithmSpec:
-    """One registered backend. ``supports_scale`` empty means any positive scale."""
+    """One registered backend. ``supports_scale`` empty means any positive scale.
+
+    ``temporal`` marks a video or recurrent model whose frames depend on their
+    neighbours. The pipeline always hands it the whole clip in one call and
+    never streams it frame by frame. A per-frame backend leaves it False,
+    whatever its ``kind`` or device.
+    """
 
     id: str
     family: str
@@ -36,6 +42,7 @@ class AlgorithmSpec:
     weights_sha256: str | None
     available: Callable[[], tuple[bool, str]]
     containers: tuple[str, ...] = ("gif", "still")
+    temporal: bool = False
 
 
 @dataclass(frozen=True)
