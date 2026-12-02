@@ -381,3 +381,33 @@ def test_gif_resample_through_mode_a(tmp_path) -> None:
     with Image.open(output) as written:
         assert written.size == (24, 16)
         assert written.n_frames == 2
+
+
+def test_cuda_runs_under_the_lease_and_falls_back_to_cpu(tmp_path, monkeypatch) -> None:
+    _isolate(monkeypatch, tmp_path, "on_demand")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    released: list[str] = []
+    monkeypatch.setattr("middleware.src.comfy_matrix.gpu_lease.release", released.append)
+    mode = MODES["anime4k-mode-a"]
+
+    monkeypatch.setattr("middleware.src.comfy_matrix.try_admit", lambda *_a, **_k: "GPU busy")
+    assert anime4k_cnn._device(mode) == ("cpu", None)
+
+    monkeypatch.setattr("middleware.src.comfy_matrix.try_admit", lambda *_a, **_k: None)
+    assert anime4k_cnn._device(mode) == ("cuda", "gif-upscale-anime4k-mode-a")
+
+    devices: list[str] = []
+
+    def boom(_shaders, _frames, _algorithm_id, device="cpu"):
+        devices.append(device)
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(anime4k_cnn, "is_cached", lambda _name: True)
+    monkeypatch.setattr(anime4k_cnn, "resolve", lambda name, **_k: Path(name))
+    monkeypatch.setattr(anime4k_cnn, "load_shader", lambda path: path)
+    monkeypatch.setattr(anime4k_cnn, "upscale_frames", boom)
+    frame = np.ones((4, 4, 4), dtype=np.float32)
+    with pytest.raises(RuntimeError):
+        get_algorithm(mode.algorithm_id).upscale([frame], 2.0, {"size": (8, 8)})
+    assert devices == ["cuda"]
+    assert released == ["gif-upscale-anime4k-mode-a"]

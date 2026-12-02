@@ -8,8 +8,9 @@ converted copy lives in the repo. A pass reads named textures through
 is the weight from input lane ``in`` to output lane ``out``. ``texOff`` clamps at
 the border, so the convolutions replicate-pad.
 
-Modes follow upstream's GLSL instructions with exact 2x/4x output, so the
-AutoDownscalePre passes never fire and are left out. Clamp_Highlights is a 5x5
+Mode A / B chain like upstream's Fast presets (restore, x2, cheaper x2 for 4x);
+``-hq`` uses L where upstream's HQ uses VL, and ``-lite`` is S throughout. Output
+is exactly 2x/4x, so the AutoDownscalePre passes never fire and are left out. Clamp_Highlights is a 5x5
 luma max of the source, a few lines of torch, so it has no file.
 """
 
