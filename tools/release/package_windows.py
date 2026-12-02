@@ -15,6 +15,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __package__:
+    from .bundle_guard import SecretMaterialError, assert_bundle_clean
+else:  # run as a script: tools/release is sys.path[0]
+    from bundle_guard import SecretMaterialError, assert_bundle_clean
+
 ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
@@ -156,9 +161,13 @@ def main() -> None:
     build_crypto_lib()
     build_base_extension()
     dist_dir = build_pyinstaller()
+    assert_bundle_clean(dist_dir)
     package_zip(dist_dir, out_dir, version)
     print(f"Windows release bundle complete in {out_dir}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SecretMaterialError as exc:
+        sys.exit(f"ERROR: {exc}")

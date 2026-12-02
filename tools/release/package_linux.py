@@ -11,6 +11,11 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+if __package__:
+    from .bundle_guard import SecretMaterialError, assert_bundle_clean
+else:  # run as a script: tools/release is sys.path[0]
+    from bundle_guard import SecretMaterialError, assert_bundle_clean
+
 ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
@@ -105,6 +110,7 @@ exec "${HERE}/usr/bin/ImageToolkitApp" "$@"
         )
         apprun.chmod(0o755)
 
+        assert_bundle_clean(app_dir)
         appimagetool = ensure_appimagetool(ROOT_DIR / ".cache")
         out_file = out_dir / f"ImageToolkit-{version}-x86_64.AppImage"
 
@@ -179,6 +185,7 @@ Terminal=false
 """
         (usr_share_apps / "image-toolkit.desktop").write_text(desktop_content, encoding="utf-8")
 
+        assert_bundle_clean(pkg_dir)
         subprocess.run(
             ["dpkg-deb", "--build", "--root-owner-group", str(pkg_dir), str(out_file)],
             check=True,
@@ -193,10 +200,15 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     dist_dir = build_pyinstaller()
+    # Before any artifact is written; the staging trees are re-checked too.
+    assert_bundle_clean(dist_dir)
     package_appimage(dist_dir, out_dir, version)
     package_deb(dist_dir, out_dir, version)
     print(f"🎉 Linux release bundle complete in {out_dir}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SecretMaterialError as exc:
+        sys.exit(f"ERROR: {exc}")
