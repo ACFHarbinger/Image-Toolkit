@@ -19,6 +19,15 @@ _model = None
 _model_lock = threading.Lock()
 
 
+def _use_fp16() -> bool:
+    """fp16 only on CUDA: on CPU it is slower and many ops lack half kernels."""
+    try:
+        import torch
+    except ImportError:
+        return False
+    return bool(torch.cuda.is_available())
+
+
 def _get_model(model_name: str = "BAAI/bge-m3"):
     """Lazy-load and cache the BGE-M3 model as a process-level singleton."""
     global _model
@@ -33,7 +42,7 @@ def _get_model(model_name: str = "BAAI/bge-m3"):
             raise RuntimeError("FlagEmbedding is not installed. Run: pip install 'FlagEmbedding>=1.3.5'") from e
         t0 = time.perf_counter()
         logger.info("Loading %s — first load may download ~2 GB…", model_name)
-        _model = BGEM3FlagModel(model_name, use_fp16=True)
+        _model = BGEM3FlagModel(model_name, use_fp16=_use_fp16())
         logger.info("Model loaded in %.1fs", time.perf_counter() - t0)
         return _model
 
