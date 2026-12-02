@@ -243,31 +243,67 @@ def test_denoise_picks_its_file_and_takes_a_lease(tmp_path, monkeypatch) -> None
     assert leases == [f"gif-upscale-{_UPCONV}", f"-gif-upscale-{_UPCONV}"]
 
 
-def test_one_frame_gif_through_resample_gif(tmp_path, monkeypatch) -> None:
+def _gif(path: Path, sizes: tuple[int, int], frames: int) -> None:
+    width, height = sizes
+    images = []
+    for index in range(frames):
+        image = Image.new("P", (width, height), 0)
+        image.putpalette([0, 0, 0, 200, 40, 40, 40, 200, 40, 40, 40, 200] + [0] * (256 - 4) * 3)
+        for y in range(height):
+            for x in range(width):
+                image.putpixel((x, y), 0 if (x == 0 and y == 0) else 1 + (x + y + index) % 3)
+        images.append(image)
+    durations = [30, 70, 120][:frames]
+    images[0].save(
+        path,
+        save_all=True,
+        append_images=images[1:],
+        duration=durations if frames > 1 else durations[0],
+        loop=3,
+        transparency=0,
+        disposal=[2, 1, 2][:frames] if frames > 1 else 2,
+    )
+
+
+@pytest.mark.parametrize(("sizes", "frames", "denoise"), [((5, 3), 3, 1), ((7, 1), 1, None)])
+def test_resample_gif_through_upconv7(tmp_path, monkeypatch, sizes, frames, denoise) -> None:
     from middleware.src.services.media.gif_upscale.pipeline import resample_gif
 
     _isolate(monkeypatch, tmp_path, "on_demand")
     _no_lease(monkeypatch)
+    level = "" if denoise is None else f"noise{denoise}_"
+    filename = f"waifu2x_upconv_7_art_{level}scale2.0x_model.json"
     payload = _export(UpConv7())
-    _pin(monkeypatch, _FILES[_UPCONV], payload)
-    monkeypatch.setattr(
-        "middleware.src.services.media.gif_upscale.policy._download",
-        lambda _url, destination, _progress=None: destination.write_bytes(payload),
-    )
+    _pin(monkeypatch, filename, payload)
+    fetched: list[str] = []
+
+    def download(url, destination, _progress=None):
+        fetched.append(url)
+        destination.write_bytes(payload)
+
+    monkeypatch.setattr("middleware.src.services.media.gif_upscale.policy._download", download)
     source = tmp_path / "in.gif"
-    image = Image.new("P", (7, 5), 1)
-    image.putpalette([0, 0, 0, 200, 40, 40] + [0] * 254 * 3)
-    image.putpixel((0, 0), 0)
-    image.save(source, transparency=0)
     output = tmp_path / "out.gif"
-    result = resample_gif(str(source), str(output), {"mode": "factor", "factor": 2, "algorithm": _UPCONV})
+    _gif(source, sizes, frames)
+    params = {"mode": "factor", "factor": 2, "algorithm": _UPCONV, "denoise": denoise}
+    result = resample_gif(str(source), str(output), params)
     assert result["success"] is True, result
+    assert fetched == [WEIGHTS[filename].url]
     with Image.open(output) as gif:
-        assert gif.size == (14, 10)
-        rgba = gif.convert("RGBA")
-        assert rgba.getpixel((1, 1))[3] == 0
-        assert rgba.getpixel((2, 0))[3] == 255
-        assert rgba.getpixel((13, 9))[3] == 255
+        assert gif.size == (sizes[0] * 2, sizes[1] * 2)
+        assert getattr(gif, "n_frames", 1) == frames
+        if frames > 1:
+            assert gif.info.get("loop") == 3
+        durations = []
+        for index in range(frames):
+            gif.seek(index)
+            durations.append(gif.info.get("duration"))
+            rgba = gif.convert("RGBA")
+            assert rgba.getpixel((0, 0))[3] == 0
+            assert rgba.getpixel((1, 1))[3] == 0
+            assert rgba.getpixel((2, 0))[3] == 255
+            assert rgba.getpixel((sizes[0] * 2 - 1, sizes[1] * 2 - 1))[3] == 255
+    assert durations == [30, 70, 120][:frames]
 
 
 def _cached(filename: str) -> Path:
