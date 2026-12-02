@@ -41,5 +41,7 @@ A five-stage pipeline — stages 1–2 run **offline** (ingestion), stages 3–5
 
 ## Boundaries
 
-The engine is consumed as a submodule by **Image-Toolkit**; the stable contract is the `recommend`
-CLI entry point and its JSON output. See [`moon/roadmaps/cli.md`](../moon/roadmaps/recommendation-cli.md).
+The engine lives in `middleware/src/cre/`, and the Qt app imports it in-process; the CLI and its JSON
+output are for external scripts. See [Image-Toolkit integration](../modules/cre.md#image-toolkit-integration),
+[Caching and storage](../modules/cre.md#caching-and-storage) and
+[Candidate cap](../modules/cre.md#candidate-cap) in `docs/modules/cre.md`.
