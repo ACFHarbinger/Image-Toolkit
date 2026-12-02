@@ -5,16 +5,21 @@ Shown when this job will run on CPU, the pre-flight estimate is above
 CUDA being present is not enough to hide the window: the default ``lanczos``
 algorithm never takes the GPU path, so a CUDA machine still offers the
 window for that job. ``lanczos3-dering`` with the temporal encoder skips the
-window only when a free allowed card is projected. That projection honors
-the allow-list, current holders, and a pinned device. Admission is
-provisional and is not a lease.
+window only when a free allowed card is projected. That projection reads
+the process GPU lease the job acquires on, so it honors the allow-list,
+current holders, and a pinned device. Admission is provisional and is not
+a lease.
 
 Only the first GIF is timed. A later GIF in the same batch can be slower
 and is not estimated.
 
 Enter accepts the spin-box count and stores it as ``gif_upscale.workers``.
-Shift+Enter continues and leaves that default alone. Closing cancels.
-"Do not ask again" is written only after Enter or Shift+Enter.
+The spin box starts at that stored count. Shift+Enter continues and leaves
+that default alone. Closing cancels. "Do not ask again" is written only
+after Enter or Shift+Enter; Settings > GIF Resample turns the window back on.
+
+The D10 warning (workers above 1 with batch multi-core) also reaches jobs
+that skip the window: ``batch_warning`` gives the Sampler its status text.
 """
 
 from __future__ import annotations
@@ -102,7 +107,7 @@ class NoGpuWindow(QDialog):
         self._admission.setWordWrap(True)
         self._spin = QSpinBox()
         self._spin.setRange(1, _MAX_WORKERS)
-        self._spin.setValue(1)
+        self._spin.setValue(_stored_workers(estimate))
         self._spin.setPrefix("CPU workers: ")
         self._d10 = QLabel("")
         self._d10.setWordWrap(True)
@@ -160,6 +165,14 @@ class NoGpuWindow(QDialog):
     def reject(self) -> None:  # noqa: D102
         self.choice = NoGpuChoice("cancel")
         super().reject()
+
+
+def _stored_workers(estimate: Any) -> int:
+    try:
+        count = int(getattr(estimate, "workers", 1))
+    except (TypeError, ValueError):
+        return 1
+    return min(max(count, 1), _MAX_WORKERS)
 
 
 def apply_no_gpu_choice(config: dict[str, Any], choice: NoGpuChoice, service: Any) -> None:
@@ -241,13 +254,29 @@ def _first_gif(files: list[str]) -> str | None:
 
 @dataclass(frozen=True)
 class SlowGifPlan:
-    """Widget-free preflight result. ``prompt`` still needs a dialog on the GUI thread."""
+    """Widget-free preflight result. ``prompt`` still needs a dialog on the GUI thread.
+
+    ``workers`` is the stored GIF worker count, or None when the batch has no
+    GIF and the count does not apply.
+    """
 
     action: str
     message: str = ""
     estimate: Any = None
     source_name: str = ""
     settings: Any = None
+    workers: int | None = None
+
+
+def batch_warning(config: dict[str, Any], plan: SlowGifPlan) -> str | None:
+    """The D10 warning for the job as it will run, whether or not the window opened.
+
+    A count accepted in the window (``config["workers"]``) wins over the stored one.
+    """
+    if plan.workers is None:
+        return None
+    workers = config.get("workers") or plan.workers
+    return workers_batch_warning(workers, bool(config.get("use_multicore")))
 
 
 def plan_slow_gif(
@@ -269,11 +298,14 @@ def plan_slow_gif(
 
         settings = SettingsService()
     gif = _first_gif(list(config.get("files_to_process") or []))
-    if gif is None or not no_gpu_prompt_enabled(settings):
+    if gif is None:
         return SlowGifPlan("start", settings=settings)
+    workers = int(with_job_settings({}, settings)["workers"])
+    if not no_gpu_prompt_enabled(settings):
+        return SlowGifPlan("start", settings=settings, workers=workers)
     request = with_job_settings(estimate_params(config, _source_size(gif)), settings)
     if _job_uses_gpu(request, probe):
-        return SlowGifPlan("start", settings=settings)
+        return SlowGifPlan("start", settings=settings, workers=workers)
     run = estimate_fn or estimate_gif_job
     try:
         estimate = run(
@@ -291,8 +323,8 @@ def plan_slow_gif(
         threshold_s=float(no_gpu_threshold_s(settings)),
         prompt_enabled=True,
     ):
-        return SlowGifPlan("start", settings=settings)
-    return SlowGifPlan("prompt", estimate=estimate, source_name=gif, settings=settings)
+        return SlowGifPlan("start", settings=settings, workers=workers)
+    return SlowGifPlan("prompt", estimate=estimate, source_name=gif, settings=settings, workers=workers)
 
 
 def confirm_slow_gif(

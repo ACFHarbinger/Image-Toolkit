@@ -152,12 +152,15 @@ def test_confirm_cancel_does_not_start_and_accept_sets_workers(monkeypatch) -> N
         "gui.src.tabs.core.sampler_subtab.no_gpu_window.NoGpuWindow",
         lambda *args, **kwargs: Closed(),
     )
-    assert confirm_slow_gif(
-        config,
-        probe=lambda: (False, "cpu"),
-        settings=service,
-        estimate_fn=lambda *_args, **_kwargs: _estimate(200),
-    ) is False
+    assert (
+        confirm_slow_gif(
+            config,
+            probe=lambda: (False, "cpu"),
+            settings=service,
+            estimate_fn=lambda *_args, **_kwargs: _estimate(200),
+        )
+        is False
+    )
     assert "workers" not in config
 
     class Accepted:
@@ -370,3 +373,148 @@ def test_start_worker_estimates_off_the_gui_thread(monkeypatch) -> None:
     assert seen["estimate"] is not gui
     assert seen.get("dialog") is gui
     assert tab.worker is None
+
+
+def _free_lease():
+    from middleware.src.comfy_matrix import GpuLease
+
+    return GpuLease()
+
+
+def _gpu_config() -> dict:
+    return {
+        "files_to_process": ["clip.gif"],
+        "scale_mode": "factor",
+        "scale_factor": 2,
+        "algorithm": "lanczos3-dering",
+    }
+
+
+def test_a_held_process_lease_offers_the_window(monkeypatch) -> None:
+    """With no arbiter on the request, the pre-flight reads the lease the job acquires on."""
+    from middleware.src import comfy_matrix
+
+    lease = _free_lease()
+    assert comfy_matrix.try_admit("trainer", lease) is None
+    monkeypatch.setattr(comfy_matrix, "gpu_lease", lease)
+    probe = lambda: (True, "cuda:0")  # noqa: E731
+    settings = _settings(**{"gif_upscale.no_gpu_threshold_s": 120})
+
+    assert no_gpu_mod._job_uses_gpu({"algorithm": "lanczos3-dering"}, probe) is False
+    plan = no_gpu_mod.plan_slow_gif(
+        _gpu_config(), probe=probe, settings=settings, estimate_fn=lambda *_a, **_k: _estimate(200)
+    )
+    assert plan.action == "prompt"
+
+    lease.release("trainer")
+    assert no_gpu_mod._job_uses_gpu({"algorithm": "lanczos3-dering"}, probe) is True
+
+
+def test_a_free_process_lease_still_skips_the_window(monkeypatch) -> None:
+    """A lease with no device table and no holder is a usable card, not an empty allow-list."""
+    from middleware.src import comfy_matrix
+
+    monkeypatch.setattr(comfy_matrix, "gpu_lease", _free_lease())
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("a free card skips the estimate")
+
+    plan = no_gpu_mod.plan_slow_gif(
+        _gpu_config(), probe=lambda: (True, "cuda:0"), settings=_settings(), estimate_fn=boom
+    )
+    assert plan.action == "start"
+
+
+def test_a_device_table_projects_the_free_card(monkeypatch) -> None:
+    from middleware.src import comfy_matrix
+    from middleware.src.services.media.gif_upscale.estimate import usable_gif_gpu
+
+    lease = _free_lease()
+    assert lease.ensure_device_table(
+        ({"index": 0, "total_gb": 24, "free_gb": 20}, {"index": 1, "total_gb": 24, "free_gb": 18})
+    )
+    assert lease.try_acquire("trainer", device=0)
+    monkeypatch.setattr(comfy_matrix, "gpu_lease", lease)
+    probe = lambda: (True, "cuda:0")  # noqa: E731
+    assert usable_gif_gpu(probe) == (True, "cuda:1")
+    assert lease.try_acquire("comfy", device=1)
+    assert usable_gif_gpu(probe) == (False, "cpu")
+
+
+def test_window_spin_starts_at_the_stored_count() -> None:
+    estimate = SimpleNamespace(total_s=180.0, path="timed cpu lanczos", workers=4)
+    window = NoGpuWindow(estimate, use_multicore=True)
+    assert window._spin.value() == 4
+    assert "workers=4" in window._d10.text()
+    assert NoGpuWindow(SimpleNamespace(total_s=180.0, path="", workers=500), use_multicore=False)._spin.value() == 64
+
+
+def test_plan_carries_the_d10_warning_when_the_window_is_skipped(monkeypatch) -> None:
+    from middleware.src import comfy_matrix
+
+    monkeypatch.setattr(comfy_matrix, "gpu_lease", _free_lease())
+    config = {"files_to_process": ["clip.gif"], "scale_mode": "factor", "scale_factor": 2, "use_multicore": True}
+    stored = {"gif_upscale.workers": 4}
+    no_cpu = lambda: (False, "cpu")  # noqa: E731
+
+    off = no_gpu_mod.plan_slow_gif(
+        config, probe=no_cpu, settings=_settings(**stored, **{"gif_upscale.no_gpu_prompt": False})
+    )
+    short = no_gpu_mod.plan_slow_gif(
+        config, probe=no_cpu, settings=_settings(**stored), estimate_fn=lambda *_a, **_k: _estimate(30)
+    )
+    gpu = no_gpu_mod.plan_slow_gif(
+        {**config, "algorithm": "lanczos3-dering"}, probe=lambda: (True, "cuda:0"), settings=_settings(**stored)
+    )
+    for plan in (off, short, gpu):
+        assert plan.action == "start"
+        warning = no_gpu_mod.batch_warning(config, plan)
+        assert warning is not None and "workers=4" in warning
+
+    assert no_gpu_mod.batch_warning({**config, "use_multicore": False}, off) is None
+    still = no_gpu_mod.plan_slow_gif({**config, "files_to_process": ["still.png"]}, settings=_settings(**stored))
+    assert no_gpu_mod.batch_warning(config, still) is None
+    # A count accepted in the window replaces the stored one.
+    assert "workers=2" in (no_gpu_mod.batch_warning({**config, "workers": 2}, off) or "")
+
+
+def test_status_label_shows_the_d10_warning_at_launch_and_finish(monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    import gui.src.tabs.core.sampler_subtab._resample_worker as resample_mod
+
+    class _Worker:
+        def __init__(self, config):
+            self.config = config
+            self.finished = self.error = self.progress_update = self.stage_update = MagicMock()
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False
+
+    shown: list[str] = []
+    monkeypatch.setattr(resample_mod, "SamplerWorker", _Worker)
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda _p, _t, text, *a: shown.append(text)))
+    tab = SimpleNamespace(
+        worker=None,
+        btn_all=MagicMock(),
+        btn_selected=MagicMock(),
+        status_label=MagicMock(),
+        progress_bar=MagicMock(),
+        on_selection_changed=MagicMock(),
+    )
+    controller = SamplerWorkerController(tab)
+    config = {"files_to_process": ["clip.gif"], "use_multicore": True}
+    controller._on_preflight(no_gpu_mod.SlowGifPlan("start", workers=3), config, False)
+    launch = tab.status_label.setText.call_args[0][0]
+    assert launch.startswith("Resampling 1 file(s)")
+    assert "workers=3" in launch and "D10" in launch
+
+    controller._on_done((1, "Resampled 1 file(s) successfully!"))
+    assert "workers=3" in tab.status_label.setText.call_args[0][0]
+    assert shown and "workers=3" in shown[-1]
+
+    controller._on_preflight(no_gpu_mod.SlowGifPlan("start", workers=1), config, False)
+    assert "D10" not in tab.status_label.setText.call_args[0][0]

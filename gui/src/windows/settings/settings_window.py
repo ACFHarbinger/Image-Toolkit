@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
+from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -52,6 +55,7 @@ from .app_settings import AppSettings
 
 logger = logging.getLogger(__name__)
 
+
 class SettingsWindow(
     _ProfileManagementMixin,
     _TabConfigMixin,
@@ -69,8 +73,16 @@ class SettingsWindow(
     A standalone widget for the application settings, displayed as a modal window.
     """
 
-    def __init__(self, parent=None, *, window_service: WindowService | None = None):
+    def __init__(
+        self,
+        parent=None,
+        *,
+        window_service: WindowService | None = None,
+        settings_factory: Callable[[], Any] | None = None,
+    ):
         self.window_service = window_service or WindowService(parent)
+        # Builds the device SettingsService for gif_upscale.* keys; tests inject a temp store.
+        self.settings_factory = settings_factory
 
         super().__init__(None, Qt.WindowType.Window)
         register_window(self)
@@ -127,9 +139,7 @@ class SettingsWindow(
         self.pref_extractor_seek_ms = _p.get("extractor_seek_ms", 100)
         self.pref_recent_extractions_count = _p.get("recent_extractions_count", 10)
         self.pref_enable_extraction_queue = _p.get("enable_extraction_queue", False)
-        self.pref_parallel_extraction_processors = _p.get(
-            "parallel_extraction_processors", min(4, os.cpu_count() or 1)
-        )
+        self.pref_parallel_extraction_processors = _p.get("parallel_extraction_processors", min(4, os.cpu_count() or 1))
         self.pref_extractor_time_format = _p.get("extractor_time_format", "m:s:ms")
         self.pref_extractor_encoder_threads = _p.get("extractor_encoder_threads", 0)
         self.pref_extractor_gif_max_colors = _p.get("extractor_gif_max_colors", 256)
@@ -152,7 +162,6 @@ class SettingsWindow(
             for x in (_p.get("favourite_directories", []) + AppSettings.favourite_directories())
             if not (x in seen_dirs or seen_dirs.add(x))
         ]
-
 
         # --- Configuration Defaults State ---
         self.tab_defaults_config = self._load_tab_defaults_from_vault()
@@ -182,9 +191,7 @@ class SettingsWindow(
             qss(
                 "settings_header_title",
                 base=theme_base,
-                TITLE_COLOR=color("text", base=theme_base)
-                if theme_base == "light"
-                else "white",
+                TITLE_COLOR=color("text", base=theme_base) if theme_base == "light" else "white",
             )
         )
         header_layout.addWidget(title_label)
@@ -204,6 +211,7 @@ class SettingsWindow(
         appearance_groupbox = self._build_appearance_section()
         gallery_groupbox = self._build_gallery_section()
         media_groupbox = self._build_media_section()
+        gif_groupbox = self._build_gif_resample_section()
         slideshow_groupbox = self._build_slideshow_section()
         perf_groupbox = self._build_perf_section()
         mal_groupbox = self._build_mal_section()
@@ -287,6 +295,7 @@ class SettingsWindow(
         layout_display_media.addWidget(appearance_groupbox)
         layout_display_media.addWidget(gallery_groupbox)
         layout_display_media.addWidget(media_groupbox)
+        layout_display_media.addWidget(gif_groupbox)
         layout_display_media.addWidget(slideshow_groupbox)
         layout_display_media.addStretch(1)
         self.tab_widget.addTab(scroll_display_media, "🖼️ Display and Media")
@@ -378,8 +387,16 @@ class SettingsWindow(
         """Return the editable settings state without treating buttons as edits."""
         values = []
         editable_types = (
-            QLineEdit, QTextEdit, QPlainTextEdit, QCheckBox, QRadioButton,
-            QComboBox, QSpinBox, QSlider, QListWidget,
+            QLineEdit,
+            QTextEdit,
+            QPlainTextEdit,
+            QCheckBox,
+            QRadioButton,
+            QComboBox,
+            QSpinBox,
+            QDoubleSpinBox,
+            QSlider,
+            QListWidget,
         )
         for widget in self.findChildren(QWidget):
             if not isinstance(widget, editable_types):
@@ -388,7 +405,7 @@ class SettingsWindow(
                 value = widget.isChecked()
             elif isinstance(widget, QComboBox):
                 value = (widget.currentIndex(), widget.currentText())
-            elif isinstance(widget, (QSpinBox, QSlider)):
+            elif isinstance(widget, (QSpinBox, QDoubleSpinBox, QSlider)):
                 value = widget.value()
             elif isinstance(widget, QListWidget):
                 value = tuple(widget.item(index).text() for index in range(widget.count()))
@@ -396,6 +413,27 @@ class SettingsWindow(
                 value = widget.toPlainText() if isinstance(widget, (QTextEdit, QPlainTextEdit)) else widget.text()
             values.append((type(widget).__name__, widget.objectName(), value))
         return tuple(values)
+
+    # The GIF Resample keys are device settings, not vault data, so these
+    # overrides add them to the mixins' save, reset and reload.
+    def _update_settings_logic(self):
+        super()._update_settings_logic()
+        # The vault save marks the baseline only when it succeeds. Device keys
+        # follow it, as close-to-tray does.
+        if self._has_unsaved_settings():
+            return
+        try:
+            self._save_gif_resample_settings()
+        except Exception as e:
+            QMessageBox.critical(self, "Update Failed", f"Failed to save GIF resample settings:\n{e}")
+
+    def reset_settings(self):
+        super().reset_settings()
+        self._reset_gif_resample_settings()
+
+    def reload_settings(self, show_msg=True):
+        self._load_gif_resample_settings()
+        super().reload_settings(show_msg)
 
     def _has_unsaved_settings(self) -> bool:
         return self._settings_snapshot() != self._settings_baseline

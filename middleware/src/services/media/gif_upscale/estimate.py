@@ -96,9 +96,12 @@ def usable_gif_gpu(
     """Whether this request has a card, and the label the job would use.
 
     The label respects the allow-list, current holders, and a pinned device.
-    It is a projection, not a lease: admission is provisional. ``probe`` is
-    for tests. The default probe may initialize CUDA and must not be called
-    from a test. This function does not run a resample kernel.
+    Without ``arbiter`` or ``params["gpu_arbiter"]`` it reads the process
+    lease (``comfy_matrix.gpu_lease``), the one the job acquires on. It does
+    not acquire or attach a device table. It is a projection, not a lease:
+    admission is provisional. ``probe`` is for tests. The default probe may
+    initialize CUDA and must not be called from a test. This function does
+    not run a resample kernel.
     """
     usable, label, _reason = _classify_gpu(probe, params, arbiter)
     return usable, label
@@ -128,13 +131,22 @@ def _device_index(text: object) -> int | None:
     return None
 
 
+def _shared_lease() -> Any | None:
+    """The process lease, or None when it cannot be imported."""
+    try:
+        from middleware.src.comfy_matrix import gpu_lease
+    except Exception:
+        return None
+    return gpu_lease
+
+
 def _arbiter_of(params: dict[str, Any], arbiter: Any | None) -> Any | None:
     if arbiter is not None:
         return arbiter
     named = params.get("gpu_arbiter")
     if named is not None and hasattr(named, "snapshot"):
         return named
-    return None
+    return _shared_lease()
 
 
 def _configured_indexes(arbiter: Any | None) -> list[int] | None:
@@ -154,12 +166,18 @@ def _configured_indexes(arbiter: Any | None) -> list[int] | None:
 def _arbiter_allow(arbiter: Any | None) -> set[int] | None:
     if arbiter is None:
         return None
-    method = getattr(arbiter, "_allow_indexes", None)
+    # The public method returns None on a lease without a table. The private
+    # one asserts there, which used to read as an empty allow-list.
+    method = getattr(arbiter, "allow_indexes", None)
+    if not callable(method):
+        method = getattr(arbiter, "_allow_indexes", None)
     if callable(method):
         try:
             values = method()
         except Exception:
             return set()
+        if values is None:
+            return None
         if isinstance(values, str):
             return set()
         return {int(index) for index in values}
@@ -174,6 +192,24 @@ def _held_indexes(arbiter: Any | None) -> dict[int, str]:
         return {}
     held = getattr(arbiter.snapshot(), "held_devices", ()) or ()
     return {int(index): str(owner) for index, owner in held}
+
+
+def _legacy_holder(arbiter: Any | None) -> str | None:
+    """Owner of a lease that has no device table yet.
+
+    That lease is one mutex for every card, so the job's acquire fails while
+    anyone holds it. With a table, ``held_devices`` names the holders instead.
+    """
+    if arbiter is None or not hasattr(arbiter, "snapshot"):
+        return None
+    indexes = getattr(arbiter, "device_indexes", None)
+    if callable(indexes) and indexes() is not None:
+        return None
+    snapshot = arbiter.snapshot()
+    if getattr(snapshot, "held_devices", ()):
+        return None
+    owner = getattr(snapshot, "owner", None)
+    return None if owner is None else str(owner)
 
 
 def _request_allow(params: dict[str, Any]) -> set[int] | None | str:
@@ -199,6 +235,9 @@ def _classify_gpu(
     if not usable:
         return False, "cpu", "no usable GPU; fell back to cpu"
     active = _arbiter_of(request, arbiter)
+    holder = _legacy_holder(active)
+    if holder is not None:
+        return False, "cpu", f"GPU admission is held by {holder}."
     visible = _configured_indexes(active)
     if visible is None:
         seen = _device_index(label)
@@ -312,9 +351,7 @@ def estimate_gif_job(
     projected["index"] = _project_index(index_setup, index_rest, sample, frame_count)
     warning = workers_batch_warning(workers, use_multicore)
     notes = _notes(device, device_note, workers, frame_ratio, palette_ratio, palette_target, sample)
-    path = _path_text(
-        algorithm_id, sample, frame_count, device, workers, bool(use_multicore), device != "cpu"
-    )
+    path = _path_text(algorithm_id, sample, frame_count, device, workers, bool(use_multicore), device != "cpu")
     return GifEstimate(
         frame_count=frame_count,
         sample_frames=sample,
@@ -409,9 +446,7 @@ def _project_index(setup: float, rest: float, sample: int, frame_count: int) -> 
 def _time_lzw(indexed, decoded, width, height, palette, loop, transparent, scratch_dir, progress, frame_count) -> float:
     directory = _scratch_workspace(scratch_dir)
     try:
-        return _write_lzw(
-            indexed, decoded, width, height, palette, loop, transparent, directory, progress, frame_count
-        )
+        return _write_lzw(indexed, decoded, width, height, palette, loop, transparent, directory, progress, frame_count)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
@@ -420,9 +455,7 @@ def _write_lzw(
     indexed, decoded, width, height, palette, loop, transparent, directory: Path, progress, frame_count
 ) -> float:
     path = directory / "gif-estimate-lzw.gif"
-    writer = IndexedGifWriter(
-        str(path), width, height, palette, int(loop), transparent=transparent, workers=1
-    )
+    writer = IndexedGifWriter(str(path), width, height, palette, int(loop), transparent=transparent, workers=1)
     started = time.perf_counter()
     try:
         for offset, (index, (_frame, duration, _loop)) in enumerate(zip(indexed, decoded, strict=True), start=1):
