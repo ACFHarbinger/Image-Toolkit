@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,6 +21,8 @@ from middleware.src.services.media.gif_upscale.policy import cache_dir
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
 from middleware.src.services.media.gif_upscale.weights import WEIGHTS
 from PIL import Image
+
+_ROOT = Path(__file__).resolve().parents[4]
 
 _SPECS = {spec.algorithm_id: spec for spec in apisr.MODELS}
 _TINY_GRL = {"depths": [1], "num_heads_window": [1], "num_heads_stripe": [1], "embed_dim": 16}
@@ -183,14 +189,26 @@ def test_grl_keeps_apisr_stripe_shift_off() -> None:
 def test_grl_without_spandrel_is_unavailable_with_a_reason(tmp_path, monkeypatch) -> None:
     _isolate(monkeypatch, tmp_path, "on_demand")
 
-    def missing():
-        raise ImportError("spandrel's GRL architecture is not importable: no module")
-
-    monkeypatch.setattr(apisr, "grl_class", missing)
+    monkeypatch.setattr(apisr, "spandrel_installed", lambda: False)
     rows = {row["id"]: row for row in list_algorithms()}
     assert rows["apisr-grl-4x"]["available"] is False
     assert "spandrel" in rows["apisr-grl-4x"]["reason"]
     assert rows["apisr-rrdb-4x"]["available"] is True
+
+
+def test_listing_does_not_import_spandrel() -> None:
+    # The Sampler lists algorithms on the GUI thread; importing spandrel there costs seconds.
+    code = (
+        "import sys\n"
+        "from middleware.src.services.media.gif_upscale.registry import list_algorithms\n"
+        "rows = {r['id']: r for r in list_algorithms()}\n"
+        "assert 'apisr-grl-4x' in rows\n"
+        "print(sorted(m for m in sys.modules if m.split('.')[0] == 'spandrel'))\n"
+    )
+    env = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120, cwd=_ROOT)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "[]"
 
 
 @pytest.mark.parametrize(("network", "scale"), [(RRDBNetX2, 2), (RRDBNet, 4)])

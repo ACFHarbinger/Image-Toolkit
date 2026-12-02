@@ -9,6 +9,7 @@ on the official files: identical output. Weights come from the pinned table in
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -131,12 +132,15 @@ def _strict_load(model: nn.Module, state: dict, spec: _Apisr) -> None:
         raise AlgorithmError(f"{spec.algorithm_id} weights in {spec.filename} do not match the network: {exc}") from exc
 
 
+def spandrel_installed() -> bool:
+    # Importing spandrel pulls in torchvision and torch._dynamo (seconds, ~25 s cold), and
+    # list_algorithms runs on the GUI thread, so only probe for the package here.
+    return importlib.util.find_spec("spandrel") is not None
+
+
 def _availability(spec: _Apisr) -> tuple[bool, str]:
-    if spec.load is load_grl:
-        try:
-            grl_class()
-        except ImportError as exc:
-            return False, f"{spec.algorithm_id}: {exc}"
+    if spec.load is load_grl and not spandrel_installed():
+        return False, f"{spec.algorithm_id} needs spandrel, which is not installed."
     try:
         policy = weights_policy()
     except ValueError as exc:
