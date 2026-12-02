@@ -408,6 +408,14 @@ class TestRuleBasedParser:
         assert _fmap(_rb("tv shows from 2010 to 2015"))["year_released"] == [("gte", 2010), ("lte", 2015)]
         assert _fmap(_rb("2000s anime"))["year_released"] == [("gte", 2000), ("lte", 2009)]
 
+    def test_show_as_verb_is_not_a_type(self):
+        assert _rb("show something dark").filters == []
+
+    def test_short_only_means_episodes_for_episodic_types(self):
+        assert _rb("short stories about AI").length_preference_episodes is None
+        assert _rb("short books about grief").length_preference_episodes is None
+        assert _rb("short anime about grief").length_preference_episodes == 12
+
     def test_several_types_become_in(self):
         assert _fmap(_rb("anime or manga about cooking"))["type"] == [("in", ["anime", "manga"])]
 

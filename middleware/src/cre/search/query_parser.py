@@ -170,7 +170,7 @@ def _build_sql_filter(filters: list[FilterClause]) -> tuple[str, list]:
 _TYPE_WORDS = {
     "anime": r"animes?",
     # "show me ..." is a request, not a type.
-    "show": r"tv\s+series|(?:tv\s+)?shows?(?!\s+(?:me|us|everything|all|anything|some)\b)",
+    "show": r"tv\s+series|(?:tv\s+)?shows?(?!\s+(?:me|us|them|everything|all|anything|something|some)\b)",
     "movie": r"movies?|films?",
     "book": r"books?|novels?",
     "manga": r"mangas?",
@@ -244,7 +244,9 @@ _LENGTH_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(rf"\b(?:over|more\s+than|above|at\s+least)\s+(\d+)\s+{_UNIT}\b", re.I), "gt"),
     (re.compile(rf"\b(?:around|about|roughly|~)\s*(\d+)\s+{_UNIT}\b", re.I), ""),
 ]
-_SHORT = re.compile(r"\bshort\b", re.I)
+# Episode-based, so not for "short stories" or page-counted types.
+_SHORT = re.compile(r"\bshort\b(?!\s+(?:stor(?:y|ies)|films?)\b)", re.I)
+_EPISODIC = frozenset({"anime", "show", "movie"})
 
 # Tokens that carry no meaning once the structural phrases are gone.
 _FILLER = frozenset(
@@ -314,8 +316,9 @@ def _scan_length(sc: _Scan, short_episodes: Optional[int]) -> None:
             sc.length_pref = n
         sc.take(m)
         break
+    types = {v for f in sc.filters if f.field == "type" for v in (f.value if f.op == "in" else [f.value])}
     m = _SHORT.search(sc.text)
-    if m:
+    if m and types <= _EPISODIC:
         if sc.length_pref is None:
             sc.length_pref = short_episodes
         sc.take(m)
@@ -369,9 +372,9 @@ def _rule_based_parse(query: str, short_episodes: Optional[int] = None) -> Parse
     sc = _Scan(query)
     _scan_status(sc)
     _scan_rating(sc)
+    _scan_type(sc)  # before length: "short" depends on the type
     _scan_length(sc, short_episodes)
     _scan_year(sc)
-    _scan_type(sc)
 
     if not sc.filters and sc.length_pref is None:
         return ParsedQuery(semantic_query=query)

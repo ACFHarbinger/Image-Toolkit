@@ -180,6 +180,7 @@ jobs:
           --cov=middleware/src/cre --cov-report=term --cov-fail-under=84
         env:
           PYTHONPATH: .
+          QT_QPA_PLATFORM: offscreen
 
       - name: Run contracts pytest (W0-10 / #874)
         run: uv run pytest contracts/test -q --tb=short
