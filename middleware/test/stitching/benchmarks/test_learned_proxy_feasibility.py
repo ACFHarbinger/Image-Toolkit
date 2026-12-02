@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from datetime import date, datetime
 from pathlib import Path
 
 import cv2
@@ -149,6 +151,18 @@ def test_anime_features_are_recomputed_from_the_raw_png(tmp_path):
     dropped, stats = lpf.load_cases(rows, labels, "metrics", data_dir=data_dir, recompute=False)
     assert dropped == []
     assert stats["missing_features"] == 1
+
+
+def test_images_newer_than_the_run_are_skipped(tmp_path):
+    rows, labels, data_dir = _corpus(tmp_path, n=2)
+    for i, row in enumerate(rows):
+        row["raw_asp_path"] = str(_cel_image(tmp_path / f"{row['name']}.png", shift=i))
+    for row, day in zip(rows, (date(2026, 11, 1), date(2026, 12, 1)), strict=True):
+        stamp = datetime(day.year, day.month, day.day, 12).timestamp()
+        os.utime(row["raw_asp_path"], (stamp, stamp))
+    cases, stats = lpf.load_cases(rows, labels, "metrics", data_dir=data_dir, max_image_date=date(2026, 11, 30))
+    assert [c["name"] for c in cases] == ["case00"]
+    assert stats["image_too_new"] == 1
 
 
 def test_pca_ridge_is_fitted_on_the_training_fold_only(monkeypatch):

@@ -33,7 +33,9 @@ Usage, from the repo root::
 
 ``--run`` is a bench result JSON (a ``datasets`` or ``results`` list) or a
 ``run_history.py`` run directory. A relative path is tried from the current
-directory, then from the repo root. The script prints a report and writes
+directory, then from the repo root. A run directory archives its own
+images. A bench JSON points at live outputs that later runs overwrite, so
+pass ``--max-image-date`` with one. The script prints a report and writes
 nothing.
 """
 
@@ -48,6 +50,7 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -168,6 +171,19 @@ def raw_asp_image(row: Mapping[str, Any], images_root: Path | None = None) -> Pa
     return None
 
 
+def _case_image(
+    row: Mapping[str, Any], images_root: Path | None, max_image_date: date | None, stats: Counter[str]
+) -> Path | None:
+    image = raw_asp_image(row, images_root)
+    if image is None:
+        stats["missing_image"] += 1
+        return None
+    if max_image_date is not None and date.fromtimestamp(image.stat().st_mtime) > max_image_date:
+        stats["image_too_new"] += 1  # written by a later run than the row's metrics
+        return None
+    return image
+
+
 @functools.cache
 def _anime_metrics():
     # By file: the package __init__ pulls in torch, and the editable install
@@ -195,14 +211,17 @@ def _metric_vector(
     names: Sequence[str],
     *,
     images_root: Path | None,
+    max_image_date: date | None,
     recompute: bool,
     stats: Counter[str],
 ) -> list[float] | None:
     values = dict(row.get("metrics_asp") or {})
     missing = [f for f in names if values.get(f) is None]
     if missing and recompute and set(missing) <= set(ANIME_FEATURES):
-        image = raw_asp_image(row, images_root)
-        got = anime_features(image) if image is not None else None
+        image = _case_image(row, images_root, max_image_date, stats)
+        if image is None:
+            return None
+        got = anime_features(image)
         if got is not None:
             values.update({f: got[f] for f in missing})
             stats["recomputed"] += 1
@@ -219,6 +238,7 @@ def load_cases(
     *,
     data_dir: Path | None = None,
     images_root: Path | None = None,
+    max_image_date: date | None = None,
     recompute: bool = True,
     embed: Embedder | None = None,
 ) -> tuple[list[dict[str, Any]], Counter[str]]:
@@ -238,13 +258,20 @@ def load_cases(
             stats["unlabeled"] += 1
             continue
         if features == "embeddings":
-            image = raw_asp_image(row, images_root)
+            image = _case_image(row, images_root, max_image_date, stats)
             vec = embed(image) if image is not None and embed is not None else None
             x = None if vec is None else [float(v) for v in np.ravel(vec)]
-            if x is None:
-                stats["missing_image"] += 1
+            if image is not None and x is None:
+                stats["unreadable_image"] += 1
         else:
-            x = _metric_vector(row, FEATURE_SETS[features], images_root=images_root, recompute=recompute, stats=stats)
+            x = _metric_vector(
+                row,
+                FEATURE_SETS[features],
+                images_root=images_root,
+                max_image_date=max_image_date,
+                recompute=recompute,
+                stats=stats,
+            )
         if x is None:
             continue
         group = source_group(row, data_dir)
@@ -390,6 +417,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="dataset folders whose frame names give the source series (default: $ASP_BENCH_DATA_DIR or %(default)s)",
     )
     ap.add_argument("--images-root", default=None, help="extra folder of <case>_raw_asp.png / <case>_anime_stitch.png")
+    ap.add_argument(
+        "--max-image-date",
+        type=date.fromisoformat,
+        default=None,
+        help="skip images modified after YYYY-MM-DD (a later run overwrote them)",
+    )
     ap.add_argument("--no-recompute", action="store_true", help="drop cases missing M2.5a metrics instead")
     return ap.parse_args(list(argv) if argv is not None else None)
 
@@ -419,12 +452,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.features,
         data_dir=resolve_path(args.data_dir),
         images_root=resolve_path(args.images_root) if args.images_root else None,
+        max_image_date=args.max_image_date,
         recompute=not args.no_recompute,
         embed=embed,
     )
     print(f"run={run_path}")
     print(f"labels={labels_path}")
-    excluded = {k: stats[k] for k in ("fallback", "unlabeled", "missing_features", "missing_image") if stats[k]}
+    reasons = ("fallback", "unlabeled", "missing_features", "missing_image", "image_too_new", "unreadable_image")
+    excluded = {k: stats[k] for k in reasons if stats[k]}
     print(f"features={args.features}  excluded={excluded}  anime_metrics_recomputed={stats['recomputed']}")
     n_groups = len({c["group"] for c in cases})
     print(
