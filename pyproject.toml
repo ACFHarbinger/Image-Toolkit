@@ -221,6 +221,7 @@ markers = [
     "gc_heavy: test allocates large objects; triggers gc.collect() on completion",
     "slow: test takes more than 10 s (excluded from fast CI runs)",
     "forked: run test in isolated subprocess",
+    "perf: timing or resource measurement; never run in CI (select with -m perf)",
 ]
 # §3.12A — pytest-xdist parallel execution (opt-in).
 # Stitching tests live in middleware/test/stitching/
