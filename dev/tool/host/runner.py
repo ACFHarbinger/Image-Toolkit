@@ -54,12 +54,13 @@ def resolve_channels(
 ) -> Dict[str, bool]:
     """Channel key -> enabled: plugin defaults, then settings, then overrides.
 
-    Overrides are ``name=on|off`` tokens (``system=off``); the ``runner.``
-    prefix is optional.
+    Overrides are ``name=on|off`` tokens (``system=off``), comma-separable;
+    the ``runner.`` prefix is optional.
     """
     settings = settings or Settings()
     resolved = {c.key: settings.is_channel_enabled(c.key, c.default_enabled) for c in RUNNER_CHANNELS}
-    for token in overrides:
+    tokens = [t.strip() for raw in overrides for t in raw.split(",") if t.strip()]
+    for token in tokens:
         name, sep, value = token.partition("=")
         value = value.strip().lower()
         if not sep or value not in ("on", "off"):
@@ -371,6 +372,7 @@ def run_workflow(
     except subprocess.TimeoutExpired:
         timed_out = True
         if monitor is not None:
+            monitor.stop()
             monitor.poll()  # the hung tree, before it is killed
         _kill_tree(proc.pid)
         stdout, stderr = proc.communicate()

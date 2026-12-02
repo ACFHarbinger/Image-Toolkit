@@ -7,7 +7,21 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 from tool.host.runner import RunRecord, env_snapshot, run_workflow
+
+
+@pytest.fixture(autouse=True)
+def _no_nvidia_smi(monkeypatch):
+    """Default channels poll nvidia-smi; keep tests off the driver."""
+    import shutil
+
+    from tool.host import runner
+
+    real = shutil.which
+    monkeypatch.setattr(
+        runner.shutil, "which", lambda name, *a, **k: None if name == "nvidia-smi" else real(name, *a, **k)
+    )
 
 
 class TestEnvSnapshot:
@@ -248,13 +262,20 @@ class TestRunnerVerbs:
         from tool.cli.track_d import REPO_ROOT
 
         monkeypatch.setattr("tool.host.workspace.save_last_workspace", lambda root: None)
-        code, calls = self._invoke(monkeypatch, tmp_path, ["test", "dev/test/development", "--channel", "system=off"])
+        code, calls = self._invoke(
+            monkeypatch,
+            tmp_path,
+            ["test", "dev/test/development", "--channels", "system=off,git=off", "--channel", "telemetry=off"],
+        )
         assert code == 0
         verb, command, kwargs = calls[0]
         assert command[:3] == [sys.executable, "-m", "pytest"]
         assert "dev/test/development" in command
         assert kwargs["cwd"] == REPO_ROOT and (REPO_ROOT / "justfile").exists()
         assert kwargs["channels"]["runner.system"] is False
+        assert kwargs["channels"]["runner.git"] is False
+        assert kwargs["channels"]["runner.telemetry"] is False
+        assert kwargs["channels"]["runner.process_tree"] is True
 
     def test_test_verb_rejects_options_and_outside_paths(self, monkeypatch, tmp_path):
         monkeypatch.setattr("tool.host.workspace.save_last_workspace", lambda root: None)

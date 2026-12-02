@@ -183,10 +183,12 @@ def _add_runner_args(p) -> None:
     p.add_argument("--json", action="store_true", help="Machine-readable RunRecord")
     p.add_argument(
         "--channel",
+        "--channels",
+        dest="channel",
         action="append",
         default=[],
         metavar="NAME=on|off",
-        help="Override a capture channel (D28): command_env, git, stdout_stderr, "
+        help="Override capture channels (D28), comma-separable: command_env, git, stdout_stderr, "
         "telemetry, system, process_tree, screenshots. Repeatable; defaults come "
         "from the workspace settings.",
     )
