@@ -115,11 +115,7 @@ def _affines_vertical(n: int, dy: float) -> list[np.ndarray]:
 
 
 def _discover_frames(case_dir: Path) -> list[str]:
-    files = [
-        str(p)
-        for p in case_dir.iterdir()
-        if p.suffix.lower() in {".png", ".jpg", ".jpeg"} and p.is_file()
-    ]
+    files = [str(p) for p in case_dir.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg"} and p.is_file()]
     return _sort_frames_by_index(files)
 
 
@@ -175,14 +171,10 @@ def evaluate_case(
 
     os.environ["ASP_COHERENCE_V2"] = "0"
     assert coherence_v2_enabled() is False
-    default = _composite_foreground(
-        [], [], canvas, canvas_h, canvas_w, frames, affines, bg
-    )
+    default = _composite_foreground([], [], canvas, canvas_h, canvas_w, frames, affines, bg)
     os.environ["ASP_COHERENCE_V2"] = "1"
     assert coherence_v2_enabled() is True
-    v2 = _composite_foreground(
-        [], [], canvas, canvas_h, canvas_w, frames, affines, bg
-    )
+    v2 = _composite_foreground([], [], canvas, canvas_h, canvas_w, frames, affines, bg)
     os.environ["ASP_COHERENCE_V2"] = "0"
 
     paths: dict[str, str] = {}
@@ -198,12 +190,8 @@ def evaluate_case(
         }
         pub = ASP_ROOT.parent.parent / "docs" / "website" / "public"
         try:
-            paths["default_url"] = "/" + str(def_path.resolve().relative_to(pub)).replace(
-                "\\", "/"
-            )
-            paths["coherence_v2_url"] = "/" + str(
-                v2_path.resolve().relative_to(pub)
-            ).replace("\\", "/")
+            paths["default_url"] = "/" + str(def_path.resolve().relative_to(pub)).replace("\\", "/")
+            paths["coherence_v2_url"] = "/" + str(v2_path.resolve().relative_to(pub)).replace("\\", "/")
         except ValueError:
             pass
 
@@ -308,9 +296,7 @@ def main() -> None:
             f"  {row['name']:14s} cov {d['coverage']:.3f}->{v['coverage']:.3f} "
             f"area {d['content_area']:.0f}->{v['content_area']:.0f}{flag}"
         )
-    website = (
-        ASP_ROOT.parent.parent / "docs" / "website" / "public" / "data" / "coherence_v2_redset.json"
-    )
+    website = ASP_ROOT.parent.parent / "docs" / "website" / "public" / "data" / "coherence_v2_redset.json"
     if website.parent.is_dir():
         website.write_text(json.dumps(result, indent=2), encoding="utf-8")
         print(f"wrote {website}")

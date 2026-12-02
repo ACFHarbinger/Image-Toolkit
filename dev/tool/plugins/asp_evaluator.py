@@ -201,6 +201,7 @@ class AspEvaluatorPlugin:
 
 plugin = AspEvaluatorPlugin()
 
+
 def main(argv=None) -> int:
     """D52 command-plugin entry: python -m tool.plugins.<name> --stdio.
 
@@ -216,5 +217,3 @@ if __name__ == "__main__":
     import sys
 
     sys.exit(main())
-
-

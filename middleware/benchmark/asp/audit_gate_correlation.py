@@ -47,8 +47,15 @@ from scipy.stats import spearmanr
 ASP_ROOT = Path(__file__).resolve().parents[2]
 
 METRIC_KEYS = [
-    "sharpness", "edge_energy_score", "ghosting_siqe", "seam_coherence",
-    "seam_visibility", "cqas_v1_legacy", "coverage", "color_entropy", "seam_gradient",
+    "sharpness",
+    "edge_energy_score",
+    "ghosting_siqe",
+    "seam_coherence",
+    "seam_visibility",
+    "cqas_v1_legacy",
+    "coverage",
+    "color_entropy",
+    "seam_gradient",
     "strip_banding_score",
 ]
 
@@ -58,13 +65,13 @@ METRIC_KEYS = [
 HIGHER_IS_BETTER = {
     "sharpness": True,
     "edge_energy_score": True,
-    "ghosting_siqe": False,   # higher = more periodic ghosting (worse)
+    "ghosting_siqe": False,  # higher = more periodic ghosting (worse)
     "seam_coherence": False,  # higher = more row-luminance variance/banding (worse)
     "seam_visibility": False,  # higher = harder seam cut (worse)
-    "cqas_v1_legacy": True,    # historic diagnostic aggregate; not a verdict
+    "cqas_v1_legacy": True,  # historic diagnostic aggregate; not a verdict
     "coverage": True,
-    "color_entropy": True,    # not a clear quality direction; reference only
-    "seam_gradient": False,   # higher = more discontinuity at seam rows (worse)
+    "color_entropy": True,  # not a clear quality direction; reference only
+    "seam_gradient": False,  # higher = more discontinuity at seam rows (worse)
     "strip_banding_score": False,  # higher = larger inter-strip luminance jump
 }
 
@@ -153,9 +160,7 @@ def recompute_strip_banding(
     spec.loader.exec_module(mod)
     strip_banding_score = mod.strip_banding_score
 
-    path = resolve_panorama(
-        dataset, images_root=images_root, kind="asp", prefer_raw=prefer_raw
-    )
+    path = resolve_panorama(dataset, images_root=images_root, kind="asp", prefer_raw=prefer_raw)
     if path is None:
         return None, None, "missing_image"
     vintage = image_mtime_date(path)
@@ -231,9 +236,7 @@ def audit(
             legacy_key = "cqas" if k == "cqas_v1_legacy" else k
             va = ma.get(k, ma.get(legacy_key))
             vs = ms.get(k, ms.get(legacy_key))
-            metric_delta[k].append(
-                va - vs if va is not None and vs is not None else float("nan")
-            )
+            metric_delta[k].append(va - vs if va is not None and vs is not None else float("nan"))
 
     print(f"n_used={len(human_delta)} skipped={skipped}")
     print(
@@ -256,9 +259,7 @@ def audit(
 
     sb_pairs = [
         (delta, hd, fb)
-        for delta, hd, fb in zip(
-            metric_delta["strip_banding_score"], human_delta, used_fallback, strict=False
-        )
+        for delta, hd, fb in zip(metric_delta["strip_banding_score"], human_delta, used_fallback, strict=False)
         if not math.isnan(delta)
     ]
     if len(sb_pairs) >= 5:
@@ -342,8 +343,10 @@ def main() -> None:
     print()
     for k, rho, p, n in results:
         flag = (
-            "  <-- INVERSE / MISLEADING vs human judgment" if rho < -0.2
-            else "  (works as intended)" if rho > 0.2
+            "  <-- INVERSE / MISLEADING vs human judgment"
+            if rho < -0.2
+            else "  (works as intended)"
+            if rho > 0.2
             else "  (no clear signal)"
         )
         print(f"{k:20s} rho={rho:+.3f} p={p:.4f} n={n}{flag}")

@@ -97,7 +97,6 @@ def test_asp_evaluator_launch_and_cli(tmp_path, monkeypatch):
     assert ret_cli == 0
 
 
-
 def test_benchmarks_compare_and_render():
     run_a = {
         "metadata": {"timestamp": "2026-08-01T00:00:00"},

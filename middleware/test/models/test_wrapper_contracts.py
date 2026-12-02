@@ -30,11 +30,8 @@ import numpy as np
 # ---------------------------------------------------------------------------
 # Repo root on path & submodule bootstrap
 # ---------------------------------------------------------------------------
-_repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-)
+_repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, _repo_root)
-
 
 
 from middleware.test.models._contract_mixin import (  # noqa: E402
@@ -44,6 +41,7 @@ from middleware.test.models._contract_mixin import (  # noqa: E402
 # ---------------------------------------------------------------------------
 # Helpers: lightweight torch / kornia / transformers stubs
 # ---------------------------------------------------------------------------
+
 
 def _make_torch_stub() -> types.ModuleType:
     """Minimal torch stub sufficient for wrapper __init__ and unload()."""
@@ -118,6 +116,7 @@ _MASK_B = np.ones((64, 64), dtype=np.uint8) * 255
 # ---------------------------------------------------------------------------
 # 1. Wrapper contract test classes (using ModelWrapperContractMixin, §5.16C)
 # ---------------------------------------------------------------------------
+
 
 class TestBaSiCWrapperContract(ModelWrapperContractMixin):
     """Contract tests for BaSiCWrapper (flat-field illumination estimation)."""
@@ -477,6 +476,7 @@ class TestWDTaggerWrapperContract(ModelWrapperContractMixin):
 # 2. Idempotency contract — double-unload must never raise
 # ---------------------------------------------------------------------------
 
+
 class TestUnloadIdempotency:
     """
     For every wrapper that can be instantiated without loading model weights,
@@ -513,6 +513,7 @@ class TestUnloadIdempotency:
 # 3. Output type contract — apply_correction() returns np.ndarray
 # ---------------------------------------------------------------------------
 
+
 class TestBaSiCOutputTypes:
     """apply_correction() must return np.ndarray of the same shape as input."""
 
@@ -543,6 +544,7 @@ class TestBaSiCOutputTypes:
 # ---------------------------------------------------------------------------
 # 4. BiRefNetWrapper singleton-per-model contract
 # ---------------------------------------------------------------------------
+
 
 class TestBiRefNetSingleton:
     """BiRefNetWrapper._models is a class-level dict shared across instances."""
@@ -598,6 +600,7 @@ class TestBiRefNetSingleton:
 # ---------------------------------------------------------------------------
 # 5. ModelWrapper allocation & CUDA flush policy contract
 # ---------------------------------------------------------------------------
+
 
 class TestModelWrapperCudaFlushPolicy:
     """Allocator synchronization is diagnostic-only during unload."""

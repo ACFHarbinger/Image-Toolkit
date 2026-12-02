@@ -58,6 +58,7 @@ PRIMARY_CURATED_KEYS = [
     "ASP_SP_SOFT_PX",
 ]
 
+
 def get_active_schema() -> dict[str, tuple]:
     """The live ASP schema (``middleware.src.stitching.core.config``).
 
@@ -70,61 +71,103 @@ def get_active_schema() -> dict[str, tuple]:
 
 
 CATEGORY_MAPPING = {
-    "Reproducibility": [
-        "ASP_DETERMINISTIC", "ASP_REPRO_SEED"
-    ],
+    "Reproducibility": ["ASP_DETERMINISTIC", "ASP_REPRO_SEED"],
     "Frame Selection": [
-        "ASP_HOLD_THRESHOLD", "ASP_HOLD_DHASH_THRESH", "ASP_DHASH_EXACT_DROP",
-        "ASP_HIGH_HOLD_RESPONSE", "ASP_HOLD_AVERAGE", "ASP_HOLD_BG_SUB",
+        "ASP_HOLD_THRESHOLD",
+        "ASP_HOLD_DHASH_THRESH",
+        "ASP_DHASH_EXACT_DROP",
+        "ASP_HIGH_HOLD_RESPONSE",
+        "ASP_HOLD_AVERAGE",
+        "ASP_HOLD_BG_SUB",
         "ASP_BLUR_REJECT_THRESH",
-        "ASP_CONTRAST_THRESH", "ASP_NEAR_DUP_LUMA", "ASP_TEMPORAL_VAR_THRESH",
-        "ASP_OTSU_BG_CORR", "ASP_TWO_CHANNEL_SELECT", "ASP_POSE_WINDOW_PX",
-        "ASP_PHASE_AWARE_SELECT", "ASP_PHASE_CROSS_PENALTY", "ASP_SHOT_BOUNDARY_THRESH",
+        "ASP_CONTRAST_THRESH",
+        "ASP_NEAR_DUP_LUMA",
+        "ASP_TEMPORAL_VAR_THRESH",
+        "ASP_OTSU_BG_CORR",
+        "ASP_TWO_CHANNEL_SELECT",
+        "ASP_POSE_WINDOW_PX",
+        "ASP_PHASE_AWARE_SELECT",
+        "ASP_PHASE_CROSS_PENALTY",
+        "ASP_SHOT_BOUNDARY_THRESH",
         "ASP_MAX_SKIPPABLE_HOLD_SIZE",
-        "ASP_POSE_REFINE_LOOK_RANGE", "ASP_POSE_REFINE_MIN_GAIN", "ASP_POSE_REFINE_MIN_ADV_FRAC",
-        "ASP_POSE_REFINE_MAX_ADV_FRAC", "ASP_POSE_REFINE_SAME_HOLD_PENALTY",
-        "ASP_POSE_PATH_SELECT", "ASP_POSE_PATH_SAFE"
+        "ASP_POSE_REFINE_LOOK_RANGE",
+        "ASP_POSE_REFINE_MIN_GAIN",
+        "ASP_POSE_REFINE_MIN_ADV_FRAC",
+        "ASP_POSE_REFINE_MAX_ADV_FRAC",
+        "ASP_POSE_REFINE_SAME_HOLD_PENALTY",
+        "ASP_POSE_PATH_SELECT",
+        "ASP_POSE_PATH_SAFE",
     ],
     "Video Ingestion": [
-        "ASP_VIDEO_MAX_FRAMES", "ASP_VIDEO_PROXY_SCALE", "ASP_VIDEO_TELECINE_MAD",
-        "ASP_VIDEO_KEYFRAMES_ONLY"
+        "ASP_VIDEO_MAX_FRAMES",
+        "ASP_VIDEO_PROXY_SCALE",
+        "ASP_VIDEO_TELECINE_MAD",
+        "ASP_VIDEO_KEYFRAMES_ONLY",
     ],
-    "Masking & Segmentation": [
-        "ASP_USE_SAM2", "ASP_TRAPPED_BALL", "ASP_TRAPPED_BALL_RADIUS",
-        "ASP_MASK_UNCERTAINTY"
-    ],
+    "Masking & Segmentation": ["ASP_USE_SAM2", "ASP_TRAPPED_BALL", "ASP_TRAPPED_BALL_RADIUS", "ASP_MASK_UNCERTAINTY"],
     "Matching & Alignment": [
-        "ASP_MATCH_SPREAD_CEIL", "ASP_LOFTR_BG_RATIO_MIN", "ASP_BG_MASKED_MATCHING",
-        "ASP_SIMILARITY_MODE", "ASP_USAC_MAGSAC", "ASP_ALIGN_GATE_DX",
-        "ASP_OVERLAP_PROPOSAL", "ASP_CLEANCP_RESOLVE",
-        "ASP_DEFER_MIN_GAP_TO_REGISTRATION_GATE", "ASP_REGISTRATION",
-        "ASP_BA_F_SCALE", "ASP_GNC_OUTER", "ASP_WAVE_CORRECT", "ASP_WAVE_CORRECT_KIND",
+        "ASP_MATCH_SPREAD_CEIL",
+        "ASP_LOFTR_BG_RATIO_MIN",
+        "ASP_BG_MASKED_MATCHING",
+        "ASP_SIMILARITY_MODE",
+        "ASP_USAC_MAGSAC",
+        "ASP_ALIGN_GATE_DX",
+        "ASP_OVERLAP_PROPOSAL",
+        "ASP_CLEANCP_RESOLVE",
+        "ASP_DEFER_MIN_GAP_TO_REGISTRATION_GATE",
+        "ASP_REGISTRATION",
+        "ASP_BA_F_SCALE",
+        "ASP_GNC_OUTER",
+        "ASP_WAVE_CORRECT",
+        "ASP_WAVE_CORRECT_KIND",
         "ASP_DY_CV_MAX",
-        "ASP_ST_INLIER_THRESHOLD", "ASP_ROT_TIGHT", "ASP_ROT_LOOSE", "ASP_SC_TIGHT",
-        "ASP_SC_LOOSE", "ASP_MONO_TAU_MIN", "ASP_ROT_SCALE_CONSISTENCY_THRESH"
+        "ASP_ST_INLIER_THRESHOLD",
+        "ASP_ROT_TIGHT",
+        "ASP_ROT_LOOSE",
+        "ASP_SC_TIGHT",
+        "ASP_SC_LOOSE",
+        "ASP_MONO_TAU_MIN",
+        "ASP_ROT_SCALE_CONSISTENCY_THRESH",
     ],
-    "Foreground Registration": [
-        "ASP_FG_REGISTER", "ASP_FLOW_ENGINE", "ASP_ARAP_PUSH", "ASP_FG_MAX_RESIDUAL"
-    ],
+    "Foreground Registration": ["ASP_FG_REGISTER", "ASP_FLOW_ENGINE", "ASP_ARAP_PUSH", "ASP_FG_MAX_RESIDUAL"],
     "Rendering & Temporal Median": [
-        "ASP_FG_EXCLUDE_MEDIAN", "ASP_BG_AVERAGE", "ASP_BG_AVERAGE_FULL_AT",
-        "ASP_MASKED_MEDIAN", "ASP_ADAPTIVE_RENDER_GAIN", "ASP_GAIN_DRIFT_MAX",
-        "ASP_GPU_MEDIAN", "ASP_COV_MIN_MULTI_PCT"
+        "ASP_FG_EXCLUDE_MEDIAN",
+        "ASP_BG_AVERAGE",
+        "ASP_BG_AVERAGE_FULL_AT",
+        "ASP_MASKED_MEDIAN",
+        "ASP_ADAPTIVE_RENDER_GAIN",
+        "ASP_GAIN_DRIFT_MAX",
+        "ASP_GPU_MEDIAN",
+        "ASP_COV_MIN_MULTI_PCT",
     ],
     "Compositing & Gain Compensation": [
-        "ASP_PHASE_COMPOSITE", "ASP_COHERENCE_V2", "ASP_PLATE_SINGLE_POSE",
-        "ASP_PLATE_MULTIPHASE", "ASP_PLATE_MULTIBAND", "ASP_PLATE_EDGE_PRESERVE",
-        "ASP_RESIDUAL_WARP", "ASP_RESIDUAL_WARP_SMOOTHING", "ASP_RESIDUAL_WARP_MAX_PX",
-        "ASP_RESIDUAL_WARP_MAX_BENDING", "ASP_GRAPHCUT_SEAM", "ASP_GC_FEATHER_PX",
-        "ASP_BLOCKS_GAIN_COMP", "ASP_BLOCKS_LUM_COMP", "ASP_GLOBAL_GAIN_COMP",
-        "ASP_JOINT_GAIN_SOLVE", "ASP_JOINT_GAIN_SIGMA_N", "ASP_JOINT_GAIN_SIGMA_G",
-        "ASP_JOINT_GAIN_ROBUST", "ASP_SP_SOFT_PX", "ASP_BG_NORM_MIN_PX",
-        "ASP_POST_SEAM_WARN_THRESH", "ASP_MULTIBAND_BLEND", "ASP_MULTIBAND_LEVELS",
-        "ASP_MULTIBAND_HF_LOCK"
+        "ASP_PHASE_COMPOSITE",
+        "ASP_COHERENCE_V2",
+        "ASP_PLATE_SINGLE_POSE",
+        "ASP_PLATE_MULTIPHASE",
+        "ASP_PLATE_MULTIBAND",
+        "ASP_PLATE_EDGE_PRESERVE",
+        "ASP_RESIDUAL_WARP",
+        "ASP_RESIDUAL_WARP_SMOOTHING",
+        "ASP_RESIDUAL_WARP_MAX_PX",
+        "ASP_RESIDUAL_WARP_MAX_BENDING",
+        "ASP_GRAPHCUT_SEAM",
+        "ASP_GC_FEATHER_PX",
+        "ASP_BLOCKS_GAIN_COMP",
+        "ASP_BLOCKS_LUM_COMP",
+        "ASP_GLOBAL_GAIN_COMP",
+        "ASP_JOINT_GAIN_SOLVE",
+        "ASP_JOINT_GAIN_SIGMA_N",
+        "ASP_JOINT_GAIN_SIGMA_G",
+        "ASP_JOINT_GAIN_ROBUST",
+        "ASP_SP_SOFT_PX",
+        "ASP_BG_NORM_MIN_PX",
+        "ASP_POST_SEAM_WARN_THRESH",
+        "ASP_MULTIBAND_BLEND",
+        "ASP_MULTIBAND_LEVELS",
+        "ASP_MULTIBAND_HF_LOCK",
     ],
-    "C++ Acceleration": [
-        "ASP_BATCH_GPU"
-    ]
+    "C++ Acceleration": ["ASP_BATCH_GPU"],
 }
 
 
@@ -413,7 +456,9 @@ class AspAdvancedConfigDialog(QDialog):
 
     def _export_config(self) -> None:
         cfg = self.get_config()
-        path, _ = QFileDialog.getSaveFileName(self, "Export ASP Configuration", "asp_config.json", "JSON Files (*.json)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export ASP Configuration", "asp_config.json", "JSON Files (*.json)"
+        )
         if path:
             try:
                 with open(path, "w", encoding="utf-8") as f:

@@ -453,11 +453,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Additional arguments forwarded to evaluator",
     )
 
-    p_wallpaper = sub.add_parser("wallpaper", help="Generate a wallpaper from a video clip via ASP Hero-Cel compositing (#430)")
+    p_wallpaper = sub.add_parser(
+        "wallpaper", help="Generate a wallpaper from a video clip via ASP Hero-Cel compositing (#430)"
+    )
     p_wallpaper.add_argument("clip", help="Path to the source video clip")
-    p_wallpaper.add_argument("--aspect", choices=["16:9", "9:16", "21:9"], default="16:9", help="Target output aspect ratio (default: 16:9)")
-    p_wallpaper.add_argument("--quality", choices=["fast", "balanced", "max"], default="balanced", help="Quality/speed tradeoff (default: balanced)")
-    p_wallpaper.add_argument("--estimate", action="store_true", help="Print a predicted wall-clock estimate and exit, without running the pipeline")
+    p_wallpaper.add_argument(
+        "--aspect", choices=["16:9", "9:16", "21:9"], default="16:9", help="Target output aspect ratio (default: 16:9)"
+    )
+    p_wallpaper.add_argument(
+        "--quality",
+        choices=["fast", "balanced", "max"],
+        default="balanced",
+        help="Quality/speed tradeoff (default: balanced)",
+    )
+    p_wallpaper.add_argument(
+        "--estimate",
+        action="store_true",
+        help="Print a predicted wall-clock estimate and exit, without running the pipeline",
+    )
     p_wallpaper.add_argument("--output", default=None, help="Output PNG path (default: <clip>.wallpaper.png)")
 
     track_a.add_parsers(sub)
@@ -496,4 +509,3 @@ COMMANDS = {
     "test": track_d.cmd_test,
     "app": track_d.cmd_app,
 }
-
