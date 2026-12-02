@@ -10,7 +10,7 @@ from typing import Any
 
 from middleware.src.csg.plugins.errors import PluginError
 from middleware.src.csg.plugins.manifest import CSG_PLUGIN_API_VERSION
-from middleware.src.csg.plugins.permissions import Permissions
+from middleware.src.csg.plugins.permissions import ENFORCEMENT, Permissions
 from middleware.src.csg.plugins.registry import PluginRegistry
 
 
@@ -34,7 +34,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _print_listing(listing: list[dict[str, Any]]) -> None:
-    print(f"plugin API {CSG_PLUGIN_API_VERSION}")
+    print(f"plugin API {CSG_PLUGIN_API_VERSION}; permission enforcement is {ENFORCEMENT}")
     if not listing:
         print("no plugins installed")
     for plugin in listing:

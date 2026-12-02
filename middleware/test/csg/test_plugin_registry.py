@@ -18,6 +18,7 @@ from middleware.src.csg.execution import (
     JobTimedOut,
     Operation,
     PersistentIsolatedRunner,
+    PluginTarget,
     WorkerCrashed,
     WorkerFailure,
 )
@@ -85,6 +86,32 @@ def opaque():
 
 def big():
     return np.full((512, 512, 3), 7, dtype=np.uint8)
+
+
+def spawn():
+    import subprocess
+
+    return subprocess.run(["true"], check=False).returncode
+
+
+def connect():
+    import socket
+
+    socket.create_connection(("127.0.0.1", 9), timeout=1)
+
+
+def write(path):
+    with open(path, "w") as handle:
+        handle.write("x")
+    return path
+
+
+def signal_host():
+    os.kill(os.getppid(), 0)
+
+
+def cuda_env():
+    return os.environ.get("CUDA_VISIBLE_DEVICES")
 """
 
 IMAGE = {"type": "ndarray", "dtype": "uint8", "ndim": 2}
@@ -244,6 +271,79 @@ def test_plugin_objects_never_reach_the_host(installed):
 def test_output_schema_mismatch_is_reported(installed):
     with pytest.raises(OutputSchemaError, match="result: expected string, got integer"):
         installed.run(PLUGIN_ID, "wrong_output")
+
+
+# --- best-effort permission guard -------------------------------------------
+
+
+@pytest.fixture
+def guarded(registry, tmp_path):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    plain = {"input_schema": {"type": "object"}, "output_schema": {}, "timeout_seconds": 30}
+    operations = {
+        "spawn": plain,
+        "spawn_allowed": {**plain, "callable": "spawn", "permissions": {"subprocess": True}},
+        "connect": plain,
+        "write": {**plain, "permissions": {"filesystem": [str(allowed)]}},
+        "signal_host": {**plain, "permissions": {"subprocess": True}},
+        "cuda_env": plain,
+        "cuda_env_gpu": {**plain, "callable": "cuda_env", "permissions": {"gpu": True}},
+    }
+    registry.install(make_plugin(tmp_path / "sources", operations=operations))
+    registry.enable(PLUGIN_ID)
+    return registry, allowed
+
+
+def test_guard_blocks_undeclared_subprocess_network_and_host_signals(guarded):
+    registry, _ = guarded
+
+    with pytest.raises(WorkerFailure, match="PermissionError: plugin example.tools may not start processes"):
+        registry.run(PLUGIN_ID, "spawn")
+    assert registry.run(PLUGIN_ID, "spawn_allowed") == 0
+    with pytest.raises(WorkerFailure, match="runs offline; network access is blocked"):
+        registry.run(PLUGIN_ID, "connect")
+    with pytest.raises(WorkerFailure, match="may not signal process"):
+        registry.run(PLUGIN_ID, "signal_host")
+    assert registry.describe()[0]["consecutive_failures"] == 0
+
+
+def test_guard_limits_writes_to_declared_directories(guarded, tmp_path):
+    registry, allowed = guarded
+    outside = tmp_path / "outside.txt"
+
+    assert registry.run(PLUGIN_ID, "write", {"path": str(allowed / "ok.txt")}) == str(allowed / "ok.txt")
+    assert (allowed / "ok.txt").read_text() == "x"
+    with pytest.raises(WorkerFailure, match="may not write to"):
+        registry.run(PLUGIN_ID, "write", {"path": str(outside)})
+    assert not outside.exists()
+    (allowed / "escape").symlink_to(tmp_path)
+    with pytest.raises(WorkerFailure, match="may not write to"):
+        registry.run(PLUGIN_ID, "write", {"path": str(allowed / "escape" / "outside.txt")})
+    assert not outside.exists()
+
+
+def test_guard_hides_gpus_unless_declared(guarded, monkeypatch):
+    registry, _ = guarded
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+
+    assert registry.run(PLUGIN_ID, "cuda_env") == ""
+    assert registry.run(PLUGIN_ID, "cuda_env_gpu") == "0"
+
+
+def test_plugin_bound_persistent_worker_refuses_other_jobs(tmp_path):
+    root = make_plugin(tmp_path)
+    target = PluginTarget(
+        plugin_id=PLUGIN_ID,
+        plugin_version="1.0.0",
+        root=str(root),
+        entry=str(root / "plugin.py"),
+        callable_name="version",
+    )
+    with PersistentIsolatedRunner(diagnostics_enabled=False, maximum_timeout_seconds=30) as runner:
+        assert runner.run(JobRequest("version", plugin=target)) == "1.0.0"
+        with pytest.raises(WorkerFailure, match="worker is bound to example.tools:version"):
+            runner.run(JobRequest(Operation.HEALTH_CHECK))
 
 
 # --- refused before launch -------------------------------------------------

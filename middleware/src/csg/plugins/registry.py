@@ -45,6 +45,7 @@ from middleware.src.csg.plugins.manifest import (
     load_manifest,
     parse_version,
 )
+from middleware.src.csg.plugins.permissions import ENFORCEMENT
 from middleware.src.csg.plugins.schema import SchemaValidationError, validate
 from middleware.src.csg.plugins.state import STATE_FILE_NAME, PluginState, StateStore
 
@@ -159,7 +160,7 @@ class PluginRegistry:
         states = self.state.all()
         listing = []
         for plugin_id, record in self.discover().items():
-            entry: dict[str, Any] = {"plugin_id": plugin_id, "path": str(record.root)}
+            entry: dict[str, Any] = {"plugin_id": plugin_id, "path": str(record.root), "enforcement": ENFORCEMENT}
             if record.manifest is None:
                 listing.append({**entry, "status": "invalid", "reason": record.problem, "operations": []})
                 continue

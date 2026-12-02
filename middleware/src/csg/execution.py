@@ -190,6 +190,9 @@ def _load_plugin(target: PluginTarget) -> Any:
 def _dispatch_plugin(request: JobRequest) -> Any:
     global _BOUND_TARGET, _BOUND_MODULE
     if _BOUND_TARGET is None and request.plugin is not None:
+        from middleware.src.csg.plugins.permissions import install_guard
+
+        install_guard(request.plugin)
         _BOUND_TARGET = request.plugin
     if request.plugin != _BOUND_TARGET:
         assert _BOUND_TARGET is not None
