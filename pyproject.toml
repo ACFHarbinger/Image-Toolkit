@@ -199,6 +199,11 @@ module = ["middleware.src.errors"]
 disallow_untyped_defs = true
 check_untyped_defs = true
 
+[[tool.mypy.overrides]]
+module = ["middleware.src.cre.core.*", "middleware.src.cre.search.scorer"]
+disallow_untyped_defs = true
+check_untyped_defs = true
+
 [tool.pytest.ini_options]
 python_files = ["test_*.py", "*_test.py"]
 python_classes = ["Test*", "*Test"]
