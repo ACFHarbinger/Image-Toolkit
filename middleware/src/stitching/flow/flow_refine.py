@@ -32,6 +32,7 @@ import numpy as np
 # --- Relocated Nested Imports ---
 import ptlflow
 import torch
+
 from middleware.src.constants import FLOW_MAX_DRIFT, FLOW_PATCH_SIZE
 
 
@@ -191,10 +192,7 @@ def _flow_refine(
         dv = float(v_bg[keep].mean())  # residual correction in y
 
         if abs(du) > FLOW_MAX_DRIFT or abs(dv) > FLOW_MAX_DRIFT:
-            print(
-                f"[FlowRefine]   Frame {i}: SEA-RAFT correction clamped "
-                f"(du={du:.1f}, dv={dv:.1f}); keeping BA."
-            )
+            print(f"[FlowRefine]   Frame {i}: SEA-RAFT correction clamped (du={du:.1f}, dv={dv:.1f}); keeping BA.")
             refined.append(M_cur.copy())
             continue
 
@@ -204,10 +202,7 @@ def _flow_refine(
         M_new[0, 2] = float(M_cur[0, 2]) + du
         M_new[1, 2] = float(M_cur[1, 2]) + dv
         refined.append(M_new)
-        print(
-            f"[FlowRefine]   Frame {i}: SEA-RAFT correction du={du:.2f} dv={dv:.2f} "
-            f"(bg_pts={int(keep.sum())})"
-        )
+        print(f"[FlowRefine]   Frame {i}: SEA-RAFT correction du={du:.2f} dv={dv:.2f} (bg_pts={int(keep.sum())})")
 
     return refined
 

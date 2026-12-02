@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 import torch
+
 from middleware.src.constants import MATCH_EDGE_CROP, MAX_DX_DRIFT_RATIO
 
 from ._estimators import estimate_affine2d, estimate_affine_partial2d
@@ -82,17 +83,11 @@ def propose_temporal_pairs(N: int, range_width: int = 3) -> list[TemporalPairPro
     proposals: list[TemporalPairProposal] = []
     for span in range(1, min(range_width, N - 1) + 1):
         reason = "adjacent_backbone" if span == 1 else "temporal_skip"
-        proposals.extend(
-            TemporalPairProposal(i=i, j=i + span, span=span, reason=reason)
-            for i in range(N - span)
-        )
+        proposals.extend(TemporalPairProposal(i=i, j=i + span, span=span, reason=reason) for i in range(N - span))
     return proposals
 
 
-
-def _ransac_metrics(
-    points_i: np.ndarray | None, points_j: np.ndarray | None
-) -> dict[str, float | int | bool | None]:
+def _ransac_metrics(points_i: np.ndarray | None, points_j: np.ndarray | None) -> dict[str, float | int | bool | None]:
     """Measure RANSAC agreement for real matcher correspondences only."""
     if points_i is None or points_j is None or len(points_i) < 3:
         return {
@@ -209,16 +204,7 @@ def _match_pair(  # noqa: C901
                     y1, x1 = pts1[:, 1].astype(int), pts1[:, 0].astype(int)
                     y2, x2 = pts2[:, 1].astype(int), pts2[:, 0].astype(int)
                     h, w = match_m_i.shape[:2]
-                    valid = (
-                        (x1 >= 0)
-                        & (x1 < w)
-                        & (y1 >= 0)
-                        & (y1 < h)
-                        & (x2 >= 0)
-                        & (x2 < w)
-                        & (y2 >= 0)
-                        & (y2 < h)
-                    )
+                    valid = (x1 >= 0) & (x1 < w) & (y1 >= 0) & (y1 < h) & (x2 >= 0) & (x2 < w) & (y2 >= 0) & (y2 < h)
                     if valid.any():
                         m1_vals = match_m_i[y1[valid], x1[valid]]
                         m2_vals = match_m_j[y2[valid], x2[valid]]
@@ -262,9 +248,7 @@ def _match_pair(  # noqa: C901
                                     f"> {_MATCH_SPREAD_CEIL:.0f}px)"
                                 )
                     else:
-                        M_raw, inliers = estimate_affine2d(
-                            pts1, pts2, ransacReprojThreshold=5.0
-                        )
+                        M_raw, inliers = estimate_affine2d(pts1, pts2, ransacReprojThreshold=5.0)
                         if _is_valid(M_raw):
                             inl = inliers.ravel().astype(bool)
                             if inl.sum() >= 15:
@@ -280,7 +264,12 @@ def _match_pair(  # noqa: C901
                         observed_pts_j = actual_pts_j
                         logger.debug(
                             "[Stitch]   %d→%d: LoFTR dx=%.1f dy=%.1f conf=%.3f (pts=%d)",
-                            i, j, M[0, 2], M[1, 2], mean_conf, len(pts1),
+                            i,
+                            j,
+                            M[0, 2],
+                            M[1, 2],
+                            mean_conf,
+                            len(pts1),
                         )
 
         except Exception as _match_error:
@@ -328,20 +317,14 @@ def _match_pair(  # noqa: C901
 
     # ── Attempt 2: Template Match (Fallback) ───────────────────────────────
     if M is None:
-        M_tm, c_tm = _template_match(
-            match_in_i, match_in_j, match_m_i, match_m_j, match_in_i.shape[0]
-        )
+        M_tm, c_tm = _template_match(match_in_i, match_in_j, match_m_i, match_m_j, match_in_i.shape[0])
         if M_tm is not None and c_tm > 0.6:
             M, mean_conf = M_tm, c_tm
-            logger.debug(
-                f"[Stitch]   {i}→{j}: TemplateMatch dy={M[1, 2]:.1f} conf={mean_conf:.3f}"
-            )
+            logger.debug(f"[Stitch]   {i}→{j}: TemplateMatch dy={M[1, 2]:.1f} conf={mean_conf:.3f}")
 
     # ── Attempt 3a: Masked phase correlation ───────────────────────────────
     if M is None:
-        M_pc, c_pc = _phase_correlate(
-            match_in_i, match_in_j, match_m_i, match_m_j, use_mask=True
-        )
+        M_pc, c_pc = _phase_correlate(match_in_i, match_in_j, match_m_i, match_m_j, use_mask=True)
         if M_pc is not None and _is_valid(M_pc) and c_pc > 0.25:
             M, mean_conf = M_pc, c_pc
             logger.debug(
@@ -350,9 +333,7 @@ def _match_pair(  # noqa: C901
 
     # ── Attempt 3b: Unmasked phase correlation (uniform-bg fallback) ──────
     if M is None:
-        M_pc2, c_pc2 = _phase_correlate(
-            match_img_i, match_img_j, None, None, use_mask=False
-        )
+        M_pc2, c_pc2 = _phase_correlate(match_img_i, match_img_j, None, None, use_mask=False)
         if M_pc2 is not None and _is_valid(M_pc2) and c_pc2 > 0.15:
             M, mean_conf = M_pc2, c_pc2
             logger.debug(
@@ -366,9 +347,7 @@ def _match_pair(  # noqa: C901
     # low-texture anime cells where all above methods fail.
     if M is None:
         try:
-            M_sg, c_sg = _segment_guided_match(
-                match_in_i, match_in_j, match_m_i, match_m_j
-            )
+            M_sg, c_sg = _segment_guided_match(match_in_i, match_in_j, match_m_i, match_m_j)
             if M_sg is not None and _is_valid(M_sg):
                 M, mean_conf = M_sg, c_sg
                 logger.debug(
@@ -382,14 +361,10 @@ def _match_pair(  # noqa: C901
     # all other matchers fail.  Last resort before declaring the edge dead.
     if M is None and roma_wrapper is not None:
         try:
-            M_roma, c_roma = roma_wrapper.match_translation(
-                match_in_i, match_in_j, match_m_i, match_m_j
-            )
+            M_roma, c_roma = roma_wrapper.match_translation(match_in_i, match_in_j, match_m_i, match_m_j)
             if M_roma is not None and _is_valid(M_roma):
                 M, mean_conf = M_roma, c_roma
-                logger.debug(
-                    f"[Stitch]   {i}→{j}: RoMa dx={M[0, 2]:.1f} dy={M[1, 2]:.1f} conf={mean_conf:.3f}"
-                )
+                logger.debug(f"[Stitch]   {i}→{j}: RoMa dx={M[0, 2]:.1f} dy={M[1, 2]:.1f} conf={mean_conf:.3f}")
         except Exception:
             pass
 
@@ -403,14 +378,11 @@ def _match_pair(  # noqa: C901
             M_ref = np.eye(2, 3, dtype=np.float32) if M is None else M.astype(np.float32).copy()
             M_ref[0, 2], M_ref[1, 2] = r[0], r[1]
             if _is_valid(M_ref):
-                logger.debug(
-                    f"[Stitch]   {i}→{j}: refined dx={r[0]:.2f} dy={r[1]:.2f} cc={r[2]:.3f}"
-                )
+                logger.debug(f"[Stitch]   {i}→{j}: refined dx={r[0]:.2f} dy={r[1]:.2f} cc={r[2]:.3f}")
                 M, mean_conf, refined = M_ref, r[2], True
         if not refined and M is not None and not keep_unverified():
             logger.info(
-                f"[Stitch]   {i}→{j}: dx={M[0, 2]:.1f} dy={M[1, 2]:.1f} not verified "
-                "by refinement — dropping edge."
+                f"[Stitch]   {i}→{j}: dx={M[0, 2]:.1f} dy={M[1, 2]:.1f} not verified by refinement — dropping edge."
             )
             M = None
 
@@ -435,11 +407,7 @@ def _match_pair(  # noqa: C901
     # requires pts_j = pts_i + M[:2, 2].
     if refined:
         # Matched points carry the coarse shift; anchor on the refined one.
-        pts_i = (
-            actual_pts_i
-            if actual_pts_i is not None
-            else _sample_bg_points_grid(m_i, H, W, n=50, grid=(4, 4))
-        )
+        pts_i = actual_pts_i if actual_pts_i is not None else _sample_bg_points_grid(m_i, H, W, n=50, grid=(4, 4))
         pts_j = pts_i + M[:2, 2]
     elif actual_pts_i is not None and actual_pts_j is not None:
         pts_i = actual_pts_i
@@ -482,13 +450,11 @@ def _pairwise_match(
     N = len(frames)
     H, W = frames[0].shape[:2]
 
-    rw = int(os.environ.get('ASP_TEMPORAL_RANGE', '3'))
+    rw = int(os.environ.get("ASP_TEMPORAL_RANGE", "3"))
     proposals = propose_temporal_pairs(N, range_width=rw)
     if extra_proposals:
         existing_keys = {(p.i, p.j) for p in proposals}
-        proposals = proposals + [
-            p for p in extra_proposals if (p.i, p.j) not in existing_keys
-        ]
+        proposals = proposals + [p for p in extra_proposals if (p.i, p.j) not in existing_keys]
     if proposal_telemetry is not None:
         proposal_telemetry.update(
             {

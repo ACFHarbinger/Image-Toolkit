@@ -18,10 +18,10 @@ from ._probes import RoMaWrapper
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from middleware.src.models.wrappers.loftr_wrapper import LoFTRWrapper
     from middleware.src.stitching.models.wrappers.aliked_lg_wrapper import ALIKEDLightGlueWrapper
     from middleware.src.stitching.models.wrappers.efficient_loftr_wrapper import EfficientLoFTRWrapper
     from middleware.src.stitching.models.wrappers.roma_wrapper import RoMaWrapper as _RoMaWrapperT
-    from middleware.src.models.wrappers.loftr_wrapper import LoFTRWrapper
 
     # Type-checking-only base: gives mypy visibility into attributes set by
     # AnimeStitchPipeline.__init__ / sibling mixins (see _pipeline_protocol.py).
@@ -71,9 +71,7 @@ class _MatcherSelectionMixin(_Base):
                 logger.info("[Stitch]   JamMa matcher ready.")
                 logger.info(f"[Stitch]   4K frame ({W}×{H}): using JamMa (O(N) Mamba).")
             except Exception as _jm_e:
-                logger.info(
-                    f"[Stitch]   JamMa unavailable ({_jm_e}); using EfficientLoFTR."
-                )
+                logger.info(f"[Stitch]   JamMa unavailable ({_jm_e}); using EfficientLoFTR.")
 
         # P1.4 — Use EfficientLoFTR (2.5× faster) when available; fall back to
         # kornia LoFTR.  Both expose the same .match() interface.
@@ -89,13 +87,9 @@ class _MatcherSelectionMixin(_Base):
                     self._eloftr.load_model()
                     _active_loftr = self._eloftr
                     logger.info("[Stitch]   EfficientLoFTR matcher ready.")
-                    logger.info(
-                        "[Stitch]   Using EfficientLoFTR (2.5× faster than LoFTR)."
-                    )
+                    logger.info("[Stitch]   Using EfficientLoFTR (2.5× faster than LoFTR).")
                 except Exception as _e:
-                    logger.debug(
-                        f"[Stitch]   EfficientLoFTR init failed ({_e}); falling back to LoFTR."
-                    )
+                    logger.debug(f"[Stitch]   EfficientLoFTR init failed ({_e}); falling back to LoFTR.")
                     self.use_efficient_loftr = False
                     self._eloftr = None
             else:
@@ -117,9 +111,7 @@ class _MatcherSelectionMixin(_Base):
 
                 self._aliked = ALIKEDLightGlueWrapper()
             except Exception as _e:
-                logger.info(
-                    f"[Stitch]   ALIKED+LightGlue init failed ({_e}); disabling."
-                )
+                logger.info(f"[Stitch]   ALIKED+LightGlue init failed ({_e}); disabling.")
                 self.use_aliked = False
                 self._aliked = None
         if self.use_roma and self._roma is None:

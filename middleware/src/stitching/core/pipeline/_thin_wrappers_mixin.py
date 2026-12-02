@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+
 from middleware.src.stitching.alignment.canvas import (
     _compute_canvas,
     _crop_to_valid,
@@ -116,9 +117,7 @@ class _ThinWrappersMixin(_Base):
 
     def _cleanup_sam2_state(self) -> None:
         """Free the live SAM-2 predictor state stored by _compute_fg_masks."""
-        _cleanup_sam2_state_fn(
-            self._sam2_predictor, self._sam2_inference_state, self._sam2_tmp_dir
-        )
+        _cleanup_sam2_state_fn(self._sam2_predictor, self._sam2_inference_state, self._sam2_tmp_dir)
         self._sam2_predictor = None
         self._sam2_inference_state = None
         self._sam2_tmp_dir = None
@@ -200,9 +199,7 @@ class _ThinWrappersMixin(_Base):
         return _phase_correlate(img_i, img_j, m_i, m_j, use_mask=use_mask)
 
     @staticmethod
-    def _sample_bg_points(
-        mask: np.ndarray | None, H: int, W: int, n: int = 200
-    ) -> np.ndarray:
+    def _sample_bg_points(mask: np.ndarray | None, H: int, W: int, n: int = 200) -> np.ndarray:
         return _sample_bg_points(mask, H, W, n=n)
 
     def _ecc_refine(

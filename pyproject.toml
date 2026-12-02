@@ -9,8 +9,6 @@ dependencies = []
 [tool.uv.workspace]
 # UV does not support nested workspaces. Each entry must point to a leaf
 # directory that has a [project] table but no [tool.uv.workspace] of its own.
-# Submodule roots (submodules/ASP, submodules/CSG) are themselves workspace
-# roots — we list their individual leaf packages instead.
 members = [
     # Image-Toolkit core packages
     "middleware",

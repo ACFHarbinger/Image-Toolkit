@@ -14,8 +14,9 @@ import warnings
 
 import cv2
 import numpy as np
-from middleware.src.stitching.alignment.canvas import _detect_scroll_axis
+
 from middleware.src.constants import LANCZOS_BLEED, MAX_SAFE_GAIN_DEV, RENDERING_FADE_ROWS
+from middleware.src.stitching.alignment.canvas import _detect_scroll_axis
 
 from ._animation_repaint import _render_animation_repaint
 from ._gain_correction import _compute_sequential_color_gains
@@ -97,22 +98,16 @@ def _render_median(  # noqa: C901
 
     _cg_safe = np.where(np.abs(_cg - 1.0) <= MAX_SAFE_GAIN_DEV, _cg, np.ones_like(_cg))
     _cb_safe = np.where(np.abs(_cg - 1.0) <= MAX_SAFE_GAIN_DEV, _cb, np.zeros_like(_cb))
-    _need_color_corr = not (
-        np.allclose(_cg_safe, 1.0, atol=0.005) and np.allclose(_cb_safe, 0.0, atol=0.5)
-    )
+    _need_color_corr = not (np.allclose(_cg_safe, 1.0, atol=0.005) and np.allclose(_cb_safe, 0.0, atol=0.5))
     _cg, _cb = _cg_safe, _cb_safe
 
     scroll_axis = _detect_scroll_axis(affines)
 
     # Canvas entry/exit bounds for each frame (for fade-in/out)
     _frame_ty = np.array([float(affines[i][1, 2]) for i in range(N)], dtype=np.float64)
-    _frame_bot = np.array(
-        [_frame_ty[i] + frames[i].shape[0] for i in range(N)], dtype=np.float64
-    )
+    _frame_bot = np.array([_frame_ty[i] + frames[i].shape[0] for i in range(N)], dtype=np.float64)
     _frame_tx = np.array([float(affines[i][0, 2]) for i in range(N)], dtype=np.float64)
-    _frame_right = np.array(
-        [_frame_tx[i] + frames[i].shape[1] for i in range(N)], dtype=np.float64
-    )
+    _frame_right = np.array([_frame_tx[i] + frames[i].shape[1] for i in range(N)], dtype=np.float64)
 
     # Precompute geometric masks for each frame to avoid confusing black pixels with borders
     _frame_masks = [np.full(f.shape[:2], 255, dtype=np.uint8) for f in frames]
@@ -135,16 +130,27 @@ def _render_median(  # noqa: C901
         else:
             _frame_bg_u8.append(None)
     if _exclude_fg:
-        logger.info(
-            "[Stitch]   A5: foreground-excluded temporal median ENABLED (clean bg plate)."
-        )
+        logger.info("[Stitch]   A5: foreground-excluded temporal median ENABLED (clean bg plate).")
 
     # Phase 5e: C++ fast path — parallel warpAffine + OpenMP nth_element median.
     # See _median_fastpath.py for the precondition gate and implementation.
     fastpath_result = _render_median_gpu_fastpath(
-        frames, affines, bg_masks, H, W, N,
-        scroll_axis, _frame_ty, _frame_bot, _frame_tx, _frame_right,
-        _exclude_fg, _need_color_corr, _baselines, confidence_weights, _skip_anim,
+        frames,
+        affines,
+        bg_masks,
+        H,
+        W,
+        N,
+        scroll_axis,
+        _frame_ty,
+        _frame_bot,
+        _frame_tx,
+        _frame_right,
+        _exclude_fg,
+        _need_color_corr,
+        _baselines,
+        confidence_weights,
+        _skip_anim,
     )
     if fastpath_result is not None:
         canvas, valid_mask = fastpath_result
@@ -153,9 +159,7 @@ def _render_median(  # noqa: C901
     # Determine chunk size. We want to keep stack size < 1GB
     chunk_size = max(1, min(1024, (1024 * 1024 * 1024) // (N * W * 3 + 1)))
 
-    logger.info(
-        "[Stitch]   Rendering %d frames in chunks of %dpx height...", N, chunk_size
-    )
+    logger.info("[Stitch]   Rendering %d frames in chunks of %dpx height...", N, chunk_size)
 
     for y0 in range(0, H, chunk_size):
         y1 = min(y0 + chunk_size, H)
@@ -203,21 +207,14 @@ def _render_median(  # noqa: C901
                 b_i = _baselines[i]
                 if b_i < 0.90:
                     scale = min(1.0 / max(b_i, 0.5), 1.25)
-                    w_strip = np.clip(
-                        w_strip.astype(np.float32) * scale, 0, 255
-                    ).astype(np.uint8)
+                    w_strip = np.clip(w_strip.astype(np.float32) * scale, 0, 255).astype(np.uint8)
             if _need_color_corr:
                 g_i = _cg[i]
                 bc_i = _cb[i]
-                if not (
-                    np.allclose(g_i, 1.0, atol=0.01)
-                    and np.allclose(bc_i, 0.0, atol=1.0)
-                ):
+                if not (np.allclose(g_i, 1.0, atol=0.01) and np.allclose(bc_i, 0.0, atol=1.0)):
                     w_f32 = w_strip.astype(np.float32)
                     for c in range(3):
-                        w_f32[:, :, c] = np.clip(
-                            w_f32[:, :, c] * g_i[c] + bc_i[c], 0, 255
-                        )
+                        w_f32[:, :, c] = np.clip(w_f32[:, :, c] * g_i[c] + bc_i[c], 0, 255)
                     w_strip = w_f32.astype(np.uint8)
                     w_strip[~valid_px] = 0
             stack[i] = w_strip
@@ -233,9 +230,7 @@ def _render_median(  # noqa: C901
             use_bg = bg_count >= 1  # pixel has ≥1 background sample
             if _MASKED_MEDIAN:
                 # §1.87: no-bg pixels stay zero — avoids ghost-averaging fg poses.
-                eff_masks = np.where(
-                    use_bg[None, :, :], bg_canvas, np.zeros_like(masks)
-                )
+                eff_masks = np.where(use_bg[None, :, :], bg_canvas, np.zeros_like(masks))
             else:
                 eff_masks = np.where(use_bg[None, :, :], bg_canvas, masks)
         else:
@@ -263,10 +258,7 @@ def _render_median(  # noqa: C901
             # When any frame has matching confidence < 0.70 (Template Match or
             # Phase Correlation fallback), replace the pure median with a
             # weighted average so high-confidence LoFTR frames dominate.
-            _use_weighted = (
-                confidence_weights is not None
-                and float(confidence_weights.min()) < 0.70
-            )
+            _use_weighted = confidence_weights is not None and float(confidence_weights.min()) < 0.70
             if _use_weighted and confidence_weights is not None:
                 # Build weight matrix: (N, P) — zero for out-of-bounds pixels
                 w_mat = np.where(
@@ -277,9 +269,7 @@ def _render_median(  # noqa: C901
                 w_sum = w_mat.sum(axis=0)  # (P,)
                 safe_w = np.where(w_sum > 0, w_sum, 1.0)
                 # Weighted average: (P, 3)
-                med = (s_gt1_f * w_mat[:, :, np.newaxis]).sum(axis=0) / safe_w[
-                    :, np.newaxis
-                ]
+                med = (s_gt1_f * w_mat[:, :, np.newaxis]).sum(axis=0) / safe_w[:, np.newaxis]
             else:
                 s_gt1_f[~masks_gt1] = np.nan
                 with warnings.catch_warnings():
@@ -309,9 +299,7 @@ def _render_median(  # noqa: C901
                             w = blend_w[:, None]
                             med = (1.0 - w) * med + w * mean_
 
-            canvas_strip.reshape(-1, 3)[m_gt1.flatten()] = np.clip(med, 0, 255).astype(
-                np.uint8
-            )
+            canvas_strip.reshape(-1, 3)[m_gt1.flatten()] = np.clip(med, 0, 255).astype(np.uint8)
 
         # ── Fade-in / fade-out post-pass ────────────────────────────────────
         # For each frame whose entry or exit boundary falls inside this chunk,
@@ -361,17 +349,11 @@ def _render_median(  # noqa: C901
                         med_with = _gpu_nanmedian(s_f_full)  # (rows, W, 3)
                         med_without = _gpu_nanmedian(s_f_no_i)  # (rows, W, 3)
 
-                    canvas_ys = np.arange(
-                        y0 + local_start, y0 + local_end, dtype=np.float64
-                    )
+                    canvas_ys = np.arange(y0 + local_start, y0 + local_end, dtype=np.float64)
                     if is_entry:
-                        alphas = np.clip(
-                            (canvas_ys - fade_start) / RENDERING_FADE_ROWS, 0.0, 1.0
-                        )
+                        alphas = np.clip((canvas_ys - fade_start) / RENDERING_FADE_ROWS, 0.0, 1.0)
                     else:
-                        alphas = np.clip(
-                            (fade_end - canvas_ys) / RENDERING_FADE_ROWS, 0.0, 1.0
-                        )
+                        alphas = np.clip((fade_end - canvas_ys) / RENDERING_FADE_ROWS, 0.0, 1.0)
                     alphas = alphas[:, np.newaxis, np.newaxis]  # (rows, 1, 1)
 
                     blended = (1.0 - alphas) * med_without + alphas * med_with
@@ -421,13 +403,9 @@ def _render_median(  # noqa: C901
 
                     canvas_xs = np.arange(local_start, local_end, dtype=np.float64)
                     if is_entry:
-                        alphas = np.clip(
-                            (canvas_xs - fade_start) / RENDERING_FADE_ROWS, 0.0, 1.0
-                        )
+                        alphas = np.clip((canvas_xs - fade_start) / RENDERING_FADE_ROWS, 0.0, 1.0)
                     else:
-                        alphas = np.clip(
-                            (fade_end - canvas_xs) / RENDERING_FADE_ROWS, 0.0, 1.0
-                        )
+                        alphas = np.clip((fade_end - canvas_xs) / RENDERING_FADE_ROWS, 0.0, 1.0)
                     alphas = alphas[np.newaxis, :, np.newaxis]  # (1, cols, 1)
 
                     blended = (1.0 - alphas) * med_without + alphas * med_with
@@ -440,8 +418,14 @@ def _render_median(  # noqa: C901
 
     if not _skip_anim:
         canvas = _render_animation_repaint(
-            canvas, frames, affines, bg_masks, H, W,
-            _baselines=_baselines, confidence_weights=confidence_weights,
+            canvas,
+            frames,
+            affines,
+            bg_masks,
+            H,
+            W,
+            _baselines=_baselines,
+            confidence_weights=confidence_weights,
         )
 
     return canvas, valid_mask, [], []

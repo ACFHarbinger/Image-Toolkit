@@ -48,7 +48,6 @@ def _install_asp_backend() -> None:
     module.install_asp_backend()
 
 
-_load_package("asp_backend", Path(__file__).resolve().parents[2] / "src" / "stitching")
 _install_asp_backend()
 
 from asp_backend.ingestion.frame_selection import smart_select_frames  # noqa: E402
@@ -91,10 +90,7 @@ def _smart_select_frames(frames_paths: list[str]) -> list[str]:
 
 
 def _collect_frames(dataset_dir: str) -> list[str]:
-    all_pngs = sorted(
-        glob.glob(os.path.join(dataset_dir, "*.png"))
-        + glob.glob(os.path.join(dataset_dir, "*.jpg"))
-    )
+    all_pngs = sorted(glob.glob(os.path.join(dataset_dir, "*.png")) + glob.glob(os.path.join(dataset_dir, "*.jpg")))
     return [
         p
         for p in all_pngs
@@ -105,9 +101,7 @@ def _collect_frames(dataset_dir: str) -> list[str]:
 
 
 def _run(cmd: list[str], cwd: str, env: dict) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=_TIMEOUT_SEC
-    )
+    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=_TIMEOUT_SEC)
 
 
 def _run_hugin_toolchain(frames: list[str], out_path: str) -> dict:
@@ -132,9 +126,16 @@ def _run_hugin_toolchain(frames: list[str], out_path: str) -> dict:
                 ["cpfind", "--linearmatch", "-o", "project_cp.pto", "project.pto"],
                 ["autooptimiser", "-a", "-l", "-s", "-o", "project_opt.pto", "project_cp.pto"],
                 [
-                    "pano_modify", "-p", _PROJECTION, "--fov=AUTO", "--canvas=AUTO",
-                    "--crop=AUTOOUTSIDE", "--output-cropped-tiff",
-                    "-o", "project_mod.pto", "project_opt.pto",
+                    "pano_modify",
+                    "-p",
+                    _PROJECTION,
+                    "--fov=AUTO",
+                    "--canvas=AUTO",
+                    "--crop=AUTOOUTSIDE",
+                    "--output-cropped-tiff",
+                    "-o",
+                    "project_mod.pto",
+                    "project_opt.pto",
                 ],
             ]
             for cmd in steps:
@@ -193,8 +194,12 @@ def _run_hugin_toolchain(frames: list[str], out_path: str) -> dict:
 
             def _enblend_cmd(*extra_flags: str) -> list[str]:
                 return [
-                    "enblend", "--parameter=overlap-check-threshold=0",
-                    *extra_flags, "-o", result_tif, *layers,
+                    "enblend",
+                    "--parameter=overlap-check-threshold=0",
+                    *extra_flags,
+                    "-o",
+                    result_tif,
+                    *layers,
                 ]
 
             proc = _run(_enblend_cmd(), cwd=tmp, env=env)
@@ -278,9 +283,7 @@ def process_dataset(dataset_dir: str, run_full: bool) -> dict | None:
 def _resolve_datasets(base_dir: str, args) -> list[str]:
     # Mirrors bench_anime_stitch.py's _resolve_datasets exactly (kept
     # standalone here so this script has no heavy torch/cv2-chain import).
-    all_dirs = sorted(
-        d for d in glob.glob(os.path.join(base_dir, "asp_test*")) if os.path.isdir(d)
-    )
+    all_dirs = sorted(d for d in glob.glob(os.path.join(base_dir, "asp_test*")) if os.path.isdir(d))
     if args.tests:
         name_set = set(args.tests)
         selected = [d for d in all_dirs if os.path.basename(d) in name_set]
@@ -298,10 +301,7 @@ def _resolve_datasets(base_dir: str, args) -> list[str]:
         selected = [
             d
             for d in all_dirs
-            if any(
-                os.path.basename(d) == f"asp_test{n:02d}" or os.path.basename(d) == f"asp_test{n}"
-                for n in nums
-            )
+            if any(os.path.basename(d) == f"asp_test{n:02d}" or os.path.basename(d) == f"asp_test{n}" for n in nums)
         ]
     elif args.first:
         selected = all_dirs[: args.first]
@@ -312,7 +312,9 @@ def _resolve_datasets(base_dir: str, args) -> list[str]:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--tests", nargs="+", metavar="NAME", help="Specific dataset names (e.g. asp_test04 asp_test27)")
+    parser.add_argument(
+        "--tests", nargs="+", metavar="NAME", help="Specific dataset names (e.g. asp_test04 asp_test27)"
+    )
     parser.add_argument("--range", metavar="SPEC", help='Numeric range "1-10" or comma list "1,3,5"')
     parser.add_argument("--first", type=int, metavar="N", help="Run only the first N datasets in sorted order")
     parser.add_argument("--full", action="store_true", help="Also generate the full-raw-frame-set variant (slower)")
@@ -337,6 +339,7 @@ def main():
     print(f"Processing {len(datasets)} dataset(s) with the Hugin toolchain…")
     results = []
     import concurrent.futures
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         futures = {executor.submit(process_dataset, d, args.full): d for d in datasets}
         for future in concurrent.futures.as_completed(futures):

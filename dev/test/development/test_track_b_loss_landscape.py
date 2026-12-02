@@ -104,8 +104,13 @@ class TestFilterNormalizationAndSurface:
         before = [p.detach().clone() for p in model.parameters()]
         dx, dy = research.filter_normalized_directions(model, seed=2)
         surface = research.sample_loss_surface(
-            model, _mse(model, toy_batch), toy_batch, dx, dy,
-            alphas=[-1.0, 0.0, 1.0], betas=[-1.0, 0.0, 1.0],
+            model,
+            _mse(model, toy_batch),
+            toy_batch,
+            dx,
+            dy,
+            alphas=[-1.0, 0.0, 1.0],
+            betas=[-1.0, 0.0, 1.0],
             model_name="toy",
         )
         assert surface.resolution == (3, 3)
@@ -146,8 +151,13 @@ class TestHessianGeometry:
     def test_lanczos_density_collapses_to_identity(self):
         model = ToyMLP(width=4)
         spectrum = research.lanczos_spectral_density(
-            model, _quadratic_loss(model), None,
-            num_probes=3, lanczos_steps=8, density_bins=10, seed=0,
+            model,
+            _quadratic_loss(model),
+            None,
+            num_probes=3,
+            lanczos_steps=8,
+            density_bins=10,
+            seed=0,
         )
         assert spectrum.trace_estimate == pytest.approx(
             float(sum(int(p.numel()) for p in model.parameters())), rel=1e-4
@@ -279,11 +289,11 @@ class TestPlugin:
     def test_artifact_discovery_and_summarize(self, tmp_path):
         export_dir = tmp_path / "dev" / "tool" / "export" / "loss_landscape"
         export_dir.mkdir(parents=True)
-        surface = LossSurface(
-            model_name="toy", alpha_range=[0.0], beta_range=[0.0], losses=[[0.25]]
-        )
+        surface = LossSurface(model_name="toy", alpha_range=[0.0], beta_range=[0.0], losses=[[0.25]])
         spec = HessianSpectrum(
-            model_name="toy", trace_estimate=4.0, num_probes=2,
+            model_name="toy",
+            trace_estimate=4.0,
+            num_probes=2,
             density=[EigenDensityBin(center=1.0, weight=1.0)],
         )
         traj = TrajectoryProjection(model_name="toy", method="pca", steps=[0, 1], points=[[0, 0], [1, 1]])
@@ -318,3 +328,9 @@ class TestModelAdapters:
         """Adapters resolve only when the underlying module imports; the
         function must not raise in any environment."""
         resolve_model_adapter(name)  # None when deps absent is fine — no exception.
+
+    def test_animestitchnet_resolves_to_the_absorbed_model(self):
+        # None here means the adapter names a module that no longer exists.
+        from middleware.src.stitching.models.stitch_net import AnimeStitchNet
+
+        assert resolve_model_adapter("animestitchnet") is AnimeStitchNet

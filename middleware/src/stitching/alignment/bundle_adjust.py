@@ -18,16 +18,15 @@ import os
 from collections import deque
 
 import numpy as np
-from middleware.src.constants import DY_ABS_THRESH, DY_RATIO_THRESH, GNC_C_PX, GNC_MU_ANNEAL
 from scipy.optimize import least_squares
 from scipy.sparse import lil_matrix
 
+from middleware.src.constants import DY_ABS_THRESH, DY_RATIO_THRESH, GNC_C_PX, GNC_MU_ANNEAL
+
 try:
     import backend as batch
-    if (
-        getattr(batch, "__file__", None) is None
-        or not hasattr(batch, "bundle_adjust")
-    ):
+
+    if getattr(batch, "__file__", None) is None or not hasattr(batch, "bundle_adjust"):
         raise ImportError("compiled base.bundle_adjust extension not available")
     BATCH_AVAILABLE = True
 except ImportError:
@@ -92,9 +91,7 @@ def _build_spanning_tree_python(
             parent[x], x = root, parent[x]
         return root
 
-    tree_adj: dict[int, list[tuple[int, float, float]]] = {
-        f: [] for f in range(num_frames)
-    }
+    tree_adj: dict[int, list[tuple[int, float, float]]] = {f: [] for f in range(num_frames)}
     n_tree_edges = 0
     for e in sorted_edges:
         i, j = int(e["i"]), int(e["j"])
@@ -161,20 +158,28 @@ def _spanning_tree_inlier_filter(
         # Convert to C++ edge format (dx/dy from M if present), keep original Python dicts for return.
         cpp_edges = []
         for e in edges:
-            ce: dict = {"i": int(e["i"]), "j": int(e["j"]),
-                        "dx": float(e["M"][0, 2]) if "M" in e else float(e.get("dx", 0.0)),
-                        "dy": float(e["M"][1, 2]) if "M" in e else float(e.get("dy", 0.0)),
-                        "weight": float(e.get("weight", 1.0))}
+            ce: dict = {
+                "i": int(e["i"]),
+                "j": int(e["j"]),
+                "dx": float(e["M"][0, 2]) if "M" in e else float(e.get("dx", 0.0)),
+                "dy": float(e["M"][1, 2]) if "M" in e else float(e.get("dy", 0.0)),
+                "weight": float(e.get("weight", 1.0)),
+            }
             cpp_edges.append(ce)
         cpp_result = batch.bundle_adjust.spanning_tree_inlier_filter(cpp_edges, num_frames, inlier_threshold)
         # Use (i,j,dx,dy) as key to distinguish duplicate (i,j) pairs with different displacements.
-        kept = {(int(r["i"]), int(r["j"]), round(float(r["dx"]), 3), round(float(r["dy"]), 3))
-                for r in cpp_result}
-        return [e for e in edges
-                if (int(e["i"]), int(e["j"]),
-                    round(float(e["M"][0, 2]) if "M" in e else e.get("dx", 0.0), 3),
-                    round(float(e["M"][1, 2]) if "M" in e else e.get("dy", 0.0), 3))
-                in kept]
+        kept = {(int(r["i"]), int(r["j"]), round(float(r["dx"]), 3), round(float(r["dy"]), 3)) for r in cpp_result}
+        return [
+            e
+            for e in edges
+            if (
+                int(e["i"]),
+                int(e["j"]),
+                round(float(e["M"][0, 2]) if "M" in e else e.get("dx", 0.0), 3),
+                round(float(e["M"][1, 2]) if "M" in e else e.get("dy", 0.0), 3),
+            )
+            in kept
+        ]
 
     # ── Step 1: build spanning tree (greedy, highest-weight-first) ──────────
     sorted_edges = sorted(edges, key=lambda e: float(e.get("weight", 1.0)), reverse=True)
@@ -195,9 +200,7 @@ def _spanning_tree_inlier_filter(
         pred_dy = ty_ref[j] - ty_ref[i]  # type: ignore[operator]
         obs_dx = -float(e["M"][0, 2])
         obs_dy = -float(e["M"][1, 2])
-        residual = float(
-            np.sqrt((pred_dx - obs_dx) ** 2 + (pred_dy - obs_dy) ** 2)
-        )
+        residual = float(np.sqrt((pred_dx - obs_dx) ** 2 + (pred_dy - obs_dy) ** 2))
         if residual <= inlier_threshold:
             inlier_edges.append(e)
 
@@ -227,12 +230,8 @@ def _residuals(
             aj, bj, txj, tyj = x[j * 4 : j * 4 + 4]
             Mj = np.array([[aj, bj, txj], [-bj, aj, tyj]])
         else:
-            Mi = np.array(
-                [[1, 0, x[i * 2]], [0, 1, x[i * 2 + 1]]], dtype=np.float64
-            )
-            Mj = np.array(
-                [[1, 0, x[j * 2]], [0, 1, x[j * 2 + 1]]], dtype=np.float64
-            )
+            Mi = np.array([[1, 0, x[i * 2]], [0, 1, x[i * 2 + 1]]], dtype=np.float64)
+            Mj = np.array([[1, 0, x[j * 2]], [0, 1, x[j * 2 + 1]]], dtype=np.float64)
 
         pts_i = e["pts_i"].astype(np.float64, copy=False)
         pts_j = e["pts_j"].astype(np.float64, copy=False)
@@ -263,25 +262,15 @@ def _residuals(
     ty_slot = 3 if use_affine else 1
     stride = 4 if use_affine else 2
     for f in range(1, num_frames - 1):
-        tx_acc = (
-            x[(f + 1) * stride + tx_slot]
-            - 2 * x[f * stride + tx_slot]
-            + x[(f - 1) * stride + tx_slot]
-        )
-        ty_acc = (
-            x[(f + 1) * stride + ty_slot]
-            - 2 * x[f * stride + ty_slot]
-            + x[(f - 1) * stride + ty_slot]
-        )
+        tx_acc = x[(f + 1) * stride + tx_slot] - 2 * x[f * stride + tx_slot] + x[(f - 1) * stride + tx_slot]
+        ty_acc = x[(f + 1) * stride + ty_slot] - 2 * x[f * stride + ty_slot] + x[(f - 1) * stride + ty_slot]
         res.append(tx_acc * reg_traj)
         res.append(ty_acc * reg_traj)
 
     return np.array(res, np.float64)
 
 
-def _prepare_solver_edges(
-    edges: list[dict], max_points_per_edge: int = _BA_MAX_POINTS_PER_EDGE
-) -> list[dict]:
+def _prepare_solver_edges(edges: list[dict], max_points_per_edge: int = _BA_MAX_POINTS_PER_EDGE) -> list[dict]:
     """Bound dense-solver memory while retaining representative matches.
 
     LoFTR can produce several thousand correspondences per edge. SciPy's
@@ -297,9 +286,7 @@ def _prepare_solver_edges(
         pts_j = np.asarray(edge["pts_j"])
         n_points = min(len(pts_i), len(pts_j))
         if max_points_per_edge > 0 and n_points > max_points_per_edge:
-            indices = np.linspace(
-                0, n_points - 1, num=max_points_per_edge, dtype=np.intp
-            )
+            indices = np.linspace(0, n_points - 1, num=max_points_per_edge, dtype=np.intp)
             pts_i = pts_i[indices]
             pts_j = pts_j[indices]
         else:
@@ -315,9 +302,7 @@ def _prepare_solver_edges(
     return prepared
 
 
-def _jacobian_sparsity(
-    edges: list[dict], use_affine: bool, num_frames: int
-):
+def _jacobian_sparsity(edges: list[dict], use_affine: bool, num_frames: int):
     """Return the block-sparse dependency pattern of ``_residuals``."""
     dof = 4 if use_affine else 2
     edge_rows = sum(2 * min(len(e["pts_i"]), len(e["pts_j"])) for e in edges)
@@ -406,7 +391,7 @@ def _solve_gnc(
     stride = 4 if use_affine else 2
     tx_off = 2 if use_affine else 0
     ty_off = 3 if use_affine else 1
-    c_sq = _GNC_C_PX ** 2
+    c_sq = _GNC_C_PX**2
     x_cur = x0.copy()
     mu: float | None = None
     jac_sparsity = _jacobian_sparsity(edges, use_affine, num_frames)
@@ -481,9 +466,7 @@ def _solve_cauchy(
         max_nfev=iterations * num_frames,
     )
     x_opt = result.x
-    _adapt_scale = _compute_adaptive_f_scale(
-        edges, _extract_affines(x_opt, num_frames, use_affine), floor=_BA_F_SCALE
-    )
+    _adapt_scale = _compute_adaptive_f_scale(edges, _extract_affines(x_opt, num_frames, use_affine), floor=_BA_F_SCALE)
     if _adapt_scale > _BA_F_SCALE * 1.5:
         result = least_squares(
             _residuals,
@@ -503,7 +486,7 @@ def _solve_cauchy(
     return x_opt
 
 
-def _bundle_adjust_affine(
+def _bundle_adjust_affine(  # noqa: C901
     edges: list[dict],
     num_frames: int,
     iterations: int = 200,
@@ -551,8 +534,7 @@ def _bundle_adjust_affine(
             # an explicitly requested scale experiment.
             if motion_model != "translation":
                 raise RuntimeError(
-                    "ASP base extension lacks motion_model support; rebuild base "
-                    "before using translation_scale"
+                    "ASP base extension lacks motion_model support; rebuild base before using translation_scale"
                 ) from exc
             cpp_out = batch.bundle_adjust.bundle_adjust_affine(
                 cpp_edges,
@@ -613,10 +595,7 @@ def _bundle_adjust_affine(
                 clean_mask.append(False)
                 continue
             dy_val = abs(float(e["M"][1, 2]))
-            if (
-                dy_val > (med_dy * DY_RATIO_THRESH)
-                and abs(dy_val - med_dy) > DY_ABS_THRESH
-            ):
+            if dy_val > (med_dy * DY_RATIO_THRESH) and abs(dy_val - med_dy) > DY_ABS_THRESH:
                 clean_mask.append(False)
                 continue
             clean_mask.append(True)
@@ -626,9 +605,7 @@ def _bundle_adjust_affine(
             clean_edges = [e for e, keep in zip(edges, clean_mask, strict=False) if keep]
             if len(clean_edges) >= 2:
                 pruned_info = ", ".join(
-                    f"{e['i']}→{e['j']}"
-                    for e, keep in zip(edges, clean_mask, strict=False)
-                    if not keep
+                    f"{e['i']}→{e['j']}" for e, keep in zip(edges, clean_mask, strict=False) if not keep
                 )
                 print(
                     f"[Stitch]   BA outlier rejection: pruned {n_pruned}/{len(edges)} "
@@ -679,19 +656,26 @@ def _compute_adaptive_f_scale(
         # Convert edges to C++ format (dx/dy from M if present)
         cpp_edges = []
         for e in edges:
-            cpp_edges.append({"i": int(e["i"]), "j": int(e["j"]),
-                               "dx": float(e["M"][0, 2]) if "M" in e else float(e.get("dx", 0.0)),
-                               "dy": float(e["M"][1, 2]) if "M" in e else float(e.get("dy", 0.0)),
-                               "weight": float(e.get("weight", 1.0))})
+            cpp_edges.append(
+                {
+                    "i": int(e["i"]),
+                    "j": int(e["j"]),
+                    "dx": float(e["M"][0, 2]) if "M" in e else float(e.get("dx", 0.0)),
+                    "dy": float(e["M"][1, 2]) if "M" in e else float(e.get("dy", 0.0)),
+                    "weight": float(e.get("weight", 1.0)),
+                }
+            )
         affines_dicts = []
         for f, mat in enumerate(affines):
-            affines_dicts.append({
-                "tx": float(mat[0, 2]),
-                "ty": float(mat[1, 2]),
-                "scale": float(mat[0, 0]),
-                "rotation": 0.0,
-                "frame_idx": f,
-            })
+            affines_dicts.append(
+                {
+                    "tx": float(mat[0, 2]),
+                    "ty": float(mat[1, 2]),
+                    "scale": float(mat[0, 0]),
+                    "rotation": 0.0,
+                    "frame_idx": f,
+                }
+            )
         return batch.bundle_adjust.compute_adaptive_f_scale(cpp_edges, affines_dicts, floor)
     res_mags: list[float] = []
     for e in edges:
@@ -702,9 +686,7 @@ def _compute_adaptive_f_scale(
         pred_dy = float(affines[ej][1, 2]) - float(affines[ei][1, 2])
         obs_dx = -float(e["M"][0, 2])
         obs_dy = -float(e["M"][1, 2])
-        res_mags.append(
-            float(np.sqrt((pred_dx - obs_dx) ** 2 + (pred_dy - obs_dy) ** 2))
-        )
+        res_mags.append(float(np.sqrt((pred_dx - obs_dx) ** 2 + (pred_dy - obs_dy) ** 2)))
     if not res_mags:
         return floor
     return max(floor, 2.0 * float(np.median(res_mags)))

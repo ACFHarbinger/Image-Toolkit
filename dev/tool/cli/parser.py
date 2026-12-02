@@ -281,11 +281,10 @@ def cmd_eval(args: Any) -> int:
 def cmd_wallpaper(args: Any) -> int:
     """Generate a wallpaper from a clip via ASP Hero-Cel compositing (#430).
 
-    Bootstraps the ASP submodule alias (asp_backend) the same way
-    middleware/main.py and the tests do, then runs the wallpaper pipeline
-    under a PipelineSession. --estimate prints the predicted wall-clock
-    for the current parameters and exits without running (per Harbinger:
-    runtime depends on the params, with an estimate given).
+    Runs the wallpaper pipeline under a PipelineSession. --estimate prints
+    the predicted wall-clock for the current parameters and exits without
+    running (per Harbinger: runtime depends on the params, with an estimate
+    given).
     """
     from pathlib import Path
 
@@ -295,14 +294,13 @@ def cmd_wallpaper(args: Any) -> int:
     estimate = getattr(args, "estimate", False)
     output = getattr(args, "output", None)
 
-    # ASP submodule alias + package roots (same as middleware/main.py). The
-    # git/scripts bootstrap is not on sys.path when running the devtool CLI,
-    # so add the repo root (parents[3] of this file) first.
+    # The devtool CLI may run without the editable install, so put the repo
+    # root (parents[3] of this file) on sys.path for ``middleware``.
     repo_root = str(Path(__file__).resolve().parents[3])
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
 
-    from asp_backend.rendering.wallpaper.wallpaper_pipeline import (
+    from middleware.src.stitching.rendering.wallpaper.wallpaper_pipeline import (
         estimate_wallpaper_time,
         run_wallpaper_pipeline,
     )
@@ -455,11 +453,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Additional arguments forwarded to evaluator",
     )
 
-    p_wallpaper = sub.add_parser("wallpaper", help="Generate a wallpaper from a video clip via ASP Hero-Cel compositing (#430)")
+    p_wallpaper = sub.add_parser(
+        "wallpaper", help="Generate a wallpaper from a video clip via ASP Hero-Cel compositing (#430)"
+    )
     p_wallpaper.add_argument("clip", help="Path to the source video clip")
-    p_wallpaper.add_argument("--aspect", choices=["16:9", "9:16", "21:9"], default="16:9", help="Target output aspect ratio (default: 16:9)")
-    p_wallpaper.add_argument("--quality", choices=["fast", "balanced", "max"], default="balanced", help="Quality/speed tradeoff (default: balanced)")
-    p_wallpaper.add_argument("--estimate", action="store_true", help="Print a predicted wall-clock estimate and exit, without running the pipeline")
+    p_wallpaper.add_argument(
+        "--aspect", choices=["16:9", "9:16", "21:9"], default="16:9", help="Target output aspect ratio (default: 16:9)"
+    )
+    p_wallpaper.add_argument(
+        "--quality",
+        choices=["fast", "balanced", "max"],
+        default="balanced",
+        help="Quality/speed tradeoff (default: balanced)",
+    )
+    p_wallpaper.add_argument(
+        "--estimate",
+        action="store_true",
+        help="Print a predicted wall-clock estimate and exit, without running the pipeline",
+    )
     p_wallpaper.add_argument("--output", default=None, help="Output PNG path (default: <clip>.wallpaper.png)")
 
     track_a.add_parsers(sub)
@@ -498,4 +509,3 @@ COMMANDS = {
     "test": track_d.cmd_test,
     "app": track_d.cmd_app,
 }
-

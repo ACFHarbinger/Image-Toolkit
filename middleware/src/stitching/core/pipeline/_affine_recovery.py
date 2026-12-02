@@ -11,6 +11,7 @@ whole retry chain finishes, so it stays in run() itself.
 from __future__ import annotations
 
 import numpy as np
+
 from middleware.src.stitching.alignment.bundle_adjust import _bundle_adjust_affine
 from middleware.src.stitching.core.validation import AffineHealth, _validate_affines
 
@@ -37,9 +38,7 @@ def _recover_affine_health(  # noqa: C901
     Retry 1 (adjacent-only bundle), Retry 2 (sequential+fill), and Retry 3
     (relaxed min_gap) always run in sequence until one succeeds.
     """
-    logger.debug(
-        f"[Stitch]   Affine health FAILED ({health.reason}); attempting recovery..."
-    )
+    logger.debug(f"[Stitch]   Affine health FAILED ({health.reason}); attempting recovery...")
     # Retry 0: §2.9C — high-confidence-only re-solve (ratio failures only).
     # Low-confidence TM/PC fallback edges (weight 0.15–0.55) can corrupt BA
     # when a single bad edge pulls two frames together → inflated ratio.
@@ -48,9 +47,7 @@ def _recover_affine_health(  # noqa: C901
     if health.reason.startswith("ratio="):
         _hc_edges = _filter_high_conf_edges(edges)
         if len(_hc_edges) >= N - 1:
-            _affines_r0 = _bundle_adjust_affine(
-                _hc_edges, N, use_affine=use_affine_ba, motion_model=motion_model
-            )
+            _affines_r0 = _bundle_adjust_affine(_hc_edges, N, use_affine=use_affine_ba, motion_model=motion_model)
             _health_r0 = _validate_affines(
                 _affines_r0,
                 min_step=adaptive_min_gap,
@@ -67,30 +64,17 @@ def _recover_affine_health(  # noqa: C901
     # Retry 1: consecutive-only bundle — skip edges sometimes corrupt the solution
     _adj_only = [e for e in edges if e["j"] == e["i"] + 1]
     if len(_adj_only) >= N - 1:
-        affines_r1 = _bundle_adjust_affine(
-            _adj_only, N, use_affine=use_affine_ba, motion_model=motion_model
-        )
+        affines_r1 = _bundle_adjust_affine(_adj_only, N, use_affine=use_affine_ba, motion_model=motion_model)
         health_r1 = _validate_affines(affines_r1)
-        logger.debug(
-            f"[Stitch]   Retry 1 (adj-only bundle): "
-            f"valid={health_r1.valid}, {health_r1.reason}"
-        )
+        logger.debug(f"[Stitch]   Retry 1 (adj-only bundle): valid={health_r1.valid}, {health_r1.reason}")
         if health_r1.valid:
             affines, health = affines_r1, health_r1
     # Retry 2: smart sequential integration with gap-filling
     if not health.valid:
         _adj_only_r2 = [e for e in edges if e["j"] == e["i"] + 1]
         # Consensus step for interpolation/extrapolation of isolated frames
-        _step_dx = (
-            float(np.median([float(e["M"][0, 2]) for e in _adj_only_r2]))
-            if _adj_only_r2
-            else 0.0
-        )
-        _step_dy = (
-            float(np.median([float(e["M"][1, 2]) for e in _adj_only_r2]))
-            if _adj_only_r2
-            else 0.0
-        )
+        _step_dx = float(np.median([float(e["M"][0, 2]) for e in _adj_only_r2])) if _adj_only_r2 else 0.0
+        _step_dy = float(np.median([float(e["M"][1, 2]) for e in _adj_only_r2])) if _adj_only_r2 else 0.0
         # Frames that have an adj edge pointing to them
         _has_adj_src = {e["j"] for e in _adj_only_r2}
 
@@ -144,20 +128,14 @@ def _recover_affine_health(  # noqa: C901
                     _chg = True
 
         health_r2 = _validate_affines(_seq)
-        logger.debug(
-            f"[Stitch]   Retry 2 (sequential+fill): "
-            f"valid={health_r2.valid}, {health_r2.reason}"
-        )
+        logger.debug(f"[Stitch]   Retry 2 (sequential+fill): valid={health_r2.valid}, {health_r2.reason}")
         if health_r2.valid:
             affines, health = _seq, health_r2
         else:
             # Retry 3: accept with relaxed min_gap when ratio is still healthy
             health_r3 = _validate_affines(_seq, min_step=20.0)
             if health_r3.valid:
-                logger.debug(
-                    f"[Stitch]   Retry 3 (relaxed min_gap=20px): "
-                    f"valid={health_r3.valid}, {health_r3.reason}"
-                )
+                logger.debug(f"[Stitch]   Retry 3 (relaxed min_gap=20px): valid={health_r3.valid}, {health_r3.reason}")
                 affines, health = _seq, health_r3
 
     return affines, health

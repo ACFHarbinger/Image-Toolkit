@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+
 from middleware.src.constants import (
     FEATHER_MAX,
     FEATHER_MIN,
@@ -54,23 +55,21 @@ def _find_optimal_boundaries(
     Returns (optimised_boundaries, diff_scores), both shape (N-1,).
     """
     # Phase 5d: C++ fast path — GIL-released inner pixel loops, ~10–30× speedup
-    if BATCH_AVAILABLE and hasattr(batch, "compositing") and hasattr(
-        batch.compositing, "find_optimal_boundaries"
-    ):
+    if BATCH_AVAILABLE and hasattr(batch, "compositing") and hasattr(batch.compositing, "find_optimal_boundaries"):
         try:
             _bg = None
             if bg_masks is not None:
-                _bg = [
-                    np.asarray(m, dtype=np.uint8) if m is not None else None
-                    for m in bg_masks
-                ]
+                _bg = [np.asarray(m, dtype=np.uint8) if m is not None else None for m in bg_masks]
             _bounds, _diffs = batch.compositing.find_optimal_boundaries(
                 [np.ascontiguousarray(f) for f in warped_list],
                 np.asarray(order, dtype=np.int64),
                 np.asarray(initial_boundaries, dtype=np.float64),
-                H, W,
-                SEARCH_RANGE, SEARCH_SLAB,
-                _bg, affines,
+                H,
+                W,
+                SEARCH_RANGE,
+                SEARCH_SLAB,
+                _bg,
+                affines,
             )
             return np.asarray(_bounds), np.asarray(_diffs)
         except Exception:
@@ -144,11 +143,7 @@ def _find_optimal_boundaries(
 
             bg_d = None
             if bg_a is not None and bg_b is not None:
-                bg_cand = (
-                    bg_a[y_cand : y_cand + SEARCH_SLAB]
-                    & bg_b[y_cand : y_cand + SEARCH_SLAB]
-                    & all_valid
-                )
+                bg_cand = bg_a[y_cand : y_cand + SEARCH_SLAB] & bg_b[y_cand : y_cand + SEARCH_SLAB] & all_valid
                 if bg_cand.sum() >= 50:
                     bg_d = float(np.abs(slab_a - slab_b).mean(axis=2)[bg_cand].mean())
 
@@ -165,14 +160,8 @@ def _find_optimal_boundaries(
         sa = warped_list[fi_a][y0_f:y1_f].astype(np.float32)
         sb = warped_list[fi_b][y0_f:y1_f].astype(np.float32)
         av = (sa.max(axis=2) > 0) & (sb.max(axis=2) > 0)
-        total_diff = (
-            float(np.abs(sa - sb).mean(axis=2)[av].mean())
-            if av.sum() >= 10
-            else best_diff
-        )
-        feather_metric = (
-            best_diff if (best_diff < 20.0 and total_diff < 20.0) else total_diff
-        )
+        total_diff = float(np.abs(sa - sb).mean(axis=2)[av].mean()) if av.sum() >= 10 else best_diff
+        feather_metric = best_diff if (best_diff < 20.0 and total_diff < 20.0) else total_diff
 
         optimised[k] = float(best_y)
         diffs[k] = feather_metric
@@ -268,10 +257,7 @@ def _optimize_boundaries_and_feathers(
         max_feathers.append(max_feather)
         if feathers[k] > max_feather:
             feathers[k] = max_feather
-    print(
-        "[Stitch]   Feathers (overlap-capped): "
-        + " ".join(f"B{k}={int(feathers[k])}px" for k in range(n_b))
-    )
+    print("[Stitch]   Feathers (overlap-capped): " + " ".join(f"B{k}={int(feathers[k])}px" for k in range(n_b)))
 
     # §1.6B: Minimum feather from luminance gain difference at each boundary.
     _feather_gain_widened = False
@@ -285,8 +271,7 @@ def _optimize_boundaries_and_feathers(
             _feather_gain_widened = True
     if _feather_gain_widened:
         print(
-            "[Stitch]   Feathers (§1.6B gain-adjusted): "
-            + " ".join(f"B{k}={int(feathers[k])}px" for k in range(n_b))
+            "[Stitch]   Feathers (§1.6B gain-adjusted): " + " ".join(f"B{k}={int(feathers[k])}px" for k in range(n_b))
         )
 
     return boundaries, feathers

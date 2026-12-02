@@ -35,22 +35,21 @@ from copy import deepcopy
 import cv2
 import numpy as np
 import torch
-from middleware.src.stitching.alignment.matching._estimators import estimate_affine_partial2d
-from middleware.src.constants.models import _CKPT_FILE, _HF_REPO, _JAMMA_ERR, _JAMMA_OK, _MIN_INLIERS
-from middleware.src.models.core.base import ModelWrapper, lazy_load
 from huggingface_hub import hf_hub_download
 
-_VENDOR_PATH = os.path.join(
-    os.path.dirname(__file__), "..", "..", "..", "vendor", "JamMa"
-)
+from middleware.src.constants.models import _CKPT_FILE, _HF_REPO, _JAMMA_ERR, _JAMMA_OK, _MIN_INLIERS
+from middleware.src.models.core.base import ModelWrapper, lazy_load
+from middleware.src.stitching.alignment.matching._estimators import estimate_affine_partial2d
+
+_VENDOR_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "vendor", "JamMa")
 
 try:
     if os.path.isdir(_VENDOR_PATH) and _VENDOR_PATH not in sys.path:
         sys.path.insert(0, _VENDOR_PATH)
     import mamba_ssm  # noqa: F401 — confirm CUDA extension is loadable
-
     from src.config.default import get_cfg_defaults  # type: ignore
     from src.jamma.jamma import JamMa  # type: ignore
+
     _JAMMA_OK = True
 except Exception as _e:
     _JAMMA_ERR = str(_e)
@@ -107,9 +106,7 @@ class JamMaWrapper(ModelWrapper):
 
         ckpt_path = hf_hub_download(_HF_REPO, _CKPT_FILE)
         cfg = get_cfg_defaults()
-        cfg.merge_from_file(
-            os.path.join(_VENDOR_PATH, "configs", "jamma", "outdoor", "test.py")
-        )
+        cfg.merge_from_file(os.path.join(_VENDOR_PATH, "configs", "jamma", "outdoor", "test.py"))
         cfg.freeze()
 
         model = JamMa(deepcopy(cfg.JAMMA))
@@ -149,8 +146,10 @@ class JamMaWrapper(ModelWrapper):
         t1 = _prep(img_j, target_h, target_w)
 
         data = {
-            "image0": t0, "image1": t1,
-            "imagec_0": t0, "imagec_1": t1,
+            "image0": t0,
+            "image1": t1,
+            "imagec_0": t0,
+            "imagec_1": t1,
         }
         with torch.no_grad():
             self._model(data)
@@ -219,7 +218,8 @@ class JamMaWrapper(ModelWrapper):
             return None, 0.0
 
         M_raw, inliers = estimate_affine_partial2d(
-            pts1, pts2,
+            pts1,
+            pts2,
             ransacReprojThreshold=2.0,
             confidence=0.999,
             maxIters=10_000,

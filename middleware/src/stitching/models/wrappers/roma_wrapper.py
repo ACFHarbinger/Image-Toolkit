@@ -21,9 +21,10 @@ import logging
 import cv2
 import numpy as np
 import torch
+from PIL import Image
+
 from middleware.src.constants.models import _MAX_DRIFT_RATIO
 from middleware.src.models.core.base import ModelWrapper, lazy_load
-from PIL import Image
 
 logger = logging.getLogger(__name__)
 try:
@@ -105,8 +106,7 @@ class RoMaWrapper(ModelWrapper):
             img_i_rs = cv2.resize(img_i, (new_w, new_h), interpolation=cv2.INTER_AREA)
             img_j_rs = cv2.resize(img_j, (new_w, new_h), interpolation=cv2.INTER_AREA)
             mask_i_rs = (
-                cv2.resize(mask_i, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
-                if mask_i is not None else None
+                cv2.resize(mask_i, (new_w, new_h), interpolation=cv2.INTER_NEAREST) if mask_i is not None else None
             )
         else:
             img_i_rs, img_j_rs, mask_i_rs = img_i, img_j, mask_i
@@ -140,7 +140,7 @@ class RoMaWrapper(ModelWrapper):
         x_i = (warp[..., 2] + 1) / 2 * (W_m - 1)
         y_i = (warp[..., 3] + 1) / 2 * (H_m - 1)
 
-        du = (x_j - x_i) / scale   # flow in original px coords
+        du = (x_j - x_i) / scale  # flow in original px coords
         dv = (y_j - y_i) / scale
 
         # Background mask filter

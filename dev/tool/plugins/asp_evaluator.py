@@ -180,15 +180,14 @@ class AspEvaluatorPlugin:
         import sys
 
         root = Path(repo_root) if repo_root else Path.cwd()
-        asp_dir = root / "submodules" / "ASP"
-        dispatch_script = asp_dir / "backend" / "src" / "cli" / "eval_dispatch.py"
+        dispatch_script = root / "middleware" / "src" / "stitching" / "cli" / "eval_dispatch.py"
 
         if not dispatch_script.exists():
             raise FileNotFoundError(f"ASP evaluation script not found at {dispatch_script}")
 
         env = os.environ.copy()
         pythonpath = env.get("PYTHONPATH", "")
-        paths = [str(root), str(asp_dir)]
+        paths = [str(root)]
         if pythonpath:
             paths.append(pythonpath)
         env["PYTHONPATH"] = os.pathsep.join(paths)
@@ -201,6 +200,7 @@ class AspEvaluatorPlugin:
 
 
 plugin = AspEvaluatorPlugin()
+
 
 def main(argv=None) -> int:
     """D52 command-plugin entry: python -m tool.plugins.<name> --stdio.
@@ -217,5 +217,3 @@ if __name__ == "__main__":
     import sys
 
     sys.exit(main())
-
-

@@ -16,6 +16,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+
 from middleware.src.stitching.core.pipeline._frame_utils import _sort_frames_by_index
 from middleware.src.stitching.core.pipeline.manager import AnimeStitchPipeline
 from middleware.src.stitching.core.pipeline.safety_policy import (
@@ -161,15 +162,9 @@ def run_canonical_asp(
 
     # Ungated counterfactual must use frozen product defaults, not
     # inherited ASP_GATE_* from the caller's shell.
-    policy = policy or (
-        product_safe_asp_policy() if ungated else default_benchmark_policy()
-    )
+    policy = policy or (product_safe_asp_policy() if ungated else default_benchmark_policy())
     affines = _affines_from_session(session)
-    decisions = (
-        policy.evaluate_all(raw_img, scans_img, affines or None)
-        if raw_img is not None
-        else []
-    )
+    decisions = policy.evaluate_all(raw_img, scans_img, affines or None) if raw_img is not None else []
     for decision in decisions:
         if decision.log_line:
             print(decision.log_line)

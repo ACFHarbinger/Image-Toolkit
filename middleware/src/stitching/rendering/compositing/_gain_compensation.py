@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+
 from middleware.src.constants import LUMINANCE_WEIGHTS
 
 from ._flags import _JOINT_GAIN_SIGMA_G, _JOINT_GAIN_SIGMA_N
@@ -33,13 +34,9 @@ def _blocks_gain_compensate(
     """
     if fa_zone.size == 0 or fb_zone.size == 0:
         return fb_zone.copy()
-    if BATCH_AVAILABLE and hasattr(batch, "compositing") and hasattr(
-        batch.compositing, "blocks_gain_compensate_pair"
-    ):
+    if BATCH_AVAILABLE and hasattr(batch, "compositing") and hasattr(batch.compositing, "blocks_gain_compensate_pair"):
         try:
-            return np.asarray(
-                batch.compositing.blocks_gain_compensate_pair(fa_zone, fb_zone, block_size)
-            )
+            return np.asarray(batch.compositing.blocks_gain_compensate_pair(fa_zone, fb_zone, block_size))
         except Exception:
             pass
     H, W = fb_zone.shape[:2]
@@ -81,13 +78,9 @@ def _blocks_lum_compensate(
     """
     if fa_zone.size == 0 or fb_zone.size == 0:
         return fb_zone.copy()
-    if BATCH_AVAILABLE and hasattr(batch, "compositing") and hasattr(
-        batch.compositing, "blocks_lum_compensate_pair"
-    ):
+    if BATCH_AVAILABLE and hasattr(batch, "compositing") and hasattr(batch.compositing, "blocks_lum_compensate_pair"):
         try:
-            return np.asarray(
-                batch.compositing.blocks_lum_compensate_pair(fa_zone, fb_zone, block_size)
-            )
+            return np.asarray(batch.compositing.blocks_lum_compensate_pair(fa_zone, fb_zone, block_size))
         except Exception:
             pass
     H, W = fb_zone.shape[:2]
@@ -108,9 +101,7 @@ def _blocks_lum_compensate(
             gain_grid[ri, ci] = m_fa_l / max(1.0, m_fb_l)
     gain_map = cv2.resize(gain_grid, (W, H), interpolation=cv2.INTER_LINEAR)
     gain_map = np.clip(gain_map, 0.5, 2.0)
-    result = np.clip(
-        fb_zone.astype(np.float32) * gain_map[:, :, np.newaxis], 0, 255
-    ).astype(np.uint8)
+    result = np.clip(fb_zone.astype(np.float32) * gain_map[:, :, np.newaxis], 0, 255).astype(np.uint8)
     return result
 
 
@@ -214,12 +205,8 @@ def _joint_gain_solve(
             n_px = int(sel.sum())
             if n_px < 200:
                 continue
-            mean_i = float(
-                warped_frames[i][sel].astype(np.float64).dot(LUMINANCE_WEIGHTS).mean()
-            )
-            mean_j = float(
-                warped_frames[j][sel].astype(np.float64).dot(LUMINANCE_WEIGHTS).mean()
-            )
+            mean_i = float(warped_frames[i][sel].astype(np.float64).dot(LUMINANCE_WEIGHTS).mean())
+            mean_j = float(warped_frames[j][sel].astype(np.float64).dot(LUMINANCE_WEIGHTS).mean())
             if mean_i < 1.0 or mean_j < 1.0:
                 continue
             overlaps.append((i, j, mean_i, mean_j, n_px))
@@ -241,9 +228,7 @@ def _joint_gain_solve(
         mad = float(np.median(np.abs(log_ratios - center)))
         tolerance = max(0.10, 3.0 * 1.4826 * mad)
         filtered = [
-            item
-            for item, ratio in zip(overlaps, log_ratios, strict=False)
-            if abs(float(ratio) - center) <= tolerance
+            item for item, ratio in zip(overlaps, log_ratios, strict=False) if abs(float(ratio) - center) <= tolerance
         ]
         # Keep the original system well-constrained.  This is a diagnostic
         # safeguard, not permission to solve a nearly empty graph.

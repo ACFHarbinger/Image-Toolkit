@@ -40,9 +40,7 @@ def frame_wallpaper(
 ) -> FramedWallpaper:
     """Frame the composite to target aspect ratio around the hero figure's natural position."""
     if composite.ndim != 3 or composite.shape[2] != 3:
-        raise ValueError(
-            f"Composite must be (H, W, 3) BGR image, got shape {composite.shape}."
-        )
+        raise ValueError(f"Composite must be (H, W, 3) BGR image, got shape {composite.shape}.")
 
     aspect_ratio = parse_aspect_ratio(aspect)
     canvas_h, canvas_w = composite.shape[:2]
@@ -88,13 +86,11 @@ def frame_wallpaper(
     crop_rect = (wx0, wy0, wx1, wy1)
 
     # 3. If window is completely inside canvas, slice directly
-    if 0 <= wx0 and wx1 <= canvas_w and 0 <= wy0 and wy1 <= canvas_h:
+    if wx0 >= 0 and wx1 <= canvas_w and wy0 >= 0 and wy1 <= canvas_h:
         cropped_img = composite[wy0:wy1, wx0:wx1].copy()
         sub_valid = valid_mask[wy0:wy1, wx0:wx1]
         outpaint_mask = ~sub_valid
-        void_ratio = (
-            float(np.count_nonzero(outpaint_mask)) / float(cropped_img.shape[0] * cropped_img.shape[1])
-        )
+        void_ratio = float(np.count_nonzero(outpaint_mask)) / float(cropped_img.shape[0] * cropped_img.shape[1])
         return FramedWallpaper(
             wallpaper=cropped_img,
             crop_rect=crop_rect,
@@ -135,9 +131,7 @@ def frame_wallpaper(
         # Create 1-pixel boundary mask for cv2.inpaint
         telea_mask = outpaint_mask.astype(np.uint8) * 255
         try:
-            inpainted = cv2.inpaint(
-                inpaint_target, telea_mask, inpaint_radius, cv2.INPAINT_TELEA
-            )
+            inpainted = cv2.inpaint(inpaint_target, telea_mask, inpaint_radius, cv2.INPAINT_TELEA)
             out_canvas = inpainted
         except Exception:
             # Fallback border replicate if inpaint fails
