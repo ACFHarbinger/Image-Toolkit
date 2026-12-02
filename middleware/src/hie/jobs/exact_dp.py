@@ -17,7 +17,7 @@ non-clipping guarantee) — via `logic_bridge.native_solve_color_harmonization`
 when `base.hie` is available, or `_clamp_beta` (a pure-Python mirror of the
 same, sequencing-bug-fixed C++ logic, see `cb118ac`) otherwise, so behavior
 is identical either way. This has no progress-reporting concern (color
-harmonization was never incremental), which is why — unlike seam/PSO/DE —
+harmonization was never incremental), which is why — unlike seam —
 it's fine to route straight to native by default when requested. See
 `.agent/cache/claude/hie_exact_solver_clamp_bug_20260812.md` for why exact
 moments and bounds-clamping can't both hold for every input (the product
@@ -43,7 +43,7 @@ from middleware.src.hie.logic_bridge.solvers import (
     native_solve_color_harmonization,
 )
 
-from .base import CancelToken, JobHandle, JobProgress, ReportFn, submit_job
+from .base import CancelToken, JobHandle, JobProgress, ReportFn, solver_metadata, submit_job
 
 Method = Literal["seam", "color_harmonization"]
 
@@ -111,9 +111,7 @@ class AlignmentResult:
 _MASKED_COST = float("inf")
 
 
-def _solve_seam(
-    energy_grid: list[list[SeamPixel]], token: CancelToken, report: ReportFn
-) -> SeamResult:
+def _solve_seam(energy_grid: list[list[SeamPixel]], token: CancelToken, report: ReportFn) -> SeamResult:
     """Minimum-energy vertical seam via row-by-row dynamic programming.
 
     `energy_grid` is row-major: `energy_grid[row][col]`. Masked pixels carry
@@ -211,9 +209,12 @@ def _solve_color_harmonization(
         beta_b = _clamp_beta(alpha_b, beta_b, -128.0, 127.0)
 
     return ColorHarmonizationResult(
-        alpha_l=alpha_l, beta_l=beta_l,
-        alpha_a=alpha_a, beta_a=beta_a,
-        alpha_b=alpha_b, beta_b=beta_b,
+        alpha_l=alpha_l,
+        beta_l=beta_l,
+        alpha_a=alpha_a,
+        beta_a=beta_a,
+        alpha_b=alpha_b,
+        beta_b=beta_b,
         success=True,
     )
 
@@ -238,15 +239,25 @@ def call_hie_exact_solver(
     if method == "seam":
         if energy_grid is None:
             raise ValueError("call_hie_exact_solver(method='seam') requires energy_grid")
-        return submit_job(lambda token, report: _solve_seam(energy_grid, token, report))
+        return submit_job(
+            lambda token, report: _solve_seam(energy_grid, token, report),
+            metadata=solver_metadata("seam", "reference"),
+        )
 
     if method == "color_harmonization":
         if source is None or target is None:
             raise ValueError("call_hie_exact_solver(method='color_harmonization') requires source and target")
-        if enforce_bounds and HAVE_NATIVE_HIE:
-            return submit_job(lambda _token, _report: native_solve_color_harmonization(source, target))
+        native = enforce_bounds and HAVE_NATIVE_HIE
+        metadata = solver_metadata(
+            "color_harmonization", "native" if native else "reference", enforce_bounds=enforce_bounds
+        )
+        if native:
+            return submit_job(
+                lambda _token, _report: native_solve_color_harmonization(source, target), metadata=metadata
+            )
         return submit_job(
-            lambda _token, _report: _solve_color_harmonization(source, target, enforce_bounds=enforce_bounds)
+            lambda _token, _report: _solve_color_harmonization(source, target, enforce_bounds=enforce_bounds),
+            metadata=metadata,
         )
 
     raise ValueError(f"unknown exact-solver method: {method!r}")
@@ -272,9 +283,7 @@ def call_hie_alignment_gnc(
 
     def _body(_token: CancelToken, _report: ReportFn) -> AlignmentResult:
         native_result = native_solve_alignment_gnc(correspondences, gnc_iterations, inlier_threshold)
-        model = MotionModel2DTS(
-            tx=native_result.model.tx, ty=native_result.model.ty, scale=native_result.model.scale
-        )
+        model = MotionModel2DTS(tx=native_result.model.tx, ty=native_result.model.ty, scale=native_result.model.scale)
         return AlignmentResult(
             model=model,
             residual=native_result.residual,
@@ -283,4 +292,7 @@ def call_hie_alignment_gnc(
             error=native_result.error,
         )
 
-    return submit_job(_body)
+    metadata = solver_metadata(
+        "alignment_gnc", "native", gnc_iterations=gnc_iterations, inlier_threshold=inlier_threshold
+    )
+    return submit_job(_body, metadata=metadata)
