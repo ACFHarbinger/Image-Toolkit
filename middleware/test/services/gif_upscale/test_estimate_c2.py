@@ -415,3 +415,33 @@ def test_scratch_dirs_are_unique_and_the_default_is_under_downloads(tmp_path, mo
     estimate_gif_job(str(source), params, scratch_dir=None, **kwargs)
     downloads = Path.home() / "Downloads" / "Data" / "Tests"
     assert downloads in Path(paths[2]).parents
+
+
+def test_default_device_reads_the_process_lease(tmp_path, monkeypatch) -> None:
+    """No arbiter on the request: the projection uses ``comfy_matrix.gpu_lease``, read only."""
+    from middleware.src import comfy_matrix
+
+    source = tmp_path / "clip.gif"
+    _gif(source, frames=4)
+    lease = comfy_matrix.GpuLease()
+    monkeypatch.setattr(comfy_matrix, "gpu_lease", lease)
+    request = {"factor": 2, "algorithm": "lanczos3-dering", "quality": "exact"}
+
+    def run():
+        return estimate_gif_job(
+            str(source),
+            request,
+            sample_frames=2,
+            device_probe=lambda: (True, "cuda:0"),
+            scratch_dir=tmp_path,
+            settings_service=_settings(),
+        )
+
+    # No table and no holder is a free card, not an empty allow-list.
+    assert run().device == "cuda:0"
+    assert comfy_matrix.try_admit("trainer", lease) is None
+    held = run()
+    assert held.device == "cpu"
+    assert "held by trainer" in " ".join(held.notes)
+    assert lease.device_indexes() is None
+    lease.release("trainer")

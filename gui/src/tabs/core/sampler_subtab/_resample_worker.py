@@ -13,6 +13,10 @@ from . import no_gpu_window as no_gpu_mod
 from ._tab_bound import TabBoundController
 
 
+def _with_warning(text: str, warning: str | None) -> str:
+    return f"{text}\n{warning}" if warning else text
+
+
 class _GifPreflightThread(QThread):
     """Runs the GIF estimate off the GUI thread and returns a plan."""
 
@@ -131,7 +135,7 @@ class SamplerWorkerController(TabBoundController):
                 self._release_after_preflight("Cancelled")
                 return
             no_gpu_mod.apply_no_gpu_choice(config, dialog.choice, decision.settings)
-        self._launch_resample(config, selection)
+        self._launch_resample(config, selection, no_gpu_mod.batch_warning(config, decision))
 
     def _release_after_preflight(self, message: str) -> None:
         """Re-enable the buttons. Does not retire a worker."""
@@ -145,7 +149,10 @@ class SamplerWorkerController(TabBoundController):
         self.btn_selected.setStyleSheet(qss("shared_button"))
         self.status_label.setText(message)  # pyrefly: ignore [missing-attribute]
 
-    def _launch_resample(self, config: dict[str, Any], use_selection: bool) -> None:
+    def _launch_resample(self, config: dict[str, Any], use_selection: bool, warning: str | None = None) -> None:
+        # Stage text replaces the status label within a frame, so the D10
+        # warning is shown at launch and again in the finish message.
+        self._batch_warning = warning
         self.worker = SamplerWorker(config)
         # Queued: these slots touch widgets and must not run inside run().
         queued = Qt.ConnectionType.QueuedConnection
@@ -162,7 +169,8 @@ class SamplerWorkerController(TabBoundController):
         cancel_btn.setStyleSheet(qss("btn_cancel_active"))
 
         n = len(config["files_to_process"])
-        self.status_label.setText(f"Resampling {n} file(s)…")  # pyrefly: ignore [missing-attribute]
+        status = _with_warning(f"Resampling {n} file(s)…", warning)
+        self.status_label.setText(status)  # pyrefly: ignore [missing-attribute]
         self.progress_bar.show()
         self.tab.worker.start()
 
@@ -180,11 +188,15 @@ class SamplerWorkerController(TabBoundController):
         if result is None:  # failure — error path already reported
             return
         _count, msg = result
+        cancelled = "cancelled" in msg.lower()
+        if not cancelled:
+            msg = _with_warning(msg, getattr(self, "_batch_warning", None))
         self._reset_controls(msg)
-        if "cancelled" not in msg.lower():
+        if not cancelled:
             QMessageBox.information(self.tab, "Complete", msg)
 
     def _reset_controls(self, msg: str) -> None:
+        self._batch_warning = None
         self.btn_all.setEnabled(True)
         self.btn_all.setText("Resample All in Directory")
         self.btn_all.setStyleSheet(qss("shared_button"))
