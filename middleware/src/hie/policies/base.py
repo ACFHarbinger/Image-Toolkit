@@ -34,5 +34,12 @@ class Policy:
         raise NotImplementedError
 
     def feedback(self, proposal_id: str, reward: float) -> None:
-        raise NotImplementedError
+        """Record the user's accept (+1) / reject (-1) verdict on a proposal.
 
+        Deterministic shells have nothing to learn, so the default only
+        validates; accepting or rejecting must not fail for such policies.
+        """
+        if not proposal_id:
+            raise ValueError("proposal_id is required")
+        if not -1.0 <= reward <= 1.0:
+            raise ValueError("reward must be between -1 and 1")

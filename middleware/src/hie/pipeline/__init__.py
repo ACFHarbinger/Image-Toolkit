@@ -1,6 +1,6 @@
 """Composable HIE editing pipelines."""
 
-from .acceptance import AcceptedProposal, ProposalAcceptanceService
+from .acceptance import AcceptedProposal, ProposalAcceptanceService, RejectedProposal
 from .defaults import build_default_pipeline
 from .optimization import OptimizationPipeline, OptimizationUnavailable
 from .orchestrator import PipelineProposal, PipelineUnavailable, ProposalPipeline
@@ -17,5 +17,6 @@ __all__ = [
     "PipelineUnavailable",
     "ProposalAcceptanceService",
     "ProposalPipeline",
+    "RejectedProposal",
     "RestorationPipeline",
 ]
