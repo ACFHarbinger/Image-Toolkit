@@ -1,36 +1,52 @@
 #!/usr/bin/env python3
 """
-Phase 8 / Phase 9 — Offline evaluation against golden queries.
+Offline evaluation against the golden query set; gates reranker and
+retrieval changes.
 
-Computes NDCG@K and Precision@5 for each golden query in
-tests/golden_queries.json.  Requires a populated Qdrant collection
-(run ``recommend ingest`` first).
+Computes NDCG@K, Precision@5 and absent-id penalties for each query in
+middleware/test/cre/golden_queries.json. Each golden query carries a
+pre-parsed ``semantic_query`` and ``parsed_filters``, so no Claude call is
+made. Retrieval, reranking and scoring mirror RecommendationPipeline.run
+(no history boost, no explainer).
 
 Usage:
-    python scripts/evaluate.py [--k 10] [--rerank] [--csv results.csv]
+    python middleware/scripts/cre_evaluate.py [--k 10] [--rerank] [--csv out.csv]
+        [--data data/cre/sample.json --data data/cre/sample_books.json]
+        [--fail-under 0.5] [--baseline baseline.json] [--write-baseline baseline.json]
 
-Each golden query carries pre-parsed ``semantic_query`` and
-``parsed_filters`` so evaluation is deterministic and does not require
-a Claude API call.
+Without --data it reads the store at SQLITE_PATH (run ``recommend ingest``
+first); with --data it embeds those files into an in-memory store.
+
+Exit codes: 0 pass, 1 mean NDCG@K below --fail-under or below the baseline
+for this mode (rerank / no_rerank) by more than --tolerance, 2 bad input.
+
+Baseline file: {"k": 10, "mean_ndcg": {"no_rerank": 0.71, "rerank": 0.78},
+"embed_model": "...", "data": [...]}. Record it with --write-baseline from a
+run against the real models; a mode missing from it is not gated.
 """
 
 from __future__ import annotations
 
 import csv
+import io
 import json
 import math
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
-# Make src importable from scripts/
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# Make the repo root importable from middleware/scripts/
+_REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_REPO))
 
-import click
-from rich.console import Console
-from rich.table import Table
+import click  # noqa: E402
+from rich.console import Console  # noqa: E402
+from rich.table import Table  # noqa: E402
 
 console = Console()
+
+DEFAULT_GOLDEN = _REPO / "middleware" / "test" / "cre" / "golden_queries.json"
+SAMPLE_DATA = (_REPO / "data" / "cre" / "sample.json", _REPO / "data" / "cre" / "sample_books.json")
 
 
 # ------------------------------------------------------------------
@@ -38,9 +54,7 @@ console = Console()
 # ------------------------------------------------------------------
 
 
-def _relevance(
-    item_id: str, expected_top: list[str], expected_absent: list[str]
-) -> int:
+def _relevance(item_id: str, expected_top: list[str], expected_absent: list[str]) -> int:
     if item_id in expected_absent:
         return -1  # penalised — should not appear
     if item_id in expected_top:
@@ -52,10 +66,7 @@ def ndcg_at_k(result_ids: list[str], golden: dict, k: int) -> float:
     top = golden["expected_top_ids"]
     absent = golden["expected_absent_ids"]
     rels = [max(0, _relevance(rid, top, absent)) for rid in result_ids[:k]]
-    ideal = sorted(
-        [max(0, _relevance(rid, top, absent)) for rid in top + result_ids[:k]],
-        reverse=True,
-    )[:k]
+    ideal = [2] * min(len(top), k)
 
     def dcg(r: list[int]) -> float:
         return sum(v / math.log2(i + 2) for i, v in enumerate(r))
@@ -76,43 +87,158 @@ def penalty_score(result_ids: list[str], golden: dict, k: int) -> int:
 
 
 # ------------------------------------------------------------------
+# Store and embedder helpers
+# ------------------------------------------------------------------
+
+
+class MemoEmbedder:
+    """Wraps an embedder so repeated query texts are encoded once (sweeps)."""
+
+    def __init__(self, inner: Any):
+        self._inner = inner
+        self._dense: dict[str, list[float]] = {}
+        self._sparse: dict[str, tuple[list[int], list[float]]] = {}
+
+    def embed_dense(self, text: str) -> list[float]:
+        if text not in self._dense:
+            self._dense[text] = self._inner.embed_dense(text)
+        return self._dense[text]
+
+    def embed_sparse(self, text: str) -> tuple[list[int], list[float]]:
+        if text not in self._sparse:
+            self._sparse[text] = self._inner.embed_sparse(text)
+        return self._sparse[text]
+
+    def embed_batch(self, *args: Any, **kwargs: Any) -> Any:
+        return self._inner.embed_batch(*args, **kwargs)
+
+
+def build_store(data_paths: list[Path], embedder: Any, cfg: Any) -> Any:
+    """Embed *data_paths* into a fresh in-memory SQLiteStore."""
+    from middleware.src.cre.data.ingest import load_and_validate
+    from middleware.src.cre.data.store import SQLiteStore
+
+    items = []
+    for path in data_paths:
+        valid, skipped = load_and_validate(Path(path), Console(file=io.StringIO()))
+        if skipped:
+            raise ValueError(f"{path}: {len(skipped)} invalid item(s)")
+        items.extend(valid)
+    store = SQLiteStore(cfg.model_copy(update={"sqlite_path": ":memory:"}))
+    store.create_collection()
+    store.upsert(embedder.embed_batch(items, batch_size=cfg.batch_size))
+    return store
+
+
+# ------------------------------------------------------------------
 # Query runner (uses pre-parsed filters — no Claude dependency)
 # ------------------------------------------------------------------
 
 
-def _run_golden_query(
-    gq: dict,
-    retriever,
-    scorer,
-    reranker,
-    top_k: int,
-) -> list[str]:
-    """Run a single golden query and return the result UUIDs."""
+def run_golden_query(gq: dict, retriever: Any, scorer: Any, reranker: Any, top_k: int, cfg: Any) -> list[str]:
+    """Run one golden query the way RecommendationPipeline.run does; return ids."""
     from middleware.src.cre.core.schema import FilterClause, ParsedQuery
-    from middleware.src.cre.search.query_parser import _build_qdrant_filter
+    from middleware.src.cre.search.query_parser import _build_sql_filter
 
     raw_filters = gq.get("parsed_filters", [])
-    filter_clauses = [FilterClause(**f) for f in raw_filters]
-    parsed = ParsedQuery(
-        semantic_query=gq.get("semantic_query", gq["query"]),
-        filters=filter_clauses,
-        raw_filters=raw_filters,
-    )
-    qdrant_filter = _build_qdrant_filter(filter_clauses)
+    clauses = [FilterClause(**f) for f in raw_filters]
+    parsed = ParsedQuery(semantic_query=gq.get("semantic_query", gq["query"]), filters=clauses, raw_filters=raw_filters)
 
+    mult = cfg.rerank_fetch_multiplier if reranker else cfg.fetch_multiplier
+    pool = top_k * cfg.pool_multiplier
     candidates = retriever.retrieve(
-        parsed, top_k=min(top_k * 4, 200), qdrant_filter=qdrant_filter
+        parsed, top_k=min(top_k * mult, cfg.candidate_cap), sql_filter=_build_sql_filter(clauses)
     )
-
-    if reranker:
-        candidates = reranker.rerank(
-            query=parsed.semantic_query or gq["query"],
-            candidates=candidates,
-            top_n=top_k * 2,
-        )
-
-    ranked = scorer.score(candidates, parsed)[:top_k]
+    if reranker and candidates:
+        candidates = reranker.rerank(query=parsed.semantic_query or gq["query"], candidates=candidates, top_n=pool)
+    ranked = scorer.score(candidates[:pool], parsed)[:top_k]
     return [r.item.id for r in ranked]
+
+
+def evaluate_queries(
+    golden: list[dict], store: Any, embedder: Any, cfg: Any, k: int, reranker: Any = None
+) -> list[dict]:
+    """Per-query metrics rows for *golden* against *store*."""
+    from middleware.src.cre.search.retriever import HybridRetriever
+    from middleware.src.cre.search.scorer import Scorer
+
+    retriever = HybridRetriever(store, embedder, cfg)
+    scorer = Scorer(cfg)
+    rows = []
+    for gq in golden:
+        ids = run_golden_query(gq, retriever, scorer, reranker, k, cfg)
+        rows.append(
+            {
+                "query": gq["query"],
+                "ndcg": round(ndcg_at_k(ids, gq, k), 4),
+                "precision_at_5": round(precision_at_k(ids, gq, min(5, k)), 4),
+                "penalties": penalty_score(ids, gq, k),
+                "result_ids": "|".join(ids),
+            }
+        )
+    return rows
+
+
+def mean(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def mode_name(rerank: bool) -> str:
+    return "rerank" if rerank else "no_rerank"
+
+
+def check_gates(
+    mean_ndcg: float,
+    k: int,
+    mode: str,
+    fail_under: Optional[float] = None,
+    baseline: Optional[dict] = None,
+    tolerance: float = 0.0,
+) -> list[str]:
+    """Reasons the run fails its gates; empty when it passes."""
+    failures = []
+    if fail_under is not None and mean_ndcg < fail_under:
+        failures.append(f"mean NDCG@{k} {mean_ndcg:.4f} < --fail-under {fail_under:.4f}")
+    if baseline is not None:
+        if baseline.get("k", k) != k:
+            failures.append(f"baseline was recorded at k={baseline['k']}, this run uses k={k}")
+        else:
+            ref = baseline.get("mean_ndcg", {}).get(mode)
+            if ref is not None and mean_ndcg < ref - tolerance:
+                failures.append(
+                    f"mean NDCG@{k} {mean_ndcg:.4f} regressed from baseline {ref:.4f} ({mode}, tolerance {tolerance})"
+                )
+    return failures
+
+
+def write_baseline(path: Path, k: int, mode: str, mean_ndcg: float, embed_model: str, data: list[str]) -> None:
+    """Record *mean_ndcg* for *mode*, keeping the other mode's entry."""
+    current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if current.get("k", k) != k:
+        current = {}
+    current.update({"k": k, "embed_model": embed_model, "data": data})
+    current.setdefault("mean_ndcg", {})[mode] = round(mean_ndcg, 4)
+    path.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+
+
+def _print_table(rows: list[dict], k: int, mean_ndcg: float, mean_prec: float) -> None:
+    table = Table(show_header=True, header_style="bold cyan", border_style="dim")
+    table.add_column("Query", max_width=42)
+    table.add_column(f"NDCG@{k}", width=9, justify="right")
+    table.add_column("P@5", width=7, justify="right")
+    table.add_column("Pen", width=5, justify="right")
+    for row in rows:
+        color = "green" if row["ndcg"] >= 0.7 else ("yellow" if row["ndcg"] >= 0.4 else "red")
+        table.add_row(
+            row["query"][:40],
+            f"[{color}]{row['ndcg']:.4f}[/{color}]",
+            f"{row['precision_at_5']:.4f}",
+            str(row["penalties"]) if row["penalties"] else "[dim]0[/dim]",
+        )
+    table.add_section()
+    table.add_row("[bold]MEAN[/bold]", f"[bold]{mean_ndcg:.4f}[/bold]", f"[bold]{mean_prec:.4f}[/bold]", "")
+    console.print()
+    console.print(table)
 
 
 # ------------------------------------------------------------------
@@ -121,121 +247,93 @@ def _run_golden_query(
 
 
 @click.command()
-@click.option(
-    "--k", default=10, show_default=True, help="Cut-off for NDCG and Precision."
-)
-@click.option(
-    "--rerank", is_flag=True, default=False, help="Enable cross-encoder reranker."
-)
+@click.option("--k", default=10, show_default=True, type=click.IntRange(min=1), help="Cut-off for NDCG.")
+@click.option("--rerank", is_flag=True, default=False, help="Enable the cross-encoder reranker.")
 @click.option(
     "--golden",
     "golden_path",
-    default=str(Path(__file__).parent.parent / "tests" / "golden_queries.json"),
+    default=str(DEFAULT_GOLDEN),
     show_default=True,
-    help="Path to golden queries JSON.",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Golden queries JSON.",
 )
 @click.option(
-    "--csv",
-    "csv_path",
-    default=None,
-    help="Write per-query metrics to this CSV file.",
+    "--data",
+    "data_paths",
+    multiple=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Embed this ingest-format file into an in-memory store (repeatable). Default: the SQLITE_PATH store.",
 )
-def evaluate(k: int, rerank: bool, golden_path: str, csv_path: Optional[str]) -> None:
-    """Evaluate the retrieval pipeline against the golden query set."""
+@click.option("--csv", "csv_path", default=None, help="Write per-query metrics to this CSV file.")
+@click.option("--fail-under", type=float, default=None, help="Exit 1 when mean NDCG@K is below this.")
+@click.option(
+    "--baseline",
+    "baseline_path",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Exit 1 when mean NDCG@K drops below this file's value for the mode.",
+)
+@click.option("--tolerance", default=0.005, show_default=True, help="Allowed drop below the baseline.")
+@click.option("--write-baseline", "write_baseline_path", default=None, help="Record this run's mean NDCG@K here.")
+def evaluate(
+    k: int,
+    rerank: bool,
+    golden_path: str,
+    data_paths: tuple[str, ...],
+    csv_path: Optional[str],
+    fail_under: Optional[float],
+    baseline_path: Optional[str],
+    tolerance: float,
+    write_baseline_path: Optional[str],
+) -> None:
+    """Evaluate retrieval (and optionally the reranker) against the golden query set."""
     from middleware.src.cre.core.config import get_settings
     from middleware.src.cre.data.embedder import Embedder
-    from middleware.src.cre.data.store import QdrantStore
-    from middleware.src.cre.search.retriever import HybridRetriever
-    from middleware.src.cre.search.scorer import Scorer
+    from middleware.src.cre.data.store import SQLiteStore
 
-    golden_queries = json.loads(Path(golden_path).read_text())
+    try:
+        golden = json.loads(Path(golden_path).read_text(encoding="utf-8"))
+        baseline = json.loads(Path(baseline_path).read_text(encoding="utf-8")) if baseline_path else None
+    except (OSError, ValueError) as e:
+        console.print(f"[red]Error:[/red] {e}")
+        sys.exit(2)
+
     cfg = get_settings()
-
-    embedder = Embedder(cfg.embed_model)
-    store = QdrantStore(cfg)
-    retriever = HybridRetriever(store, embedder, cfg)
-    scorer = Scorer(cfg)
-    reranker_obj = None
+    embedder = Embedder(cfg.embed_model, cfg.embed_max_length, cfg.sparse_max_length)
+    store = build_store([Path(p) for p in data_paths], embedder, cfg) if data_paths else SQLiteStore(cfg)
+    reranker = None
     if rerank:
         from middleware.src.cre.search.reranker import Reranker
 
-        reranker_obj = Reranker(cfg)
+        reranker = Reranker(cfg)
 
-    ndcg_scores: list[float] = []
-    prec_scores: list[float] = []
-    rows: list[dict] = []
-
+    mode = mode_name(rerank)
     console.rule("[bold cyan]Evaluation[/bold cyan]")
-    console.print(f"  Golden queries : {len(golden_queries)}")
-    console.print(f"  NDCG@{k} / P@5  : computing…\n")
+    console.print(f"  Golden queries : {len(golden)}   Mode: {mode}   Store: {list(data_paths) or cfg.sqlite_path}")
 
-    for gq in golden_queries:
-        console.print(f"  [dim]{gq['query']!r}[/dim]")
-        result_ids = _run_golden_query(gq, retriever, scorer, reranker_obj, k)
-        ndcg = ndcg_at_k(result_ids, gq, k)
-        prec = precision_at_k(result_ids, gq, min(5, k))
-        pen = penalty_score(result_ids, gq, k)
+    rows = evaluate_queries(golden, store, embedder, cfg, k, reranker)
+    mean_ndcg = mean([r["ndcg"] for r in rows])
+    mean_prec = mean([r["precision_at_5"] for r in rows])
+    _print_table(rows, k, mean_ndcg, mean_prec)
+    console.print(f"\n[bold]Mean NDCG@{k}:[/bold] {mean_ndcg:.4f}   [bold]Mean P@5:[/bold] {mean_prec:.4f}")
 
-        ndcg_scores.append(ndcg)
-        prec_scores.append(prec)
-        rows.append(
-            {
-                "query": gq["query"],
-                "ndcg": round(ndcg, 4),
-                "precision_at_5": round(prec, 4),
-                "penalties": pen,
-                "result_ids": "|".join(result_ids),
-            }
-        )
-
-    # Rich table
-    table = Table(show_header=True, header_style="bold cyan", border_style="dim")
-    table.add_column("Query", max_width=42)
-    table.add_column(f"NDCG@{k}", width=9, justify="right")
-    table.add_column("P@5", width=7, justify="right")
-    table.add_column("Pen", width=5, justify="right")
-
-    for row in rows:
-        color = (
-            "green"
-            if row["ndcg"] >= 0.7
-            else ("yellow" if row["ndcg"] >= 0.4 else "red")
-        )
-        table.add_row(
-            row["query"][:40],
-            f"[{color}]{row['ndcg']:.4f}[/{color}]",
-            f"{row['precision_at_5']:.4f}",
-            str(row["penalties"]) if row["penalties"] else "[dim]0[/dim]",
-        )
-
-    mean_ndcg = sum(ndcg_scores) / len(ndcg_scores)
-    mean_prec = sum(prec_scores) / len(prec_scores)
-    table.add_section()
-    table.add_row(
-        "[bold]MEAN[/bold]",
-        f"[bold]{mean_ndcg:.4f}[/bold]",
-        f"[bold]{mean_prec:.4f}[/bold]",
-        "",
-    )
-
-    console.print()
-    console.print(table)
-    console.print(
-        f"\n[bold]Mean NDCG@{k}:[/bold] {mean_ndcg:.4f}   "
-        f"[bold]Mean P@5:[/bold] {mean_prec:.4f}   "
-        f"Queries: {len(golden_queries)}   "
-        f"Reranker: {'ON' if rerank else 'OFF'}"
-    )
-
-    # Optional CSV export
-    if csv_path:
+    if csv_path and rows:
         out = Path(csv_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         with open(out, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()
             writer.writerows(rows)
-        console.print(f"\n[dim]Results saved to {out}[/dim]")
+        console.print(f"[dim]Results saved to {out}[/dim]")
+
+    if write_baseline_path:
+        write_baseline(Path(write_baseline_path), k, mode, mean_ndcg, cfg.embed_model, list(data_paths))
+        console.print(f"[dim]Baseline ({mode}) written to {write_baseline_path}[/dim]")
+
+    failures = check_gates(mean_ndcg, k, mode, fail_under, baseline, tolerance)
+    for msg in failures:
+        console.print(f"[red]FAIL:[/red] {msg}")
+    sys.exit(1 if failures else 0)
 
 
 if __name__ == "__main__":
