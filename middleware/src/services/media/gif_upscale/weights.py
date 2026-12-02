@@ -2,8 +2,10 @@
 
 Every entry is fetched through ``policy.ensure_weight``, which checks the SHA-256.
 Hashes were computed once from the upstream release assets; the Hugging Face
-mirror of anime-6B has the same bytes. A backend without an entry here has no
-download path and stays greyed out until its file is cached by hand.
+mirror of anime-6B has the same bytes. GitHub publishes no digest for the APISR
+assets, so theirs pin the bytes downloaded on 2026-12-02 (#1137). A backend
+without an entry here has no download path and stays greyed out until its file
+is cached by hand.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from middleware.src.services.media.gif_upscale.policy import (
 logger = logging.getLogger(__name__)
 
 _RELEASES = "https://github.com/xinntao/Real-ESRGAN/releases/download"
+_APISR = "https://github.com/Kiteretsu77/APISR/releases/download"
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,24 @@ WEIGHTS: dict[str, WeightFile] = {
             f"{_RELEASES}/v0.2.5.0/realesr-animevideov3.pth",
             "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d",
             2504012,
+        ),
+        WeightFile(
+            "2x_APISR_RRDB_GAN_generator.pth",
+            f"{_APISR}/v0.1.0/2x_APISR_RRDB_GAN_generator.pth",
+            "3b0d2b3a3c0461ac17d00f4f32240666fb832b738ea5a48449b1acf07fbb07e5",
+            17960938,
+        ),
+        WeightFile(
+            "4x_APISR_RRDB_GAN_generator.pth",
+            f"{_APISR}/v0.2.0/4x_APISR_RRDB_GAN_generator.pth",
+            "6bd14a66224c90d4754011f378ac828b18e221f2d031026ec99cb5facdf40c19",
+            17942618,
+        ),
+        WeightFile(
+            "4x_APISR_GRL_GAN_generator.pth",
+            f"{_APISR}/v0.1.0/4x_APISR_GRL_GAN_generator.pth",
+            "56fff250139563dea59c4ca81af19cc098d94dc3abaad23640f14cec488e5da1",
+            6479400,
         ),
     )
 }

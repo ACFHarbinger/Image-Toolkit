@@ -174,14 +174,14 @@ def _prepare(frame: np.ndarray, algorithm_id: str) -> np.ndarray:
     return array
 
 
-def _forward_tiled(model: nn.Module, tensor: torch.Tensor, scale: int) -> torch.Tensor:
+def _forward_tiled(
+    model: nn.Module, tensor: torch.Tensor, scale: int, tile: int = _TILE, pad: int = _TILE_PAD
+) -> torch.Tensor:
     _, _, height, width = tensor.shape
-    if max(height, width) <= _TILE:
+    if max(height, width) <= tile:
         return model(tensor).float().cpu()
     out_h, out_w = height * scale, width * scale
     output = torch.zeros((1, 3, out_h, out_w), dtype=torch.float32)
-    tile = _TILE
-    pad = _TILE_PAD
     tiles_x = (width + tile - 1) // tile
     tiles_y = (height + tile - 1) // tile
     for ty in range(tiles_y):

@@ -46,8 +46,12 @@ def _no_lease(monkeypatch) -> None:
 
 
 def test_table_pins_every_realesrgan_row() -> None:
+    releases = (
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/",
+        "https://github.com/Kiteretsu77/APISR/releases/download/",
+    )
     for entry in WEIGHTS.values():
-        assert entry.url.startswith("https://github.com/xinntao/Real-ESRGAN/releases/download/")
+        assert entry.url.startswith(releases)
         assert entry.url.endswith("/" + entry.filename)
         assert re.fullmatch(r"[0-9a-f]{64}", entry.sha256)
         assert entry.size > 1_000_000
@@ -57,6 +61,9 @@ def test_table_pins_every_realesrgan_row() -> None:
         ("realesrgan-general-x4v3", "realesr-general-x4v3.pth"),
         ("realesrgan-animevideov3", _VIDEO),
         ("realesrgan-anime-6b", "RealESRGAN_x4plus_anime_6B.pth"),
+        ("apisr-rrdb-2x", "2x_APISR_RRDB_GAN_generator.pth"),
+        ("apisr-rrdb-4x", "4x_APISR_RRDB_GAN_generator.pth"),
+        ("apisr-grl-4x", "4x_APISR_GRL_GAN_generator.pth"),
     ):
         assert get_algorithm(algorithm_id).spec.weights_sha256 == WEIGHTS[filename].sha256
 
