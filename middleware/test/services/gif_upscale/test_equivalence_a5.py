@@ -96,22 +96,21 @@ def test_float_max_and_rms_per_quality_stay_within_one_level() -> None:
 @pytest.mark.parametrize("size", [(22, 18), (19, 15), (31, 13)])
 def test_border_extrema_stay_in_unit_range(edge: str, hidden_edge: bool, size: tuple[int, int]) -> None:
     """A 0/1 step on the outermost line, where clamped taps pile onto one pixel."""
+    every = slice(None)
+    outer, inner = {
+        "left": ((every, 0), (every, 1)),
+        "right": ((every, -1), (every, -2)),
+        "top": ((0, every), (1, every)),
+        "bottom": ((-1, every), (-2, every)),
+        "corner": ((0, 0), (1, 1)),
+    }[edge]
     frame = np.zeros((9, 11, 4), np.float32)
     frame[..., 3] = 1.0
-    line = {
-        "left": (slice(None), 0),
-        "right": (slice(None), -1),
-        "top": (0, slice(None)),
-        "bottom": (-1, slice(None)),
-        "corner": (0, 0),
-    }[edge]
-    frame[line + (slice(0, 3),)] = 1.0
+    frame[outer + (slice(0, 3),)] = 1.0
     if hidden_edge:
         # White behind alpha 0 must not leak; the white step moves one pixel in.
-        frame[line + (3,)] = 0.0
-        inner = {"left": (slice(None), 1), "right": (slice(None), -2), "top": (1, slice(None))}
-        inner |= {"bottom": (-2, slice(None)), "corner": (1, 1)}
-        frame[inner[edge] + (slice(0, 3),)] = 1.0
+        frame[outer + (3,)] = 0.0
+        frame[inner + (slice(0, 3),)] = 1.0
     reference = _mask_reference(frame, *size)
     for quality in QUALITIES:
         actual, opts = _upscale(frame, size, {"quality": quality})
