@@ -6,10 +6,13 @@ process exit codes and GDB/JVM stack traces to infer likely root causes.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, List, Optional
 
 if TYPE_CHECKING:
     from ...model import Session
+
+_SIGNAL_RE = re.compile(r"Program (?:received|terminated with) signal (SIG[A-Z0-9]+)")
 
 
 def _inspect_exit_code(exit_code: int) -> List[str]:
@@ -85,17 +88,26 @@ def generate_hypothesis(
     gdb_trace: str = "",
 ) -> str:
     """Generate a structured, natural-language hypothesis explaining a run's findings."""
-    if exit_code == 0 and (
-        session is None
-        or (not session.truncated_final_line and not session.orphaned_spans() and not session.overlapping_windows())
+    gdb_findings = _inspect_gdb(gdb_trace)
+    gdb_signal = _SIGNAL_RE.search(gdb_trace or "")
+    if (
+        exit_code == 0
+        and not gdb_findings
+        and gdb_signal is None
+        and (
+            session is None
+            or (not session.truncated_final_line and not session.orphaned_spans() and not session.overlapping_windows())
+        )
     ):
         return "Clean execution: Process exited with code 0 without truncated events, orphaned spans, or worker collisions."
 
     hypotheses: List[str] = []
     hypotheses.extend(_inspect_exit_code(exit_code))
+    if gdb_signal is not None and exit_code == 0:
+        hypotheses.append(f"gdb caught {gdb_signal.group(1)}; the process did not exit on its own.")
     if session is not None:
         hypotheses.extend(_inspect_session(session))
-    hypotheses.extend(_inspect_gdb(gdb_trace))
+    hypotheses.extend(gdb_findings)
 
     if not hypotheses:
         return "No specific anomaly pattern identified. Review the raw telemetry and stack trace for further diagnostic cues."

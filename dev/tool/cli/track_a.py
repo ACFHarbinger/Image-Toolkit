@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 from ..model import list_sessions, open_session
 
@@ -129,8 +129,10 @@ def cmd_repro(args: Any) -> int:  # noqa: C901
     """Run a command or named scenario under telemetry (optionally gdb), then write an
     investigation summarizing the run (session path, orphans, overlaps,
     natural-language hypothesis, gdb frames)."""
-    from ..host.scenarios import get_scenario, list_scenarios
+    from ..host.scenarios import REPO_ROOT, get_scenario, list_scenarios
     from ..host.store import WorkspaceStore
+
+    telemetry_dir = Path(args.telemetry_dir) if getattr(args, "telemetry_dir", None) else None
 
     if getattr(args, "from_bundle", None):
         # D5 replay: re-run the captured command from a bundle artifact
@@ -140,7 +142,7 @@ def cmd_repro(args: Any) -> int:  # noqa: C901
         root = Path(args.workspace) if getattr(args, "workspace", None) else None
         store = WorkspaceStore(root=root)
         try:
-            result = replay_bundle(Path(args.from_bundle), store)
+            result = replay_bundle(Path(args.from_bundle), store, telemetry_dir=telemetry_dir)
         except (FileNotFoundError, ValueError) as err:
             print(f"replay failed: {err}", file=sys.stderr)
             return 2
@@ -164,11 +166,13 @@ def cmd_repro(args: Any) -> int:  # noqa: C901
     if cmd and cmd[0] == "--":
         cmd = cmd[1:]
 
+    cwd: Optional[str] = None
     scenario_name = args.scenario
     if not cmd and scenario_name:
         sc = get_scenario(scenario_name)
         if sc:
             cmd = sc.command
+            cwd = str(REPO_ROOT)
             print(f"Running catalog scenario '{scenario_name}': {' '.join(cmd)}")
         else:
             print(f"Unknown scenario '{scenario_name}'. Use 'tool repro --list-scenarios' to list.", file=sys.stderr)
@@ -186,21 +190,32 @@ def cmd_repro(args: Any) -> int:  # noqa: C901
     before = time.time()
 
     gdb_output = ""
-    if args.gdb:
-        gdb_output = _run_under_gdb(cmd, env)
-        exit_code = 0
-    else:
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
-        exit_code = proc.returncode
-        if proc.stdout:
-            print(proc.stdout, end="")
-        if proc.stderr:
-            print(proc.stderr, end="", file=sys.stderr)
+    try:
+        if args.gdb:
+            from ..host.gdbwrap import run_under_gdb
+
+            run = run_under_gdb(cmd, env, cwd=cwd)
+            exit_code, stdout, stderr = run.exit_code, run.stdout, run.stderr
+            if run.gdb_available:
+                gdb_output = run.output
+            else:
+                print("repro: gdb not installed; ran without a backtrace", file=sys.stderr)
+        else:
+            proc = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True)
+            exit_code, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+    except OSError as err:
+        print(f"repro: cannot run {cmd[0]!r}: {err}", file=sys.stderr)
+        return 2
+    if stdout:
+        print(stdout, end="")
+    if stderr:
+        print(stderr, end="", file=sys.stderr)
 
     # newest session written since we started
-    sessions = [s for s in list_sessions() if s.stat().st_mtime >= before]
+    sessions = [s for s in list_sessions(telemetry_dir) if s.stat().st_mtime >= before]
     session_path = sessions[-1] if sessions else None
-    summary = _summarize(session_path, exit_code, gdb_output)
+    session = open_session(path=session_path) if session_path is not None else None
+    summary = _summarize(session, session_path, exit_code, gdb_output)
 
     root = Path(args.workspace) if getattr(args, "workspace", None) else None
     store = WorkspaceStore(root=root)
@@ -209,8 +224,11 @@ def cmd_repro(args: Any) -> int:  # noqa: C901
         inv = store.create_investigation(name)
     except FileExistsError:
         inv = store.open_investigation(name)
-    for line in summary.splitlines():
-        inv.append_note(line, author="tool.repro")
+    # Notes ship in every bundle while the backtrace stays local (D20), so
+    # they carry only the top frame.
+    for line in _summarize(session, session_path, exit_code, gdb_output, frame_limit=1).splitlines():
+        if line.strip():
+            inv.append_note(line, author="tool.repro")
     if session_path is not None:
         inv.link_session(str(session_path))
     if gdb_output:
@@ -223,17 +241,19 @@ def cmd_repro(args: Any) -> int:  # noqa: C901
     from ..host.git import git_state
     from ..host.runner import RunRecord, _write_run_manifest, env_snapshot
 
+    run_cwd = cwd or os.getcwd()
     record = RunRecord(
         verb="repro",
         command=list(cmd),
-        cwd=os.getcwd(),
+        cwd=run_cwd,
         exit_code=exit_code,
         started_at=before,
         ended_at=time.time(),
         env=env_snapshot(env),
-        git=git_state(Path.cwd()),
+        git=git_state(Path(run_cwd)),
         session_path=str(session_path) if session_path else None,
     )
+    inv.attach_git(record.git)
     if session_path is not None:
         _write_run_manifest(session_path, record)
     else:
@@ -247,46 +267,37 @@ def cmd_repro(args: Any) -> int:  # noqa: C901
 
     print(summary)
     print(f"investigation: {inv.root}")
+    if getattr(args, "tui", False):
+        _open_crash_view(session, gdb_output)
     return 0
 
 
-def _run_under_gdb(cmd: List[str], env: dict) -> str:
-    gdb_cmds = [
-        "set pagination off",
-        "handle SIGABRT stop print nopass",
-        "handle SIGSEGV nostop noprint pass",
-        "run",
-        "thread apply all bt",
-        "quit",
-    ]
-    import tempfile
+def _open_crash_view(session: Any, gdb_output: str) -> None:
+    """Render ``tui --view crash`` for the run just captured (static, so CI-safe)."""
+    if session is None:
+        print("no telemetry session to open in the crash view", file=sys.stderr)
+        return
+    from rich.console import Console
 
-    with tempfile.NamedTemporaryFile("w", suffix=".gdb", delete=False) as f:
-        f.write("\n".join(gdb_cmds) + "\n")
-        cmd_path = f.name
-    try:
-        result = subprocess.run(
-            ["gdb", "-q", "-batch", "-x", cmd_path, "--args", *cmd],
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        return result.stdout + result.stderr
-    except FileNotFoundError:
-        return "(gdb not installed; ran without a backtrace)"
-    finally:
-        os.unlink(cmd_path)
+    from ..ui.app import render_session_view
+
+    Console().print(render_session_view(session, "crash", gdb_trace=gdb_output or None))
 
 
-def _summarize(session_path: Optional[Path], exit_code: int, gdb_output: str) -> str:
+def _summarize(
+    session: Any,
+    session_path: Optional[Path],
+    exit_code: int,
+    gdb_output: str,
+    frame_limit: int = 12,
+) -> str:
+    from ..host.gdbwrap import parse_inferior_status, signal_frames
     from ..queries.hypothesis import generate_hypothesis
 
     lines = [f"repro exit={exit_code}"]
-    session = None
-    if session_path is None:
+    if session is None:
         lines.append("no new telemetry session written")
     else:
-        session = open_session(path=session_path)
         lines.append(f"session: {session_path}")
         lines.append(f"  events={len(session.events)} threads={len(session.thread_ids())}")
         orphaned = session.orphaned_spans()
@@ -295,8 +306,13 @@ def _summarize(session_path: Optional[Path], exit_code: int, gdb_output: str) ->
             lines.append(f"    {span}")
         overlaps = session.overlapping_windows()
         lines.append(f"  overlapping_windows={len(overlaps)}")
-    if gdb_output and gdb_output.strip() and "gdb not installed" not in gdb_output:
-        lines.append("gdb backtrace captured")
+    if gdb_output:
+        _code, sig = parse_inferior_status(gdb_output)
+        lines.append(f"gdb: caught {sig}" if sig else "gdb: no signal caught")
+        frames = signal_frames(gdb_output, limit=frame_limit)
+        if frames:
+            lines.append("gdb frames (signal thread):")
+            lines.extend(f"    {frame[:200]}" for frame in frames)
 
     # Natural-language root cause hypothesis
     hypothesis = generate_hypothesis(session, exit_code, gdb_output)
@@ -373,7 +389,10 @@ def add_parsers(sub) -> None:
     p_repro = sub.add_parser("repro", help="Run a command under telemetry and summarize (A4)")
     p_repro.add_argument("--scenario", default=None, help="Scenario or investigation name")
     p_repro.add_argument("--list-scenarios", action="store_true", help="List all catalogued reproduction scenarios")
-    p_repro.add_argument("--gdb", action="store_true", help="Run under gdb (SIGABRT stop)")
+    p_repro.add_argument(
+        "--gdb", action="store_true", help="Run under gdb (stop on SIGABRT/SIGSEGV, all-thread backtrace)"
+    )
+    p_repro.add_argument("--tui", action="store_true", help="Then open the result in `tui --view crash`")
     p_repro.add_argument(
         "--from-bundle",
         default=None,

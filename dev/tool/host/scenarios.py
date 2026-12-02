@@ -1,13 +1,17 @@
 """Scenario Catalog for Automated Reproduction & Regression Testing (Track A4).
 
 Pre-configured reproduction scenarios matching historical crash profiles and stress tests.
+Commands use repo-relative paths; ``tool repro`` runs them from REPO_ROOT.
 """
 
 from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 @dataclass
@@ -24,13 +28,20 @@ _SCENARIOS: Dict[str, Scenario] = {
     "media-loader-stress": Scenario(
         name="media-loader-stress",
         description="Run media loader unit & worker stress tests with telemetry enabled",
-        command=[sys.executable, "-m", "pytest", "gui/test/test_media_loader_worker.py", "-v"],
+        command=[sys.executable, "-m", "pytest", "gui/test/web/test_media_loader_worker.py", "-v"],
         tags=["downloader", "qt", "threading"],
     ),
     "wallpaper-scan-race": Scenario(
         name="wallpaper-scan-race",
-        description="Exercise wallpaper dual-panel scan synchronization and monitor restore",
-        command=[sys.executable, "-m", "pytest", "gui/test/test_wallpaper_tab.py", "-k", "scan", "-v"],
+        description="Exercise wallpaper directory scans and the linked-panel scan race",
+        command=[
+            sys.executable,
+            "-m",
+            "pytest",
+            "gui/test/core/test_wallpaper_scan_race.py",
+            "gui/test/core/test_wallpaper_linked_panel_scan_race.py",
+            "-v",
+        ],
         tags=["wallpaper", "scanner", "concurrency"],
     ),
     "asp-eval-smoke": Scenario(
@@ -58,4 +69,4 @@ def get_scenario(name: str) -> Optional[Scenario]:
     return _SCENARIOS.get(name)
 
 
-__all__ = ["Scenario", "list_scenarios", "get_scenario"]
+__all__ = ["REPO_ROOT", "Scenario", "get_scenario", "list_scenarios"]

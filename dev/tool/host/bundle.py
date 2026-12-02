@@ -233,7 +233,7 @@ def extract_bundle(artifact: Path, workdir: Optional[Path] = None) -> Path:
     raise ValueError("bundle artifact has no manifest.json: " + str(artifact))
 
 
-def replay_bundle(artifact: Path, store: WorkspaceStore) -> Dict[str, Any]:
+def replay_bundle(artifact: Path, store: WorkspaceStore, telemetry_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Re-run the captured command from a bundle under telemetry, writing a
     new investigation for the replayed run (D5 replay)."""
     from ..model import list_sessions
@@ -282,7 +282,7 @@ def replay_bundle(artifact: Path, store: WorkspaceStore) -> Dict[str, Any]:
 
     # Link the newest telemetry session written during the replay, the same
     # way cmd_repro does for a first run.
-    sessions = [s for s in list_sessions() if s.stat().st_mtime >= before]
+    sessions = [s for s in list_sessions(telemetry_dir) if s.stat().st_mtime >= before]
     session_path = sessions[-1] if sessions else None
 
     name = "replay-" + str(manifest.get("name", "unknown")) + "-" + str(int(time.time()))
