@@ -209,6 +209,8 @@ def test_pipeline_writes_each_algorithm_into_tmp_path(tmp_path) -> None:
                 "factor": 2,
                 "algorithm": algorithm_id,
                 "dither": "none",
+                # The comparison is against the CPU backend; lanczos3-dering would take a GPU when one is free.
+                "device": "cpu",
             }
         )
         assert result["success"] is True, result["message"]
