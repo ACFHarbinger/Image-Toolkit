@@ -26,10 +26,7 @@ _RE_DIR = Path(__file__).resolve().parents[3] / "submodules" / "CRE"
 # "src"/"src.*" modules so CRE's own "src" package is
 # what actually gets imported here, then restore Image Toolkit's originals
 # afterward so no other test in this session is affected.
-_saved_src_modules = {
-    name: mod for name, mod in sys.modules.items()
-    if name == "src" or name.startswith("src.")
-}
+_saved_src_modules = {name: mod for name, mod in sys.modules.items() if name == "src" or name.startswith("src.")}
 for name in _saved_src_modules:
     del sys.modules[name]
 if str(_RE_DIR) not in sys.path:
@@ -186,3 +183,66 @@ class TestFetchFiltered:
         store.upsert([_make_item(f"id-{i}", f"Title {i}") for i in range(5)])
         rows = store.fetch_filtered(limit=2)
         assert len(rows) == 2
+
+
+_V0_DDL = """
+CREATE TABLE rec_engine_items (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, type TEXT, watch_status TEXT,
+    rating REAL, year_released INTEGER, num_episodes_or_pages INTEGER,
+    genres TEXT, tags TEXT, associated_entities TEXT,
+    local_file_location TEXT, web_link TEXT,
+    dense_vector TEXT NOT NULL, sparse_indices TEXT NOT NULL, sparse_values TEXT NOT NULL
+)
+"""
+_NEW_COLS = {"review_notes", "abstract", "volumes", "extra", "content_hash"}
+
+
+def _v0_table(db) -> None:
+    db.execute(_V0_DDL, ())
+    db.execute(
+        "INSERT INTO rec_engine_items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ("old-1", "Old", "movie", "", None, None, None, "[]", "[]", "[]", "", "", "[1.0]", "[1]", "[0.5]"),
+    )
+
+
+class TestMigrations:
+    def _cols(self, db) -> set:
+        return {r[1] for r in db.query("PRAGMA table_info(rec_engine_items)", ())}
+
+    def test_v0_table_gains_columns_and_keeps_rows(self, db):
+        from middleware.src.cre.data.store import SCHEMA_VERSION
+
+        _v0_table(db)
+        store = EncryptedSQLiteStore(db)
+        assert store.create_collection() is False
+        assert self._cols(db) >= _NEW_COLS
+        assert store.schema_version() == SCHEMA_VERSION
+        (row,) = store.fetch_all()
+        assert (row["id"], row["title"], row["dense_vector"], row["content_hash"]) == ("old-1", "Old", [1.0], None)
+
+    def test_read_path_upgrades_without_create_collection(self, db):
+        _v0_table(db)
+        assert EncryptedSQLiteStore(db).fetch_filtered()[0]["review_notes"] is None
+        assert self._cols(db) >= _NEW_COLS
+
+    def test_version_is_per_table_and_leaves_user_version(self, db):
+        from middleware.src.cre.data.store import SCHEMA_VERSION
+
+        (before,) = db.query("PRAGMA user_version", ())[0]
+        EncryptedSQLiteStore(db).create_collection()
+        other = EncryptedSQLiteStore(db, table_name="rec_other")
+        other.create_collection()
+        rows = dict(db.query("SELECT table_name, version FROM cre_schema_version", ()))
+        assert rows == {"rec_engine_items": SCHEMA_VERSION, "rec_other": SCHEMA_VERSION}
+        assert db.query("PRAGMA user_version", ())[0][0] == before
+
+    def test_hash_split_and_metadata_update(self, db):
+        store = EncryptedSQLiteStore(db)
+        store.create_collection()
+        ei = _make_item("id-1", "Title 1")
+        store.upsert([ei])
+        stale, unchanged = store.split_by_hash([ei.item, _make_item("id-2", "Title 2").item])
+        assert [i.id for i in unchanged] == ["id-1"] and [i.id for i in stale] == ["id-2"]
+        store.update_metadata([ei.item.model_copy(update={"rating": 3.0})])
+        row = store.fetch_all()[0]
+        assert row["rating"] == 3.0 and row["dense_vector"] == [0.1, 0.2, 0.3]
