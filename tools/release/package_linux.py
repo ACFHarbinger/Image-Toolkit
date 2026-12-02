@@ -51,10 +51,7 @@ def ensure_appimagetool(cache_dir: Path) -> Path:
 
     cached_tool = cache_dir / "appimagetool-x86_64.AppImage"
     if not cached_tool.exists():
-        url = (
-            "https://github.com/AppImage/appimagetool/releases/download/"
-            "continuous/appimagetool-x86_64.AppImage"
-        )
+        url = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
         print(f"==> Downloading appimagetool from {url}...")
         cache_dir.mkdir(parents=True, exist_ok=True)
         urllib.request.urlretrieve(url, cached_tool)
@@ -180,9 +177,7 @@ Icon=image-toolkit
 Categories=Graphics;Utility;
 Terminal=false
 """
-        (usr_share_apps / "image-toolkit.desktop").write_text(
-            desktop_content, encoding="utf-8"
-        )
+        (usr_share_apps / "image-toolkit.desktop").write_text(desktop_content, encoding="utf-8")
 
         subprocess.run(
             ["dpkg-deb", "--build", "--root-owner-group", str(pkg_dir), str(out_file)],

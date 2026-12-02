@@ -76,9 +76,11 @@ def build_base_extension() -> None:
     subprocess.run(
         [
             "cmake",
-            "-B", "build/backend",
+            "-B",
+            "build/backend",
             "backend/",
-            "-G", "Ninja",
+            "-G",
+            "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             f"-DCMAKE_PREFIX_PATH={prefix_path}",
         ],
