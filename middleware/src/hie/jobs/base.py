@@ -24,6 +24,25 @@ from typing import Any, Generic, TypeVar
 
 T = TypeVar("T")
 
+# Bump whenever a solver's algorithm or fixed hyper-parameters change, so a
+# recorded (seed, params) pair is known to no longer replay the same result.
+SOLVER_CONFIG_VERSION = 1
+
+
+def solver_metadata(solver: str, backend: str, *, seed: int | None = None, **params: Any) -> dict[str, Any]:
+    """Describe a solver run so its `JobResult` can be reproduced.
+
+    `params` holds the caller-supplied knobs; everything else is fixed by
+    `config_version`. A `seed` of None means the run was unseeded.
+    """
+    return {
+        "solver": solver,
+        "config_version": SOLVER_CONFIG_VERSION,
+        "backend": backend,
+        "seed": seed,
+        "params": params,
+    }
+
 
 class JobStatus(str, Enum):
     PENDING = "pending"
@@ -71,6 +90,7 @@ class JobResult(Generic[T]):
     status: JobStatus
     value: T | None = None
     error: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -92,8 +112,9 @@ class JobHandle(Generic[T]):
             ...
     """
 
-    def __init__(self, job_id: str, body: JobBody[T]) -> None:
+    def __init__(self, job_id: str, body: JobBody[T], metadata: dict[str, Any] | None = None) -> None:
         self.job_id = job_id
+        self.metadata: dict[str, Any] = dict(metadata or {})
         self._token = CancelToken()
         self._progress_lock = threading.Lock()
         self._progress: list[JobProgress] = []
@@ -115,14 +136,13 @@ class JobHandle(Generic[T]):
         try:
             value = body(self._token, self._report)
             result = (
-                JobResult(JobStatus.CANCELLED)
-                if self._token.cancelled
-                else JobResult(JobStatus.SUCCEEDED, value=value)
+                JobResult(JobStatus.CANCELLED) if self._token.cancelled else JobResult(JobStatus.SUCCEEDED, value=value)
             )
         except JobCancelled:
             result = JobResult(JobStatus.CANCELLED)
         except Exception as exc:  # noqa: BLE001 - convert to an inspectable result, never crash the worker thread
             result = JobResult(JobStatus.FAILED, error=str(exc))
+        result.metadata = dict(self.metadata)
         self._result = result
         self._status = result.status
         self._done_event.set()
@@ -157,7 +177,10 @@ class JobHandle(Generic[T]):
         return self._result
 
 
-def submit_job(body: JobBody[T], *, job_id: str | None = None) -> JobHandle[T]:
-    """Start `body` on a background thread and return a handle immediately."""
-    handle: JobHandle[T] = JobHandle(job_id or str(uuid.uuid4()), body)
+def submit_job(body: JobBody[T], *, job_id: str | None = None, metadata: dict[str, Any] | None = None) -> JobHandle[T]:
+    """Start `body` on a background thread and return a handle immediately.
+
+    `metadata` (see `solver_metadata`) is copied onto the terminal `JobResult`.
+    """
+    handle: JobHandle[T] = JobHandle(job_id or str(uuid.uuid4()), body, metadata)
     return handle.start()

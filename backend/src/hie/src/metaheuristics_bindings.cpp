@@ -11,7 +11,8 @@
 // the GIL for each invocation. No outer py::gil_scoped_release here (unlike
 // exact_solvers_bindings.cpp): the solver loop calls back into Python on
 // every iteration, so releasing the GIL around the whole call wouldn't avoid
-// GIL traffic, just relocate it.
+// GIL traffic, just relocate it. `on_iteration` (a callable or None) is
+// converted the same way.
 //
 // Consumed from Python via
 // middleware/src/hie_middleware/jobs/metaheuristics.py, which falls back to
@@ -39,6 +40,7 @@ void register_hie_metaheuristics(py::module_& m) {
         .def_readonly("best_fitness", &MetaheuristicResult::best_fitness)
         .def_readonly("iterations_run", &MetaheuristicResult::iterations_run)
         .def_readonly("converged", &MetaheuristicResult::converged)
+        .def_readonly("cancelled", &MetaheuristicResult::cancelled)
         .def_readonly("error", &MetaheuristicResult::error);
 
     py::class_<PSOConfig>(m, "PSOConfig")
@@ -49,7 +51,9 @@ void register_hie_metaheuristics(py::module_& m) {
         .def_readwrite("cognitive_c1", &PSOConfig::cognitive_c1)
         .def_readwrite("social_c2", &PSOConfig::social_c2)
         .def_readwrite("tolerance", &PSOConfig::tolerance)
-        .def_readwrite("patience", &PSOConfig::patience);
+        .def_readwrite("patience", &PSOConfig::patience)
+        .def_readwrite("seed", &PSOConfig::seed)
+        .def_readwrite("on_iteration", &PSOConfig::on_iteration);
 
     m.def(
         "pso_solve",
@@ -67,7 +71,9 @@ void register_hie_metaheuristics(py::module_& m) {
         .def_readwrite("CR", &DEConfig::CR)
         .def_readwrite("strategy", &DEConfig::strategy)
         .def_readwrite("tolerance", &DEConfig::tolerance)
-        .def_readwrite("patience", &DEConfig::patience);
+        .def_readwrite("patience", &DEConfig::patience)
+        .def_readwrite("seed", &DEConfig::seed)
+        .def_readwrite("on_iteration", &DEConfig::on_iteration);
 
     m.def(
         "de_solve",

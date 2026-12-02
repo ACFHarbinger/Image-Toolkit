@@ -34,11 +34,12 @@ sides) and IS bridged below as `native_solve_seam` — available to callers
 that want it, but not wired into `jobs/exact_dp.py`'s default dispatch:
 `call_hie_exact_solver("seam", ...)`'s tests depend on the pure-Python
 reference's per-row `report(JobProgress(...))` calls, which a single
-blocking native call can't provide (same reasoning as PSO/DE below).
+blocking native call can't provide. (Native PSO/DE take an `on_iteration`
+hook for progress and cancellation; `pipeline.OptimizationPipeline` wires it.)
 Color harmonization has no such progress-reporting concern (it was never
 incremental — a single closed-form computation), which is why it CAN be
 wired into the default dispatch path when `enforce_bounds=True`, unlike
-seam/PSO/DE.
+seam.
 
 `native_solve_seam_np` (2026-08-12, Gemini's Phase 2 task 3/3) is a second
 entry point for `solve_seam`, taking NumPy arrays directly instead of a
@@ -69,8 +70,16 @@ except ImportError:
     backend = None  # type: ignore[assignment]
     HAVE_NATIVE_HIE = False
 
+# Extensions built before PSO/DE took a seed and an iteration hook lack these
+# config fields; seeded or cancellable native runs then need a rebuild.
+HAVE_NATIVE_SOLVER_CONTROLS = HAVE_NATIVE_HIE and all(
+    hasattr(cls, attr) for cls in (backend.hie.PSOConfig, backend.hie.DEConfig) for attr in ("seed", "on_iteration")
+)
+
 Bounds = Sequence[tuple[float, float]]
 ObjectiveFn = Callable[[list[float]], float]
+# (iterations completed, best fitness, best params) -> True to stop early.
+IterationFn = Callable[[int, float, list[float]], bool]
 
 
 class SeamPixelLike(Protocol):
@@ -179,10 +188,34 @@ def native_solve_alignment_gnc(
     """
     if not HAVE_NATIVE_HIE:
         raise RuntimeError("native HIE bindings are not available (base.hie not found)")
-    native_correspondences = [
-        backend.hie.Correspondence(c.src_x, c.src_y, c.dst_x, c.dst_y) for c in correspondences
-    ]
+    native_correspondences = [backend.hie.Correspondence(c.src_x, c.src_y, c.dst_x, c.dst_y) for c in correspondences]
     return backend.hie.solve_alignment_gnc(native_correspondences, gnc_iterations, inlier_threshold)
+
+
+def validate_native_seed(seed: int | None) -> None:
+    """Reject seeds the native solvers can't honour.
+
+    Negative values mean "unseeded" in the C++ config, so passing one through
+    would silently drop determinism.
+    """
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**63):
+        raise ValueError(f"native solver seed must be an int in [0, 2**63), got {seed!r}")
+
+
+def _native_config(name: str, seed: int | None, on_iteration: IterationFn | None):
+    validate_native_seed(seed)
+    if not HAVE_NATIVE_HIE:
+        raise RuntimeError("native HIE bindings are not available (base.hie not found)")
+    if (seed is not None or on_iteration is not None) and not HAVE_NATIVE_SOLVER_CONTROLS:
+        raise RuntimeError(
+            "the compiled backend.hie predates seeded/cancellable solvers; rebuild it with `just build::build-base`"
+        )
+    config = getattr(backend.hie, name)()
+    if seed is not None:
+        config.seed = seed
+    if on_iteration is not None:
+        config.on_iteration = on_iteration
+    return config
 
 
 def native_pso_solve(
@@ -190,14 +223,19 @@ def native_pso_solve(
     bounds: Bounds,
     n_particles: int,
     max_iter: int,
+    *,
+    seed: int | None = None,
+    on_iteration: IterationFn | None = None,
 ) -> list[float]:
-    """Call `base.hie.pso_solve`. Raises if `HAVE_NATIVE_HIE` is False — check first."""
-    if not HAVE_NATIVE_HIE:
-        raise RuntimeError("native HIE bindings are not available (base.hie not found)")
-    native_bounds = [backend.hie.ParamBound(lo, hi) for lo, hi in bounds]
-    config = backend.hie.PSOConfig()
+    """Call `base.hie.pso_solve`. Raises if `HAVE_NATIVE_HIE` is False — check first.
+
+    `seed=None` draws a fresh seed per call. `on_iteration` runs after every
+    iteration; returning True stops the swarm and returns the best so far.
+    """
+    config = _native_config("PSOConfig", seed, on_iteration)
     config.n_particles = n_particles
     config.max_iter = max_iter
+    native_bounds = [backend.hie.ParamBound(lo, hi) for lo, hi in bounds]
     result = backend.hie.pso_solve(objective_fn, native_bounds, config)
     return list(result.best_params)
 
@@ -207,13 +245,17 @@ def native_de_solve(
     bounds: Bounds,
     population_size: int,
     max_iter: int,
+    *,
+    seed: int | None = None,
+    on_iteration: IterationFn | None = None,
 ) -> list[float]:
-    """Call `base.hie.de_solve`. Raises if `HAVE_NATIVE_HIE` is False — check first."""
-    if not HAVE_NATIVE_HIE:
-        raise RuntimeError("native HIE bindings are not available (base.hie not found)")
-    native_bounds = [backend.hie.ParamBound(lo, hi) for lo, hi in bounds]
-    config = backend.hie.DEConfig()
+    """Call `base.hie.de_solve`. Raises if `HAVE_NATIVE_HIE` is False — check first.
+
+    `seed` and `on_iteration` behave as in `native_pso_solve`.
+    """
+    config = _native_config("DEConfig", seed, on_iteration)
     config.popsize = population_size
     config.max_iter = max_iter
+    native_bounds = [backend.hie.ParamBound(lo, hi) for lo, hi in bounds]
     result = backend.hie.de_solve(objective_fn, native_bounds, config)
     return list(result.best_params)

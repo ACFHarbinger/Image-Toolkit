@@ -23,12 +23,18 @@ struct ParamBound {
 /// Lower is better (minimization).
 using ObjectiveFn = std::function<float(const std::vector<float>&)>;
 
+/// Per-iteration hook: (iterations completed, best fitness, best params).
+/// Returning true stops the solver early and sets `cancelled` on the result.
+using IterationCallback =
+    std::function<bool(std::uint32_t, float, const std::vector<float>&)>;
+
 /// Common result for all metaheuristic solvers.
 struct MetaheuristicResult {
-    std::vector<float> best_params;   ///< Optimal parameter vector found
-    float              best_fitness;  ///< Best objective value achieved
-    std::uint32_t      iterations_run;
-    bool               converged;
+    std::vector<float> best_params;           ///< Optimal parameter vector found
+    float              best_fitness   = 0.f;  ///< Best objective value achieved
+    std::uint32_t      iterations_run = 0;
+    bool               converged      = false;
+    bool               cancelled      = false; ///< Stopped by `on_iteration`
     std::string        error;
 };
 
@@ -43,6 +49,10 @@ struct PSOConfig {
     float         social_c2     = 1.49f; ///< Social (global best) coefficient c₂
     float         tolerance     = 1e-6f; ///< Convergence tolerance on fitness delta
     std::uint32_t patience      = 15;    ///< Iterations without improvement before early stop
+    /// >= 0 replays the same trajectory (for a given standard library, whose
+    /// distributions are implementation-defined); < 0 seeds from random_device.
+    std::int64_t      seed          = -1;
+    IterationCallback on_iteration;      ///< Optional; return true to stop
 };
 
 /// @brief Particle Swarm Optimization.
@@ -71,6 +81,8 @@ struct DEConfig {
     std::string   strategy   = "rand/1/bin"; ///< DE strategy variant
     float         tolerance  = 1e-6f; ///< Convergence tolerance
     std::uint32_t patience   = 20;    ///< Stall tolerance (generations)
+    std::int64_t  seed       = -1;    ///< See PSOConfig::seed
+    IterationCallback on_iteration;   ///< Optional; return true to stop
 };
 
 /// @brief Differential Evolution.

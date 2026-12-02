@@ -12,21 +12,28 @@
 
 namespace hybrid_image_editor {
 
-// ─── Shared RNG ───────────────────────────────────────────────────────────────
+// ─── RNG ──────────────────────────────────────────────────────────────────────
 
-static std::mt19937& global_rng() {
-    static std::mt19937 rng{std::random_device{}()};
-    return rng;
+// One engine per solve: a process-global engine made seeded runs depend on
+// every earlier call and raced when two solver jobs ran on different threads.
+static std::mt19937 make_rng(std::int64_t seed) {
+    if (seed < 0) {
+        return std::mt19937{std::random_device{}()};
+    }
+    // Feed both halves so seeds differing only above bit 31 stay distinct.
+    const auto bits = static_cast<std::uint64_t>(seed);
+    std::seed_seq seq{static_cast<std::uint32_t>(bits), static_cast<std::uint32_t>(bits >> 32)};
+    return std::mt19937{seq};
 }
 
-static float uniform(float lo, float hi) {
+static float uniform(std::mt19937& rng, float lo, float hi) {
     std::uniform_real_distribution<float> dist(lo, hi);
-    return dist(global_rng());
+    return dist(rng);
 }
 
-static std::size_t random_int(std::size_t lo, std::size_t hi) {
+static std::size_t random_int(std::mt19937& rng, std::size_t lo, std::size_t hi) {
     std::uniform_int_distribution<std::size_t> dist(lo, hi);
-    return dist(global_rng());
+    return dist(rng);
 }
 
 // ─── PSO ─────────────────────────────────────────────────────────────────────
@@ -37,15 +44,13 @@ MetaheuristicResult pso_solve(
         const PSOConfig&                config) {
 
     MetaheuristicResult result;
-    result.converged = false;
 
     if (bounds.empty()) {
-        result.best_fitness = 0.f;
-        result.iterations_run = 0;
         result.error = "Empty bounds";
         return result;
     }
 
+    std::mt19937 rng = make_rng(config.seed);
     const std::size_t D = bounds.size();
     const std::size_t S = config.n_particles;
 
@@ -60,9 +65,9 @@ MetaheuristicResult pso_solve(
     // Random initialisation within bounds
     for (std::size_t i = 0; i < S; ++i) {
         for (std::size_t d = 0; d < D; ++d) {
-            pos[i][d] = uniform(bounds[d].lower, bounds[d].upper);
+            pos[i][d] = uniform(rng, bounds[d].lower, bounds[d].upper);
             float range = bounds[d].upper - bounds[d].lower;
-            vel[i][d]  = uniform(-range * 0.1f, range * 0.1f);
+            vel[i][d]  = uniform(rng, -range * 0.1f, range * 0.1f);
         }
         float fit = objective_fn(pos[i]);
         pbest[i]     = pos[i];
@@ -79,8 +84,8 @@ MetaheuristicResult pso_solve(
     for (std::uint32_t iter = 0; iter < config.max_iter; ++iter) {
         for (std::size_t i = 0; i < S; ++i) {
             for (std::size_t d = 0; d < D; ++d) {
-                float r1 = uniform(0.f, 1.f);
-                float r2 = uniform(0.f, 1.f);
+                float r1 = uniform(rng, 0.f, 1.f);
+                float r2 = uniform(rng, 0.f, 1.f);
 
                 vel[i][d] = config.inertia_w    * vel[i][d]
                           + config.cognitive_c1 * r1 * (pbest[i][d] - pos[i][d])
@@ -104,21 +109,22 @@ MetaheuristicResult pso_solve(
             }
         }
 
+        result.iterations_run = iter + 1;
+        if (config.on_iteration && config.on_iteration(iter + 1, gbest_fit, gbest)) {
+            result.cancelled = true;
+            break;
+        }
+
         // Convergence / stall check
         if (std::abs(prev_gbest - gbest_fit) < config.tolerance) {
             if (++stall >= config.patience) {
                 result.converged = true;
-                result.iterations_run = iter + 1;
                 break;
             }
         } else {
             stall = 0;
         }
         prev_gbest = gbest_fit;
-
-        if (iter + 1 == config.max_iter) {
-            result.iterations_run = config.max_iter;
-        }
     }
 
     result.best_params  = gbest;
@@ -134,15 +140,13 @@ MetaheuristicResult de_solve(
         const DEConfig&                 config) {
 
     MetaheuristicResult result;
-    result.converged = false;
 
     if (bounds.empty()) {
-        result.best_fitness = 0.f;
-        result.iterations_run = 0;
         result.error = "Empty bounds";
         return result;
     }
 
+    std::mt19937 rng = make_rng(config.seed);
     const std::size_t D   = bounds.size();
     const std::size_t NP  = std::max<std::size_t>(4, config.popsize * D);
 
@@ -152,7 +156,7 @@ MetaheuristicResult de_solve(
 
     for (std::size_t i = 0; i < NP; ++i) {
         for (std::size_t d = 0; d < D; ++d) {
-            pop[i][d] = uniform(bounds[d].lower, bounds[d].upper);
+            pop[i][d] = uniform(rng, bounds[d].lower, bounds[d].upper);
         }
         fit_pop[i] = objective_fn(pop[i]);
     }
@@ -168,9 +172,9 @@ MetaheuristicResult de_solve(
         for (std::size_t i = 0; i < NP; ++i) {
             // Select 3 distinct random indices ≠ i (DE/rand/1)
             std::size_t a, b, c;
-            do { a = random_int(0, NP - 1); } while (a == i);
-            do { b = random_int(0, NP - 1); } while (b == i || b == a);
-            do { c = random_int(0, NP - 1); } while (c == i || c == a || c == b);
+            do { a = random_int(rng, 0, NP - 1); } while (a == i);
+            do { b = random_int(rng, 0, NP - 1); } while (b == i || b == a);
+            do { c = random_int(rng, 0, NP - 1); } while (c == i || c == a || c == b);
 
             // Mutation: mutant = pop[a] + F * (pop[b] - pop[c])
             std::vector<float> mutant(D);
@@ -180,10 +184,10 @@ MetaheuristicResult de_solve(
             }
 
             // Binomial crossover
-            std::size_t j_rand = random_int(0, D - 1);
+            std::size_t j_rand = random_int(rng, 0, D - 1);
             std::vector<float> trial(D);
             for (std::size_t d = 0; d < D; ++d) {
-                trial[d] = (uniform(0.f, 1.f) < config.CR || d == j_rand)
+                trial[d] = (uniform(rng, 0.f, 1.f) < config.CR || d == j_rand)
                            ? mutant[d] : pop[i][d];
             }
 
@@ -198,22 +202,23 @@ MetaheuristicResult de_solve(
             }
         }
 
-        // Convergence check
         float cur_best = fit_pop[best_idx];
+        result.iterations_run = gen + 1;
+        if (config.on_iteration && config.on_iteration(gen + 1, cur_best, pop[best_idx])) {
+            result.cancelled = true;
+            break;
+        }
+
+        // Convergence check
         if (std::abs(prev_best - cur_best) < config.tolerance) {
             if (++stall >= config.patience) {
                 result.converged = true;
-                result.iterations_run = gen + 1;
                 break;
             }
         } else {
             stall = 0;
         }
         prev_best = cur_best;
-
-        if (gen + 1 == config.max_iter) {
-            result.iterations_run = config.max_iter;
-        }
     }
 
     result.best_params  = pop[best_idx];
