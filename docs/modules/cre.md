@@ -49,35 +49,87 @@ Known gap: the default adapter does not fit the real pipeline. It calls `Recomme
 
 ### CLI and JSON (external scripts)
 
-No `recommend` console script is registered yet (`middleware/pyproject.toml` `[project.scripts]` has only `image-toolkit`), so run the module:
+`recommend` is registered in `middleware/pyproject.toml` (`middleware.src.cre.cli.cli:cli`) and appears after the next `uv sync`; until then use `python -m middleware.src.cre.cli.cli`.
 
 ```bash
-python -m middleware.src.cre.cli.cli ingest --input items.json [--reset]
-python -m middleware.src.cre.cli.cli query "TEXT" --format json [-k N] [--rerank] [--no-explain] [--no-history]
+recommend ingest --input items.json [--batch-size N] [--reset] [--json]
+recommend sync   --input items.json [--batch-size N] [--json]
+recommend export --output backup.json [--limit N] [--json]
+recommend delete ITEM_ID [--yes] [--json]
+recommend info   [--json]
+recommend query  "TEXT" [--json | --format json] [-k N] [--rerank] [--no-explain] [--no-history]
 ```
 
-The CLI uses its own plaintext store at `SQLITE_PATH`, not the app's library.db. `query --format json` prints a JSON array to stdout, best first:
+The CLI uses its own plaintext store at `SQLITE_PATH`, not the app's library.db. With `--json`, stdout carries exactly one JSON document and progress goes to stderr. Summaries: `ingest` `{"ingested", "skipped", "total"}`, `sync` `{"synced", "skipped", "total"}`, `export` `{"exported", "output"}`, `delete` `{"id", "deleted"}`, `info` `{"storage", "items", "settings", "anthropic_api_key_set"}` (the key itself is never printed). A failure prints `{"error": "…", "exit_code": n}`.
+
+`query --json` prints an array, best first. It carries every table column, plus the item `id` (the listing UUID) and the full component breakdown; the components multiply to `recommendation_value`:
 
 ```json
-[{"rank": 1, "title": "…", "type": "anime", "year": 1998, "rating": 9.0,
+[{"rank": 1, "id": "…", "title": "…", "type": "anime", "year": 1998, "rating": 9.0,
   "watch_status": "watched", "recommendation_value": 0.61,
-  "component_scores": {"rrf_score": 0.03, "rating_boost": 1.64, "recency_decay": 0.27, "length_decay": 1.0},
+  "component_scores": {"rrf_score": 0.03, "rating_boost": 1.64, "recency_decay": 0.27,
+                       "length_decay": 1.0, "history_boost": 1.05},
   "reasons": ["…"], "matched_tags": ["…"], "genres": ["…"], "tags": ["…"],
-  "web_link": null, "local_file": null}]
+  "associated_entities": ["…"], "web_link": null, "local_file": null}]
 ```
 
-Known gaps (CLI roadmap §1–§2): rows carry no item `id`; an empty result prints a plain-text notice instead of `[]`; an error exits 1 with a traceback.
+Exit codes, the same for every command:
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | nothing found: `query` returned no results (`--json` prints `[]`), or `delete`'s id is not in the store |
+| 2 | bad input: usage error, unreadable input file, empty query, no valid items in the file |
+| 3 | store, model or pipeline failure (no traceback; `-v` logs it) |
+
+**Parsing without Claude.** With no `ANTHROPIC_API_KEY`, or when the API call or its JSON fails, `QueryParser` uses a rule-based parser. It turns type words (anime, show, movie/film, book/novel, manga, paper, game), watch-status phrases ("haven't seen", "plan to watch", "currently reading", "I've watched", "dropped", "on hold"), ratings ("rated above 8", "highly rated" = 8+), years (decades, before/after/since/from/in YYYY, ranges) and lengths ("under 26 episodes", "over 30 volumes", bare "short" = `LENGTH_ORIGIN`) into filters, and keeps the rest as the semantic query. A query with none of these passes through unchanged. Only real store columns and the eight operators reach the SQL; other filters are dropped with a warning.
+
+**Explanations.** The explainer keeps at most 4 Claude reasons, and only those that cite something the item has (title, type, year, rating, genre, tag, entity, watch status). It drops a reason that names a tag the item lacks or quotes a phrase that is not one of its fields, and logs a warning. With no surviving reason it uses the template, whose `matched_tags` are the item tags and genres the query mentions.
 
 ## Configuration
 
 `Settings` (`middleware/src/cre/core/config.py`) takes each key from the environment, then from `.env` in the **current working directory** (not the repo root and not `~/.image-toolkit`), then its default. The root [`.env.example`](../../.env.example) lists every key with its default and a one-line note; `middleware/test/cre/test_env_example.py` fails when a field is added, renamed or re-defaulted without it. `.env` is git-ignored.
 
-- The Qt worker builds `Settings(sqlite_path=…)` itself, so `SQLITE_PATH` never applies there. The other keys come from `.env` in the directory the app was launched from. The listings workers call `Embedder()` with the built-in model and ignore `EMBED_MODEL`.
+- The Qt worker builds `Settings(sqlite_path=…)` itself, so `SQLITE_PATH` never applies there. The other keys come from `.env` in the directory the app was launched from. The listings workers call `Embedder()` with the built-in model and lengths and ignore `EMBED_MODEL`, `EMBED_MAX_LENGTH` and `SPARSE_MAX_LENGTH`.
 - `ANTHROPIC_API_KEY` stays empty in the example. The Qt worker makes no Claude calls; without a key the CLI parser and explainer use their deterministic fallbacks.
+- `RERANK_TOP_N` was removed: the pipeline always passed its own keep-count, so it never applied. It is ignored if still set.
+
+| Setting | Env | Default | Effect |
+|---|---|---|---|
+| `anthropic_api_key` | `ANTHROPIC_API_KEY` | empty | Claude parsing and explanations; empty = rule-based parser and template reasons |
+| `sqlite_path` | `SQLITE_PATH` | `data/rec_engine.db` | CLI store |
+| `embed_model` | `EMBED_MODEL` | `BAAI/bge-m3` | dense + sparse embedder |
+| `embed_max_length` | `EMBED_MAX_LENGTH` | 512 | token limit for dense texts and queries |
+| `sparse_max_length` | `SPARSE_MAX_LENGTH` | 256 | token limit for item sparse texts (title, genres, tags, entities) |
+| `default_top_k` | `DEFAULT_TOP_K` | 10 | results per query without `--top-k` |
+| `batch_size` | `BATCH_SIZE` | 32 | `ingest`/`sync` embedding batch without `--batch-size` |
+| `upsert_batch_size` | `UPSERT_BATCH_SIZE` | 64 | rows per SQLite upsert transaction |
+| `lambda_recency` | `LAMBDA_RECENCY` | 0.05 | recency decay `exp(-λ × age)` |
+| `length_origin` | `LENGTH_ORIGIN` | 12 | episodes a bare "short" means (rule-based parser) |
+| `length_scale` | `LENGTH_SCALE` | 24 | width of the Gaussian length decay |
+| `fusion_method` | `FUSION_METHOD` | `rrf` | `rrf` or `dbsf` (max-normalised sum) |
+| `rrf_k` | `RRF_K` | 60 | RRF leg score `weight / (k + rank)`; lower favours top ranks |
+| `dense_weight` | `DENSE_WEIGHT` | 1.0 | dense leg weight (RRF and DBSF) |
+| `sparse_weight` | `SPARSE_WEIGHT` | 1.0 | sparse leg weight; 0 = dense-only order |
+| `candidate_cap` | `CANDIDATE_CAP` | 200 | most candidates retrieved |
+| `fetch_multiplier` | `FETCH_MULTIPLIER` | 2 | retrieve `top_k ×` this |
+| `rerank_fetch_multiplier` | `RERANK_FETCH_MULTIPLIER` | 4 | same, with `--rerank` |
+| `pool_multiplier` | `POOL_MULTIPLIER` | 2 | reranker keeps and scorer sees `top_k ×` this |
+| `rerank_model` | `RERANK_MODEL` | `BAAI/bge-reranker-v2-m3` | cross-encoder for `--rerank` |
+| `rerank_max_chars` | `RERANK_MAX_CHARS` | 512 | item-text characters the reranker reads |
+| `claude_model` | `CLAUDE_MODEL` | `claude-sonnet-4-6` | parser and explainer model |
+| `llm_max_tokens` | `LLM_MAX_TOKENS` | 512 | Claude reply token limit |
+| `query_cache_size` | `QUERY_CACHE_SIZE` | 256 | parsed-query LRU entries |
+| `explain_snippet_chars` | `EXPLAIN_SNIPPET_CHARS` | 300 | review characters sent to the explainer |
+| `history_min_rating` | `HISTORY_MIN_RATING` | 7.0 | watched items rated at least this feed the history profile |
+| `history_boost_weight` | `HISTORY_BOOST_WEIGHT` | 0.15 | boost `1 + w × overlap` |
+| `history_limit` | `HISTORY_LIMIT` | 500 | most history items read for the profile |
+
+`middleware/scripts/cre_sweep.py` grid-searches `LAMBDA_RECENCY`, `FUSION_METHOD`, `RRF_K` and the leg weights against `middleware/test/cre/golden_queries.json` (needs an ingested store).
 
 ## Caching and Storage
 
-**Query cache.** `QueryCache` (`core/cache.py`) is an in-process, thread-safe LRU of parsed queries: 256 entries, key = query lowercased with whitespace collapsed, no TTL, never written to disk. Each `QueryParser` owns one, so each `RecommendationPipeline` does, and every CLI run starts empty. Entries leave on LRU eviction, `QueryCache.clear()`, a new parser, or process exit. Fallback parses (no key, API error, bad JSON) are cached too, so a transient Claude failure sticks for that query until then. The Qt worker builds its `ParsedQuery` directly and never touches the cache.
+**Query cache.** `QueryCache` (`core/cache.py`) is an in-process, thread-safe LRU of parsed queries: `QUERY_CACHE_SIZE` (256) entries, key = query lowercased with whitespace collapsed, no TTL, never written to disk. Each `QueryParser` owns one, so each `RecommendationPipeline` does, and every CLI run starts empty. Entries leave on LRU eviction, `QueryCache.clear()`, a new parser, or process exit. Rule-based fallback parses (no key, API error, bad JSON) are cached too, so a transient Claude failure sticks for that query until then. The Qt worker builds its `ParsedQuery` directly and never touches the cache.
 
 **Stores.** Vectors are JSON text columns (1024-float dense, sparse indices and values).
 
@@ -99,13 +151,13 @@ Known gaps (CLI roadmap §1–§2): rows carry no item `id`; an empty result pri
 
 ## Candidate Cap
 
-`RecommendationPipeline.run` (`search/pipeline.py`) sizes each stage from `top_k`. The multipliers and the cap are hard-coded; core roadmap §1 moves them into `Settings`.
+`RecommendationPipeline.run` (`search/pipeline.py`) sizes each stage from `top_k` and the Settings above (defaults shown).
 
 | Stage | Candidates |
 |---|---|
-| Retrieve | `min(4 × top_k, 200)` with `--rerank`, else `min(2 × top_k, 200)` |
-| Rerank (optional) | keeps `2 × top_k` |
-| Score | the first `2 × top_k` |
+| Retrieve | `min(top_k × RERANK_FETCH_MULTIPLIER (4), CANDIDATE_CAP (200))` with `--rerank`, else `min(top_k × FETCH_MULTIPLIER (2), CANDIDATE_CAP)` |
+| Rerank (optional) | keeps `top_k × POOL_MULTIPLIER (2)` |
+| Score | the first `top_k × POOL_MULTIPLIER` |
 | Output | `top_k` |
 
 `RecommendationWorker` retrieves `2 × top_k` (100 at its `top_k=50`) with no cap.
@@ -120,7 +172,7 @@ The cap bounds what the reranker and scorer see. It does not bound retrieval: `H
 
 About 70 % of that is loading and decoding vectors, and the cap makes no measurable difference. Hence the ~10k-item target. The BGE-M3 query embedding and the reranker come on top. Only SQL filters shrink the scan.
 
-Trade-off: the scorer's rating, recency, length and history multipliers can only reorder the `2 × top_k` pool that fusion picked, so an item RRF ranks just below the pool cannot be rescued. With `--rerank` the `4 × top_k` pool gives the cross-encoder more recall to work with, at one cross-encoder pass per candidate; the 200 cap bounds that cost for large `top_k`, at the price of recall beyond rank 200.
+Trade-off: the scorer's rating, recency, length and history multipliers can only reorder the `top_k × POOL_MULTIPLIER` pool that fusion picked, so an item RRF ranks just below the pool cannot be rescued. With `--rerank` the `RERANK_FETCH_MULTIPLIER × top_k` pool gives the cross-encoder more recall to work with, at one cross-encoder pass per candidate; `CANDIDATE_CAP` bounds that cost for large `top_k`, at the price of recall beyond it.
 
 ## Contract & Routing
 
@@ -139,7 +191,8 @@ Trade-off: the scorer's rating, recency, length and history multipliers can only
 ```bash
 source .venv/bin/activate
 pytest middleware/test/services/test_cre_service.py -v
-pytest middleware/test/cre -q
+pytest middleware/test/cre -q --cov=middleware/src/cre --cov-fail-under=84
+PYTHONPATH=. mypy middleware/src/cre/core middleware/src/cre/search/scorer.py --ignore-missing-imports
 QT_QPA_PLATFORM=offscreen pytest gui/test/database/test_recommendation_worker.py -q
 lint-imports
 python middleware/validation/check_docs_freshness.py
