@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import shiboken6
 from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtWidgets import QDialog, QMessageBox
 
@@ -223,11 +224,17 @@ class SamplerWorkerController(TabBoundController):
         self._drain_retired_workers()
 
     def _drain_retired_workers(self) -> None:
-        retired = list(getattr(self.tab, "_retired_workers", ()) or ())
+        tab = self.tab
+        # A queued drain can fire while the tab is being torn down.
+        if isinstance(tab, QObject) and not shiboken6.isValid(tab):
+            return
+        retired = list(getattr(tab, "_retired_workers", ()) or ())
         if not retired:
             return
         alive = []
         for worker in retired:
+            if not shiboken6.isValid(worker):
+                continue
             try:
                 running = bool(worker.isRunning())
             except RuntimeError:
@@ -237,12 +244,16 @@ class SamplerWorkerController(TabBoundController):
         self.tab._retired_workers = alive
         if not alive:
             return
-        app = QCoreApplication.instance()
-        if app is None:
+        # The context posts the callback to the GUI thread, even when this slot ran
+        # inside the worker's run(). Prefer the tab: Qt drops the timer if the tab is
+        # destroyed first, so the drain never touches a deleted widget.
+        context = self.tab if isinstance(self.tab, QObject) else QCoreApplication.instance()
+        if context is None or not shiboken6.isValid(context):
             return
-        # context=app posts the callback to the GUI thread, even when this
-        # slot ran directly inside the worker's run().
-        QTimer.singleShot(50, app, self._drain_retired_workers)
+        # A closure, not the bound method: PySide inspects a slot's __self__, and
+        # TabBoundController forwards unknown attributes to the tab.
+        drain = self._drain_retired_workers
+        QTimer.singleShot(50, context, lambda: drain())
 
     @Slot(object)
     def _on_error(self, err):
