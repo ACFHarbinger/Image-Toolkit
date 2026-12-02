@@ -1,9 +1,12 @@
 """Pinned weight files for the GIF upscale backends (#1127, #1133).
 
 Every entry is fetched through ``policy.ensure_weight``, which checks the SHA-256.
-Hashes were computed once from the upstream release assets (Anime4K: the v4.0.1
-tag's GLSL files); the Hugging Face mirror of anime-6B has the same bytes. A backend without an entry here has no
-download path and stays greyed out until its file is cached by hand.
+Hashes were computed once from the upstream release assets; the Hugging Face mirror
+of anime-6B has the same bytes. Anime4K pins the v4.0.1 tag's GLSL files. Real-CUGAN
+is officially on Google Drive and Baidu only, so it is pinned to one commit of a
+GitHub mirror whose files match the JacksonYan/Real-CUGAN Hugging Face LFS hashes
+(#1134). A backend without an entry here has no download path and stays greyed out
+until its file is cached by hand.
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ logger = logging.getLogger(__name__)
 _RELEASES = "https://github.com/xinntao/Real-ESRGAN/releases/download"
 # Anime4K v4.0.1 tag. The GLSL shaders are the weights: neural/anime4k_cnn.py parses them.
 _ANIME4K = "https://raw.githubusercontent.com/bloc97/Anime4K/4029bf701ecaa15f163cdc49cffe5501c1acf410/glsl"
+# Pinned commit of a GitHub copy of the official files; the Hugging Face mirror's CDN now refuses downloads.
+_CUGAN = "https://raw.githubusercontent.com/wuzerun-888/Real-CUGAN/a5814b68a484b140d127ff2d400479a292f27859/weights_v3"
 
 
 @dataclass(frozen=True)
@@ -118,6 +123,70 @@ WEIGHTS: dict[str, WeightFile] = {
             f"{_ANIME4K}/Upscale/Anime4K_Upscale_CNN_x2_L.glsl",
             "db1fedf7be82f6fd9034e6bf39b64daf2b7576988bb584ec38f24f5236b1cd97",
             73443,
+            "up2x-latest-conservative.pth",
+            f"{_CUGAN}/up2x-latest-conservative.pth",
+            "6cfe3b23687915d08ba96010f25198d9cfe8a683aa4131f1acf7eaa58ee1de93",
+            5147249,
+        ),
+        WeightFile(
+            "up2x-latest-denoise1x.pth",
+            f"{_CUGAN}/up2x-latest-denoise1x.pth",
+            "2e783c39da6a6394fbc250fdd069c55eaedc43971c4f2405322f18949ce38573",
+            5147249,
+        ),
+        WeightFile(
+            "up2x-latest-denoise2x.pth",
+            f"{_CUGAN}/up2x-latest-denoise2x.pth",
+            "8188b3faef4258cf748c59360cbc8086ebedf4a63eb9d5d6637d45f819d32496",
+            5147249,
+        ),
+        WeightFile(
+            "up2x-latest-denoise3x.pth",
+            f"{_CUGAN}/up2x-latest-denoise3x.pth",
+            "0a14739f3f5fcbd74ec3ce2806d13a47916c916b20afe4a39d95f6df4ca6abd8",
+            5147249,
+        ),
+        WeightFile(
+            "up2x-latest-no-denoise.pth",
+            f"{_CUGAN}/up2x-latest-no-denoise.pth",
+            "f491f9ecf6964ead9f3a36bf03e83527f32c6a341b683f7378ac6c1e2a5f0d16",
+            5147249,
+        ),
+        WeightFile(
+            "up3x-latest-conservative.pth",
+            f"{_CUGAN}/up3x-latest-conservative.pth",
+            "f6ea5fd20380413beb2701182483fd80c2e86f3b3f08053eb3df4975184aefe3",
+            5154161,
+        ),
+        WeightFile(
+            "up3x-latest-denoise3x.pth",
+            f"{_CUGAN}/up3x-latest-denoise3x.pth",
+            "39f1e6e90d50e5528a63f4ba1866bad23365a737cbea22a80769b2ec4c1c3285",
+            5154161,
+        ),
+        WeightFile(
+            "up3x-latest-no-denoise.pth",
+            f"{_CUGAN}/up3x-latest-no-denoise.pth",
+            "763f0a87e70d744673f1a41db5396d5f334d22de97fff68ffc40deb91404a584",
+            5154161,
+        ),
+        WeightFile(
+            "up4x-latest-conservative.pth",
+            f"{_CUGAN}/up4x-latest-conservative.pth",
+            "a8c8185def699b0883662a02df0ef2e6db3b0275170b6cc0d28089b64b273427",
+            5636403,
+        ),
+        WeightFile(
+            "up4x-latest-denoise3x.pth",
+            f"{_CUGAN}/up4x-latest-denoise3x.pth",
+            "42bd8fcdae37c12c5b25ed59625266bfa65780071a8d38192d83756cb85e98dd",
+            5636403,
+        ),
+        WeightFile(
+            "up4x-latest-no-denoise.pth",
+            f"{_CUGAN}/up4x-latest-no-denoise.pth",
+            "aaf3ef78a488cce5d3842154925eb70ff8423b8298e2cd189ec66eb7f6f66fae",
+            5636403,
         ),
     )
 }
