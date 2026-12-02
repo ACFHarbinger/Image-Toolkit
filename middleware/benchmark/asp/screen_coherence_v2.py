@@ -34,7 +34,7 @@ ASP_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _load_asp_backend() -> None:
-    src = ASP_ROOT / "backend" / "src"
+    src = ASP_ROOT / "src" / "stitching"
     if "asp_backend" in sys.modules or not src.is_dir():
         return
     spec = importlib.util.spec_from_file_location(
@@ -49,15 +49,15 @@ def _load_asp_backend() -> None:
     spec.loader.exec_module(mod)
 
 
-_itk = ASP_ROOT.parent.parent
+_itk = ASP_ROOT.parent
 if _itk.is_dir() and str(_itk) not in sys.path:
     sys.path.insert(0, str(_itk))
 _load_asp_backend()
 
-from asp_backend.alignment.canvas import _compute_canvas, _load_frames, _normalise_widths
-from asp_backend.core.pipeline._frame_utils import _sort_frames_by_index
-from asp_backend.rendering.compositing.composite import _composite_foreground
-from asp_backend.rendering.compositing.coherence_v2 import coherence_v2_enabled
+from asp_backend.alignment.canvas import _compute_canvas, _load_frames, _normalise_widths  # noqa: E402
+from asp_backend.core.pipeline._frame_utils import _sort_frames_by_index  # noqa: E402
+from asp_backend.rendering.compositing.coherence_v2 import coherence_v2_enabled  # noqa: E402
+from asp_backend.rendering.compositing.composite import _composite_foreground  # noqa: E402
 
 RED_SET = (
     "asp_test04",

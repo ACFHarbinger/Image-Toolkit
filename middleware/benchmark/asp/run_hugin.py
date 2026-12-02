@@ -48,7 +48,6 @@ def _install_asp_backend() -> None:
     module.install_asp_backend()
 
 
-_load_package("asp_backend", Path(__file__).resolve().parents[2] / "src" / "stitching")
 _install_asp_backend()
 
 from asp_backend.ingestion.frame_selection import smart_select_frames  # noqa: E402

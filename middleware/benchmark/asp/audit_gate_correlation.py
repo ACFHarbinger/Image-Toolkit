@@ -145,7 +145,7 @@ def recompute_strip_banding(
 
     spec = importlib.util.spec_from_file_location(
         "asp_safety_metrics",
-        ASP_ROOT / "backend" / "src" / "core" / "pipeline" / "safety_metrics.py",
+        ASP_ROOT / "src" / "stitching" / "core" / "pipeline" / "safety_metrics.py",
     )
     if spec is None or spec.loader is None:
         return None, None, "no_safety_metrics"
@@ -246,7 +246,7 @@ def audit(
 
     results = []
     for k in METRIC_KEYS:
-        pairs = [(a, b) for a, b in zip(metric_delta[k], human_delta) if not math.isnan(a)]
+        pairs = [(a, b) for a, b in zip(metric_delta[k], human_delta, strict=False) if not math.isnan(a)]
         if len(pairs) < 5:
             print(f"{k:20s} n={len(pairs)}  (insufficient pairs; skipped)")
             continue
@@ -257,7 +257,7 @@ def audit(
     sb_pairs = [
         (delta, hd, fb)
         for delta, hd, fb in zip(
-            metric_delta["strip_banding_score"], human_delta, used_fallback
+            metric_delta["strip_banding_score"], human_delta, used_fallback, strict=False
         )
         if not math.isnan(delta)
     ]

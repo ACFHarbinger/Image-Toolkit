@@ -54,10 +54,8 @@ import psutil  # noqa: E402
 import torch  # noqa: E402
 
 # Same NVIDIA GPU as PyTorch CUDA. Must be off before BaSiC/BiRefNet (#49).
-try:
+with contextlib.suppress(Exception):
     cv2.ocl.setUseOpenCL(False)
-except Exception:
-    pass
 
 
 def _load_benchmark_aliases() -> None:
@@ -82,8 +80,6 @@ def _load_benchmark_aliases() -> None:
     module.load_benchmark_aliases()
 
 
-_load_package("asp_backend", Path(__file__).resolve().parents[2] / "src" / "stitching")
-_load_package("asp_backend_benchmark", Path(__file__).resolve().parent)
 _load_benchmark_aliases()
 
 from asp_backend.alignment.bundle_adjust import _bundle_adjust_affine  # noqa: E402
@@ -98,22 +94,27 @@ from asp_backend.alignment.ecc import _ecc_refine  # noqa: E402
 from asp_backend.alignment.matching import _pairwise_match  # noqa: E402
 from asp_backend.core.pipeline import AnimeStitchPipeline  # noqa: E402
 from asp_backend.core.pipeline._probes import _USE_SAM2  # noqa: E402
-from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
-    ghosting_score_v2 as _ghosting_score_v2,
-    seam_coherence as _seam_coherence,
-    seam_visibility_score as _seam_visibility_score,
-    strip_banding_score as _strip_banding_score,
-)
 from asp_backend.core.pipeline.bench_adapter import (  # noqa: E402
     apply_ungated_gate_env,
     bench_legacy_enabled,
     run_canonical_asp,
 )
+from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
+    ghosting_score_v2 as _ghosting_score_v2,
+)
+from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
+    seam_coherence as _seam_coherence,
+)
+from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
+    seam_visibility_score as _seam_visibility_score,
+)
+from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
+    strip_banding_score as _strip_banding_score,
+)
 from asp_backend.core.pipeline.safety_policy import (  # noqa: E402
     default_benchmark_policy,
 )
 from asp_backend.core.validation import _validate_affines  # noqa: E402
-from asp_backend_benchmark.fair_gt import fair_gt_score  # noqa: E402
 from asp_backend.ingestion.frame_selection import (  # noqa: E402
     detect_animation_phases,
     phase_spans,
@@ -126,6 +127,7 @@ from asp_backend.ingestion.masking import (  # noqa: E402
 )
 from asp_backend.rendering.compositing import _composite_foreground  # noqa: E402
 from asp_backend.rendering.rendering import _render_median  # noqa: E402
+from asp_backend_benchmark.fair_gt import fair_gt_score  # noqa: E402
 
 # §2.6 (2026-07-27): repeated benchmark runs have frozen the host hard enough
 # to force a restart, and the user independently observed the benchmark
