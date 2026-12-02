@@ -4,7 +4,7 @@ import { AlertTriangle, FlaskConical, ShieldCheck } from "lucide-react";
 import DiffLoupe, { type DiffLoupeProps } from "./DiffLoupe";
 import HoldTimelineSlider, { type HoldTimelineSliderProps } from "./HoldTimelineSlider";
 import LayerStack3D, { type LayerStack3DProps } from "./LayerStack3D";
-import { renderJournalMarkdown, type CalloutIcon, type JournalSlot } from "./markdown";
+import { renderJournalMarkdown, type CalloutIcon, type JournalSlot, type RenderedArticle } from "./markdown";
 import type { WidgetName } from "./widgets";
 
 // Props reach here only after validateWidgetProps accepted them, so the casts hold.
@@ -48,7 +48,14 @@ function SlotContent({ slot }: { slot: JournalSlot }) {
  * Callers key this by article so slot targets never outlive their HTML.
  */
 export default function ArticleBody({ source }: { source: string }) {
-  const rendered = useMemo(() => renderJournalMarkdown(source), [source]);
+  // A renderer bug should cost one article body, not crash the whole route.
+  const rendered = useMemo((): RenderedArticle & { error?: string } => {
+    try {
+      return renderJournalMarkdown(source);
+    } catch (err) {
+      return { html: "", slots: [], error: err instanceof Error ? err.message : String(err) };
+    }
+  }, [source]);
   const ref = useRef<HTMLDivElement>(null);
   const [targets, setTargets] = useState<HTMLElement[]>([]);
 
@@ -56,6 +63,14 @@ export default function ArticleBody({ source }: { source: string }) {
     const root = ref.current;
     setTargets(root ? Array.from(root.querySelectorAll<HTMLElement>("[data-journal-slot]")) : []);
   }, [rendered]);
+
+  if (rendered.error) {
+    return (
+      <div className="journal-widget-error" role="alert">
+        <strong>Article error:</strong> failed to render ({rendered.error})
+      </div>
+    );
+  }
 
   return (
     <>

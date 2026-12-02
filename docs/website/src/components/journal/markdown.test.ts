@@ -17,6 +17,9 @@ describe("widget directive", () => {
 
   it.each([
     ["unknown name", '{"name": "Nope"}', 'unknown widget "Nope"'],
+    ["prototype name constructor", '{"name": "constructor"}', 'unknown widget "constructor"'],
+    ["prototype name __proto__", '{"name": "__proto__"}', 'unknown widget "__proto__"'],
+    ["prototype name toString", '{"name": "toString"}', 'unknown widget "toString"'],
     ["invalid JSON", "{name: DiffLoupe}", "invalid JSON"],
     ["non-object", '["DiffLoupe"]', "expected an object"],
     ["extra key", '{"name": "DiffLoupe", "prop": {}}', 'unknown key "prop"'],

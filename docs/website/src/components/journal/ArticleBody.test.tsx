@@ -1,8 +1,31 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import ArticleBody from "./ArticleBody";
+
+// Test hooks: a DiffLoupe titled "boom" throws while rendering, and the source
+// "RENDERER_BUG" makes the markdown renderer itself throw.
+vi.mock("./DiffLoupe", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./DiffLoupe")>();
+  return {
+    ...actual,
+    default: (props: import("./DiffLoupe").DiffLoupeProps) => {
+      if (props.title === "boom") throw new Error("loupe exploded");
+      return <actual.default {...props} />;
+    },
+  };
+});
+vi.mock("./markdown", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./markdown")>();
+  return {
+    ...actual,
+    renderJournalMarkdown: (source: string) => {
+      if (source === "RENDERER_BUG") throw new Error("renderer bug");
+      return actual.renderJournalMarkdown(source);
+    },
+  };
+});
 
 let root: Root | null = null;
 let host: HTMLElement;
@@ -61,4 +84,34 @@ it("shows an error box instead of mounting an unknown widget", () => {
 it("mounts callout icons", () => {
   const el = render("```callout note icon=shield Title:\nBody\n```\n");
   expect(el.querySelector(".article-callout.note .callout-icon svg")).not.toBeNull();
+});
+
+it("contains a widget that throws while rendering in an error box", () => {
+  // React reports errors caught by a boundary through console.error.
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const el = render(
+      "Before\n\n```widget\n" +
+        JSON.stringify({ name: "DiffLoupe", props: { title: "boom" } }) +
+        "\n```\n\n```widget\n" +
+        JSON.stringify({ name: "LayerStack3D" }) +
+        "\n```\n\nAfter\n",
+    );
+    const box = el.querySelector('[data-widget="DiffLoupe"] .journal-widget-error');
+    expect(box?.textContent).toContain("DiffLoupe failed to render (loupe exploded)");
+    expect(el.querySelectorAll(".layer-plane")).toHaveLength(4);
+    expect(el.textContent).toContain("After");
+  } finally {
+    quiet.mockRestore();
+  }
+});
+
+it("shows an error box when a prototype key is used as a widget name", () => {
+  const el = render('```widget\n{"name": "constructor"}\n```\n');
+  expect(el.querySelector(".journal-widget-error")?.textContent).toContain('unknown widget "constructor"');
+});
+
+it("shows an error box instead of crashing when the renderer throws", () => {
+  const el = render("RENDERER_BUG");
+  expect(el.querySelector(".journal-widget-error")?.textContent).toContain("failed to render (renderer bug)");
 });

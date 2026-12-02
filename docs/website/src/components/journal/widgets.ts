@@ -119,7 +119,8 @@ const ALIASES: Record<string, WidgetName> = { TimelineScrubber: "HoldTimelineSli
 
 export function resolveWidgetName(name: string): WidgetName | null {
   if (Object.hasOwn(WIDGET_SPECS, name)) return name as WidgetName;
-  return ALIASES[name] ?? null;
+  // hasOwn: a bare lookup resolves "constructor" or "__proto__" to Object.prototype members.
+  return Object.hasOwn(ALIASES, name) ? ALIASES[name] : null;
 }
 
 export function widgetNames(): string[] {
