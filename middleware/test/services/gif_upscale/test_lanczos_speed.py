@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 import numpy as np
+import pytest
 from middleware.src.services.media.gif_upscale.classical import _resize
 from middleware.src.services.media.gif_upscale.registry import get_algorithm
 
@@ -56,6 +57,7 @@ def _visible_max_abs(actual: np.ndarray, reference: np.ndarray) -> float:
     return float(np.max(np.abs(actual[visible] - reference[visible])))
 
 
+@pytest.mark.perf
 def test_lanczos3_dering_one_frame_finishes_under_eight_seconds() -> None:
     frame = np.zeros((270, 480, 4), dtype=np.float32)
     frame[..., 3] = 1.0

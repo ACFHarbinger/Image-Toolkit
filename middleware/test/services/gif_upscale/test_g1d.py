@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import struct
+
 import numpy as np
 import pytest
+from middleware.src.services.media.gif_upscale import encode, pipeline
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
+from middleware.src.services.media.gif_upscale.encode import _encode_lzw_subblocks
+from middleware.src.services.media.gif_upscale.io import decode_gif
+from middleware.src.services.media.gif_upscale.parallel_decode import scan_gif
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
+from middleware.src.services.media.subtabs import resample
 from PIL import Image
 
 IDS = ("area", "linear-light", "ssim-downscale")
@@ -140,3 +147,109 @@ def test_downscale_does_not_call_pillow(monkeypatch) -> None:
     assert len(out) == 2
     assert out[0].shape == (2, 3, 4)
     assert np.allclose(out[1][..., 0], 0.25, atol=1e-5)
+
+
+_PALETTE = np.zeros((256, 3), np.uint8)
+_PALETTE[1:5] = ((230, 40, 40), (40, 200, 60), (30, 60, 220), (245, 245, 245))
+
+
+def _write_gif(path, width: int, height: int, frames: list, loop: int) -> None:
+    """frames: (left, top, index_array, delay_cs). Disposal 1, palette index 0 transparent."""
+    out = bytearray(b"GIF89a" + struct.pack("<HH", width, height) + bytes([0xF7, 0, 0]) + _PALETTE.tobytes())
+    out += b"\x21\xff\x0bNETSCAPE2.0\x03\x01" + struct.pack("<H", loop) + b"\x00"
+    for left, top, index, delay in frames:
+        out += b"\x21\xf9\x04\x05" + struct.pack("<H", delay) + b"\x00\x00"
+        out += b"\x2c" + struct.pack("<HHHH", left, top, index.shape[1], index.shape[0]) + b"\x00\x08"
+        out += _encode_lzw_subblocks(np.ascontiguousarray(index, np.uint8)) + b"\x00"
+    out += b"\x3b"
+    path.write_bytes(bytes(out))
+
+
+def _sprite_frames() -> list:
+    """21x15 with a transparent left band, then two partial frames, one with see-through holes."""
+    base = np.full((15, 21), 4, np.uint8)
+    base[:, :4] = 0
+    base[0, :] = 0
+    base[5:12, 8:15] = 1
+    patch = np.full((5, 7), 2, np.uint8)
+    patch[1:4, 2:5] = 0  # holes: frame 0 shows through under disposal 1
+    corner = np.full((7, 9), 3, np.uint8)
+    return [(0, 0, base, 4), (5, 4, patch, 12), (12, 8, corner, 7)]
+
+
+def _route(monkeypatch, stream: bool) -> list[str]:
+    """Force the streaming writer when asked, and record that it really ran."""
+    if stream:
+        monkeypatch.setattr(encode, "STREAM_RGBA_BYTES", 1)
+    calls: list[str] = []
+    real = pipeline._resample_gif_stream
+
+    def spy(input_path, *args, **kwargs):
+        calls.append(input_path)
+        return real(input_path, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "_resample_gif_stream", spy)
+    return calls
+
+
+def _resample_gif(tmp_path, source, algorithm_id: str, factor: float) -> tuple[dict, object]:
+    output = tmp_path / f"{source.stem}-{algorithm_id}-{factor}.gif"
+    result = resample(
+        {
+            "input_path": str(source),
+            "output_path": str(output),
+            "mode": "factor",
+            "factor": factor,
+            "algorithm": algorithm_id,
+            "workers": 1,
+            "quality": "balanced",
+            "palette_mode": "mediancut",
+        }
+    )
+    return result, output
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["in-memory", "stream"])
+@pytest.mark.parametrize("algorithm_id", IDS)
+def test_gif_cases_through_the_pipeline(tmp_path, monkeypatch, algorithm_id: str, stream: bool) -> None:
+    """Transparency, partial frames under disposal 1, variable durations, loop, odd size, 1 frame."""
+    streamed = _route(monkeypatch, stream)
+    animated, single = tmp_path / "animated.gif", tmp_path / "single.gif"
+    frames = _sprite_frames()
+    _write_gif(animated, 21, 15, frames, loop=3)
+    _write_gif(single, 21, 15, frames[:1], loop=0)
+    _info, records = scan_gif(str(animated))
+    assert [(r.width, r.height) for r in records] == [(21, 15), (7, 5), (9, 7)]
+    for source, durations, loop in ((animated, [40, 120, 70], 3), (single, [40], 0)):
+        result, output = _resample_gif(tmp_path, source, algorithm_id, 0.5)
+        assert result["success"] is True, result["message"]
+        assert bool(streamed) == stream
+        streamed.clear()
+        assert (result["width"], result["height"]) == (10, 8)
+        assert result["path"]["kernel"] == algorithm_id  # no silent Lanczos
+        original, written = decode_gif(str(source)), decode_gif(str(output))
+        assert written.durations == durations
+        assert written.loop == loop
+        expected = get_algorithm(algorithm_id).upscale(
+            [frame.astype(np.float32) / 255.0 for frame in original.frames], 0.5, {"size": (10, 8)}
+        )
+        for index, (want, got) in enumerate(zip(expected, written.frames, strict=True)):
+            assert got.shape == (8, 10, 4)
+            solid, clear = want[..., 3] >= 0.51, want[..., 3] <= 0.49
+            assert clear[:, 0].all() and solid.any(), "the fixture lost its transparent band"
+            assert np.all(got[..., 3][solid] == 255), f"frame {index}: visible pixel became transparent"
+            assert np.all(got[..., 3][clear] == 0), f"frame {index}: transparent pixel became visible"
+            error = np.abs(got[..., :3][solid] / 255.0 - want[..., :3][solid])
+            assert float(error.mean()) <= 8 / 255 and float(error.max()) <= 48 / 255, (index, error.max() * 255)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["in-memory", "stream"])
+@pytest.mark.parametrize("algorithm_id", IDS)
+def test_gif_upscale_request_is_refused_without_output(tmp_path, monkeypatch, algorithm_id: str, stream: bool) -> None:
+    streamed = _route(monkeypatch, stream)
+    source = tmp_path / "animated.gif"
+    _write_gif(source, 21, 15, _sprite_frames(), loop=3)
+    result, output = _resample_gif(tmp_path, source, algorithm_id, 2)
+    assert bool(streamed) == stream
+    assert result == {"success": False, "message": f"{algorithm_id} does not upscale."}
+    assert not output.exists()
