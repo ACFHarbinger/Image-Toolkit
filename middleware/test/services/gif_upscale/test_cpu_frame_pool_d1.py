@@ -198,3 +198,37 @@ def test_encode_pool_children_run_one_native_thread() -> None:
         _assert_one_thread(pool._mp.apply_async(threads.native_thread_report).get(timeout=120))
     finally:
         pool.abort()
+
+
+def _cpu_cases() -> list[tuple[str, float]]:
+    from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
+
+    cases = []
+    for row in list_algorithms():
+        registered = get_algorithm(row["id"])
+        spec = registered.spec
+        if spec.needs_gpu or "gif" not in spec.containers or not spec.available()[0]:
+            continue
+        factors = [float(min(spec.supports_scale)) if spec.supports_scale else 2.0]
+        if ".downscale." in registered.upscale.__module__:
+            factors = []  # these refuse to upscale
+        if spec.supports_downscale:
+            factors.append(0.5)
+        cases.extend((spec.id, factor) for factor in factors)
+    return cases
+
+
+@pytest.mark.parametrize(("algorithm", "factor"), _cpu_cases())
+def test_every_cpu_algorithm_gives_the_same_bytes_on_frame_threads(
+    tmp_path: Path, algorithm: str, factor: float
+) -> None:
+    source = tmp_path / "clip.gif"
+    _clip(source, frames=4, size=(48, 36))
+    outputs = []
+    for workers in (1, 2):
+        output = tmp_path / f"workers-{workers}.gif"
+        params = {"algorithm": algorithm, "mode": "factor", "factor": factor, "workers": workers}
+        result = pipeline.resample_gif(str(source), str(output), params)
+        assert result["success"] is True, result["message"]
+        outputs.append(output.read_bytes())
+    assert outputs[0] == outputs[1]
