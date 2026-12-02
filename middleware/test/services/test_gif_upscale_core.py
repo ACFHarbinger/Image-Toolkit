@@ -116,6 +116,70 @@ def test_shared_palette_does_not_shimmer_identical_frames(tmp_path) -> None:
     assert output.stat().st_size < 64 * 8 * 4 * 2
 
 
+def _smoothed_max_step(rgb: np.ndarray, margin: int = 16) -> float:
+    """Largest jump after an 8x8 box blur (one Bayer period). Bands survive the blur; dither does not."""
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    pixels = rgb.astype(np.float64)
+    smooth = np.stack([sliding_window_view(pixels[..., c], (8, 8)).mean(axis=(-2, -1)) for c in range(3)], -1)
+    smooth = smooth[:, margin:-margin]  # dither clips at 0 and 255
+    return float(max(np.abs(np.diff(smooth, axis=1)).max(), np.abs(np.diff(smooth, axis=0)).max()))
+
+
+def test_gradient_with_more_colors_than_a_palette_does_not_band(tmp_path) -> None:
+    """A tinted grey ramp needs more than 256 colors, so the palette cannot hold it."""
+    from middleware.src.services.media.gif_upscale.encode import encode_gif
+
+    height, width = 64, 512
+    ramp = np.linspace(0, 255, width)[None, :] * np.ones((height, 1))
+    tint = np.linspace(-16, 16, height)[:, None] * np.ones((1, width))
+    source = np.clip(np.rint(np.stack([ramp + tint, ramp, ramp - tint], -1)), 0, 255).astype(np.uint8)
+    assert len(np.unique(source.reshape(-1, 3), axis=0)) > 256
+    rgba = np.dstack([source, np.full((height, width), 255, np.uint8)])
+    ours_path = tmp_path / "ours.gif"
+    encode_gif(str(ours_path), [rgba, rgba], [40, 40], 0)
+    ours = _smoothed_max_step(decode_gif(str(ours_path)).frames[0][..., :3])
+    pillow_path = tmp_path / "pillow.gif"
+    image = Image.fromarray(source, "RGB")
+    image.save(pillow_path, save_all=True, append_images=[image.copy()], duration=40, loop=0)
+    with Image.open(pillow_path) as gif:
+        pillow = _smoothed_max_step(np.asarray(gif.convert("RGB")))
+    banded = _smoothed_max_step(np.asarray(image.quantize(colors=128).convert("RGB")))
+    smooth = _smoothed_max_step(source)
+    # Measured on Pillow 13: source 0.56, ours 1.17, Pillow's own GIF save 1.25, 128 flat colors 2.0.
+    threshold = smooth + 1.0
+    assert banded > threshold, "the metric must catch visible bands"
+    assert ours <= threshold
+    assert ours <= pillow
+
+
+def test_animation_writer_is_the_gif_container(tmp_path) -> None:
+    from middleware.src.services.media.gif_upscale.base import AlgorithmError
+    from middleware.src.services.media.gif_upscale.encode import GifAnimationWriter, open_animation_writer
+
+    red = np.zeros((4, 6, 4), dtype=np.uint8)
+    red[..., 0] = 255
+    red[..., 3] = 255
+    blue = red.copy()
+    blue[..., 0] = 0
+    blue[..., 2] = 255
+    path = tmp_path / "writer.gif"
+    writer = open_animation_writer("GIF", str(path), 3, quality="exact")
+    assert isinstance(writer, GifAnimationWriter)
+    writer.add_frame(red, 40)
+    writer.add_frame(blue, 80)
+    assert writer.close() == "temporal"
+    clip = decode_gif(str(path))
+    assert clip.durations == [40, 80]
+    assert clip.loop == 3
+    assert tuple(clip.frames[0][0, 0, :3]) == (255, 0, 0)
+    assert tuple(clip.frames[1][0, 0, :3]) == (0, 0, 255)
+    with pytest.raises(AlgorithmError):
+        writer.add_frame(red, 40)
+    with pytest.raises(AlgorithmError, match="apng"):
+        open_animation_writer("apng", str(tmp_path / "x.png"), 0)
+
+
 def test_iterator_does_not_require_the_caller_to_keep_every_frame(tmp_path) -> None:
     source = tmp_path / "many.gif"
     frame = Image.new("RGB", (2, 2), (10, 20, 30))

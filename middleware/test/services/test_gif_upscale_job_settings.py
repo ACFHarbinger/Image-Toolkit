@@ -29,6 +29,7 @@ def test_every_key_is_registered_with_the_documented_default() -> None:
         js.VRAM_CAP_KEY: 0.0,
         js.DEVICES_KEY: [],
         js.PALETTE_MODE_KEY: "mediancut",
+        js.ENCODER_KEY: "temporal",
         js.DERING_STRENGTH_KEY: 1.0,
         js.NO_GPU_THRESHOLD_KEY: 120,
         js.NO_GPU_PROMPT_KEY: True,
@@ -45,6 +46,7 @@ def test_defaults_fill_an_empty_request() -> None:
         "quality": "balanced",
         "workers": 1,
         "palette_mode": "mediancut",
+        "encoder": "temporal",
         "dering_strength": 1.0,
     }
 
@@ -56,9 +58,11 @@ def test_settings_fill_the_keys_the_request_left_out() -> None:
         vram_cap_gb=6,
         devices=[1],
         palette_mode="libimagequant",
+        encoder="gifski",
         dering_strength=0.5,
     )
     out = js.with_job_settings({}, store)
+    assert out["encoder"] == "gifski"
     assert out["quality"] == "fast"
     assert out["workers"] == 4
     assert out["vram_cap_gb"] == 6.0
@@ -87,6 +91,7 @@ def test_the_input_is_not_mutated() -> None:
         ("workers", "x"),
         ("vram_cap_gb", -1),
         ("palette_mode", "kmeans"),
+        ("encoder", "ffmpeg"),
         ("dering_strength", 2),
         ("devices", ["a"]),
     ],
@@ -96,6 +101,7 @@ def test_an_invalid_stored_value_falls_back_to_the_default(key: str, bad: object
     assert out["quality"] == "balanced"
     assert out["workers"] == 1
     assert out["palette_mode"] == "mediancut"
+    assert out["encoder"] == "temporal"
     assert out["dering_strength"] == 1.0
     assert "allow_devices" not in out
     assert "vram_cap_gb" not in out
@@ -189,6 +195,20 @@ def _fake_gifski(monkeypatch) -> list[list[str]]:
     return calls
 
 
+def test_stored_encoder_reaches_encode_gif(tmp_path, monkeypatch) -> None:
+    """#1125: gifski was unreachable from the app because nothing filled ``encoder``."""
+    source = tmp_path / "clip.gif"
+    _clip(source)
+    _use_store(monkeypatch, Store(encoder="gifski"))
+    calls = _fake_gifski(monkeypatch)
+    result = resample_gif(str(source), str(tmp_path / "out.gif"), {"algorithm": "nearest", "factor": 2})
+    assert result["success"] is True, result["message"]
+    assert len(calls) == 1 and "--fps" in calls[0]
+    assert result["encoder"] == "gifski"
+    assert "palette=gifski" in result["message"]
+    assert result["timings"]["lzw"] > 0
+
+
 def test_gifski_fallback_keeps_the_palette_mode(tmp_path, monkeypatch) -> None:
     """Uneven delays send gifski back to the temporal writer, which must keep ``palette_mode``."""
     _fake_gifski(monkeypatch)
@@ -201,3 +221,17 @@ def test_gifski_fallback_keeps_the_palette_mode(tmp_path, monkeypatch) -> None:
     assert methods == ["libimagequant"]
     with pytest.raises(AlgorithmError):
         encode.encode_gif(str(tmp_path / "bad.gif"), frames, [40, 40], 0, palette_mode="kmeans")
+
+
+def test_streamed_clip_says_the_encoder_setting_was_not_used(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(encode, "STREAM_RGBA_BYTES", 1)
+    source = tmp_path / "clip.gif"
+    _clip(source)
+    _use_store(monkeypatch, Store(encoder="gifski"))
+    calls = _fake_gifski(monkeypatch)
+    result = resample_gif(str(source), str(tmp_path / "out.gif"), {"algorithm": "lanczos", "factor": 2})
+    assert result["success"] is True, result["message"]
+    assert calls == []
+    assert "note=encoder gifski not used: long clips stream through the temporal writer" in result["message"]
+    default = resample_gif(str(source), str(tmp_path / "plain.gif"), {"algorithm": "lanczos", "encoder": "temporal"})
+    assert "note=" not in default["message"]

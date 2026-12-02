@@ -15,6 +15,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -315,6 +316,61 @@ def _timed_gifski(
         return _encode_gifski(path, frames, durations, loop)
     finally:
         _add_seconds(timings, "lzw", started)
+
+
+class AnimationWriter(Protocol):
+    """One animated output container. GIF is the only one; APNG or WebP would be another class."""
+
+    def open(self, path: str, loop: int) -> None: ...
+
+    def add_frame(self, rgba: np.ndarray, duration_ms: int) -> None: ...
+
+    def close(self) -> str:
+        """Write the file and return the encoder that ran."""
+        ...
+
+
+class GifAnimationWriter:
+    """``encode_gif`` behind ``AnimationWriter``. It buffers: the shared palette needs every frame first."""
+
+    def __init__(self, **options: Any) -> None:
+        self._options = options
+        self._path: str | None = None
+        self._loop = 0
+        self._frames: list[np.ndarray] = []
+        self._durations: list[int] = []
+
+    def open(self, path: str, loop: int) -> None:
+        self._path = path
+        self._loop = int(loop)
+        self._frames = []
+        self._durations = []
+
+    def add_frame(self, rgba: np.ndarray, duration_ms: int) -> None:
+        if self._path is None:
+            raise AlgorithmError("Open the GIF writer before adding frames.")
+        self._frames.append(rgba)
+        self._durations.append(int(duration_ms))
+
+    def close(self) -> str:
+        if self._path is None:
+            raise AlgorithmError("The GIF writer was never opened.")
+        path, frames, durations = self._path, self._frames, self._durations
+        self._path, self._frames, self._durations = None, [], []
+        return encode_gif(path, frames, durations, self._loop, **self._options)
+
+
+_WRITERS: dict[str, Callable[..., AnimationWriter]] = {"gif": GifAnimationWriter}
+
+
+def open_animation_writer(container: str, path: str, loop: int, **options: Any) -> AnimationWriter:
+    """An opened writer for ``container``. ``options`` go to that container's encoder."""
+    factory = _WRITERS.get(str(container).strip().lower())
+    if factory is None:
+        raise AlgorithmError(f"Unknown animation container {container!r}; supported: {', '.join(_WRITERS)}.")
+    writer = factory(**options)
+    writer.open(path, loop)
+    return writer
 
 
 def _as_uint8(frame: np.ndarray) -> np.ndarray:

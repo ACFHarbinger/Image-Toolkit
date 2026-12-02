@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, ResampleCancelled
-from middleware.src.services.media.gif_upscale.encode import PALETTE_MODES, encode_gif
+from middleware.src.services.media.gif_upscale.encode import PALETTE_MODES, open_animation_writer
 from middleware.src.services.media.gif_upscale.io import GifClip, decode_gif, iter_gif_frames
 from middleware.src.services.media.gif_upscale.job_settings import with_job_settings
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
@@ -46,10 +46,9 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
         _tick(timings, "scale", started)
         _report(progress, "encode", 0, 1)
         try:
-            encoder = encode_gif(
+            writer = open_animation_writer(
+                "gif",
                 output_path,
-                scaled,
-                clip.durations,
                 clip.loop,
                 encoder=chosen_encoder,
                 dither=str(params.get("dither") or "ordered"),
@@ -58,6 +57,9 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
                 progress=progress,
                 timings=timings,
             )
+            for frame, duration in zip(scaled, clip.durations, strict=True):
+                writer.add_frame(frame, duration)
+            encoder = writer.close()
         except ResampleCancelled:
             Path(output_path).unlink(missing_ok=True)
             raise
@@ -278,6 +280,7 @@ def _resample_gif_stream(
         timings,
         _path_record(opts, algorithm_id, palette_mode),
         opts.get("_gpu_fallback"),
+        _notes(opts, params, streamed=True),
     )
 
 
@@ -492,6 +495,7 @@ def _resample_gif_stream_scheduled(
         timings,
         _path_record(opts, algorithm_id, palette_mode),
         opts.get("_gpu_fallback"),
+        _notes(opts, params, streamed=True),
     )
 
 
@@ -612,6 +616,15 @@ def _palette_mode(params: dict[str, Any]) -> str:
 def _palette_label(encoder: str, palette_mode: str) -> str:
     """gifski and the libimagequant encoder pick their own palette; the temporal writer used ``palette_mode``."""
     return encoder if encoder in ("gifski", "libimagequant") else palette_mode
+
+
+def _notes(opts: dict[str, Any], params: dict[str, Any] | None = None, *, streamed: bool = False) -> list[str]:
+    notes: list[str] = []
+    encoder = str((params or {}).get("encoder") or "temporal").strip().lower()
+    if streamed and encoder != "temporal":
+        # The stream writer indexes one frame at a time; gifski and auto need the whole clip.
+        notes.append(f"encoder {encoder} not used: long clips stream through the temporal writer")
+    return notes
 
 
 def _workers(params: dict[str, Any]) -> int:
@@ -735,6 +748,7 @@ def _finish_message(
     path: dict[str, str],
     timings: dict[str, float],
     fallback_note: str | None = None,
+    notes: list[str] | None = None,
 ) -> str:
     route = (
         f"device={path['device']}, kernel={path['kernel']}, palette={path['palette_mode']}, delta={path['delta_mode']}"
@@ -744,6 +758,8 @@ def _finish_message(
         route = f"{route}, lease={lease}"
     if fallback_note:
         route = f"{route}, fallback={fallback_note}"
+    for note in notes or ():
+        route = f"{route}, note={note}"
     stages = ", ".join(f"{stage} {timings[stage]:.3f}s" for stage in _TIMING_STAGES)
     return f"Wrote {width}x{height} {output_path} ({route}; {stages})"
 
@@ -756,15 +772,17 @@ def _gif_success(
     timings: dict[str, float],
     path: dict[str, str],
     fallback_note: str | None = None,
+    notes: list[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "success": True,
-        "message": _finish_message(width, height, output_path, path, timings, fallback_note),
+        "message": _finish_message(width, height, output_path, path, timings, fallback_note, notes),
         "width": width,
         "height": height,
         "encoder": encoder,
         "timings": timings,
         "path": path,
+        "notes": list(notes or ()),
     }
 
 
