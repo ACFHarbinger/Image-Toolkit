@@ -93,13 +93,31 @@ def lanczos_kernel(a: float = 3.0) -> Kernel:
 
 
 def jinc(x: np.ndarray) -> np.ndarray:
-    """Normalized sinc the lane calls jinc: sin(pi x) / (pi x), and 1 at 0."""
+    """2 J1(pi x) / (pi x), and 1 at 0. Zeros at 1.2197, 2.2331, 3.2383."""
+    # Deferred: scipy.special costs ~150 ms, and every backend module loads this file.
+    from scipy.special import j1
+
     ax = np.abs(np.asarray(x, dtype=np.float64))
     result = np.ones(ax.shape, dtype=np.float64)
     mask = ax > 1e-12
     pix = np.pi * ax[mask]
-    result[mask] = np.sin(pix) / pix
+    result[mask] = 2.0 * j1(pix) / pix
     return result
+
+
+# mpv ewa_lanczos: jinc cut at its third zero, windowed by a jinc stretched so
+# its first zero lands on that cut.
+EWA_JINC_RADIUS = 3.2383154841662362
+_JINC_FIRST_ZERO = 1.2196698912665045
+
+
+def ewa_jinc_weight(radius: np.ndarray) -> np.ndarray:
+    r = np.abs(np.asarray(radius, dtype=np.float64))
+    weight = np.zeros(r.shape, dtype=np.float64)
+    inside = r < EWA_JINC_RADIUS
+    sample = r[inside]
+    weight[inside] = jinc(sample) * jinc(sample * (_JINC_FIRST_ZERO / EWA_JINC_RADIUS))
+    return weight
 
 
 def resize_separable(
@@ -622,22 +640,21 @@ def _ewa(image: np.ndarray, dst_w: int, dst_h: int, algorithm_id: str) -> np.nda
     # that map onto it. Upscales keep the reconstruction radius (blur >= 1).
     blur_x = max(src_w / dst_w, 1.0)
     blur_y = max(src_h / dst_h, 1.0)
-    support = 3.0
     src_x = (np.arange(dst_w, dtype=np.float64) + 0.5) * (src_w / dst_w) - 0.5
     src_y = (np.arange(dst_h, dtype=np.float64) + 0.5) * (src_h / dst_h) - 0.5
-    x_off = _ewa_offsets(support * blur_x)
-    y_off = _ewa_offsets(support * blur_y)
+    x_off = _ewa_offsets(EWA_JINC_RADIUS * blur_x)
+    y_off = _ewa_offsets(EWA_JINC_RADIUS * blur_y)
     out = np.empty((dst_h, dst_w, image.shape[2]), dtype=np.float64)
     chunk = _ewa_chunk(dst_w, y_off.size, x_off.size)
     for start in range(0, dst_h, chunk):
         stop = min(dst_h, start + chunk)
-        out[start:stop] = _ewa_rows(image, src_x, src_y[start:stop], x_off, y_off, blur_x, blur_y, support, algorithm_id)
+        out[start:stop] = _ewa_rows(image, src_x, src_y[start:stop], x_off, y_off, blur_x, blur_y, algorithm_id)
     return out
 
 
 def _ewa_offsets(radius: float) -> np.ndarray:
-    limit = int(np.ceil(radius)) + 1
-    return np.arange(-limit, limit + 1, dtype=np.int32)
+    # Taps sit at floor(src) + k with a fraction in [0, 1), so |k - frac| < radius bounds k.
+    return np.arange(-int(np.floor(radius)), int(np.ceil(radius)) + 1, dtype=np.int32)
 
 
 def _ewa_chunk(dst_w: int, y_taps: int, x_taps: int) -> int:
@@ -653,7 +670,6 @@ def _ewa_rows(
     y_off: np.ndarray,
     blur_x: float,
     blur_y: float,
-    support: float,
     algorithm_id: str,
 ) -> np.ndarray:
     src_h, src_w, channels = image.shape
@@ -666,7 +682,7 @@ def _ewa_rows(
         y_valid = (row_index >= 0) & (row_index < src_h)
         dy = (row_index - src_y) / blur_y
         rows = image[np.clip(row_index, 0, src_h - 1)]
-        _ewa_accumulate_x(acc, weight_sum, rows, base_x, x_off, src_x, dy, y_valid, src_w, blur_x, support)
+        _ewa_accumulate_x(acc, weight_sum, rows, base_x, x_off, src_x, dy, y_valid, src_w, blur_x)
     if np.any(~np.isfinite(weight_sum) | (np.abs(weight_sum) < _WEIGHT_EPS)):
         raise AlgorithmError(f"{algorithm_id} filter weight sum vanished; refusing to fall back.")
     return acc / weight_sum[..., None]
@@ -683,18 +699,12 @@ def _ewa_accumulate_x(
     y_valid: np.ndarray,
     src_w: int,
     blur_x: float,
-    support: float,
 ) -> None:
     for x_tap in x_off:
         col_index = base_x + int(x_tap)
         x_valid = (col_index >= 0) & (col_index < src_w)
         dx = (col_index - src_x) / blur_x
-        radius = np.hypot(dy[:, None], dx[None, :])
-        inside = radius < support
-        weight = np.zeros(radius.shape, dtype=np.float64)
-        if np.any(inside):
-            sample = radius[inside]
-            weight[inside] = jinc(sample) * jinc(sample / support)
+        weight = ewa_jinc_weight(np.hypot(dy[:, None], dx[None, :]))
         weight = np.where(y_valid[:, None] & x_valid[None, :], weight, 0.0)
         gathered = rows[:, np.clip(col_index, 0, src_w - 1), :]
         acc += gathered * weight[..., None]
