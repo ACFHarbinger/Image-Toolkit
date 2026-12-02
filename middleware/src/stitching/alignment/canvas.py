@@ -9,23 +9,22 @@ import os
 
 import cv2
 import numpy as np
+from PIL import Image
+
+from middleware.src.constants import CANVAS_MAX_DIM
+from middleware.src.errors import CanvasError
 from middleware.src.stitching.core.stateless import (
     _dark_border_box,
     _largest_valid_rect,
     _trim_dark_border,
 )
-from middleware.src.constants import CANVAS_MAX_DIM
-from middleware.src.errors import CanvasError
-from PIL import Image
 
 logger = logging.getLogger(__name__)
 
 try:
     import backend as batch
-    if (
-        getattr(batch, "__file__", None) is None
-        or not hasattr(batch, "canvas")
-    ):
+
+    if getattr(batch, "__file__", None) is None or not hasattr(batch, "canvas"):
         raise ImportError("compiled base.canvas extension not available")
     _BATCH_CANVAS = True
 except ImportError:
@@ -184,8 +183,7 @@ def _crop_to_valid(canvas: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
         xv0, yv0, xv1, yv1 = _largest_valid_rect(valid_mask > 0)
         if (xv1 - xv0) * (yv1 - yv0) > 0:
             logger.debug(
-                f"[Stitch]   crop_to_valid (inner-rect, ratio={valid_ratio:.2f}): "
-                f"({xv0},{yv0}) → ({xv1},{yv1})"
+                f"[Stitch]   crop_to_valid (inner-rect, ratio={valid_ratio:.2f}): ({xv0},{yv0}) → ({xv1},{yv1})"
             )
             return canvas[yv0:yv1, xv0:xv1]
 
@@ -210,9 +208,7 @@ def _telea_fill_gaps(canvas: np.ndarray, gap_mask: np.ndarray) -> np.ndarray:
             )
         except Exception as _e:
             logger.debug(f"[Stitch] batch.canvas.telea_fill_gaps fallback: {_e}")
-    return cv2.inpaint(
-        canvas, gap_mask.astype(np.uint8), inpaintRadius=3, flags=cv2.INPAINT_TELEA
-    )
+    return cv2.inpaint(canvas, gap_mask.astype(np.uint8), inpaintRadius=3, flags=cv2.INPAINT_TELEA)
 
 
 # Status for a Stitcher attempt refused because its predicted canvas is too big.
@@ -340,9 +336,7 @@ def _scan_stitch_attempts(n: int) -> list[tuple[str, list[int], int, float]]:
         ("scans-0.4", every, 1, 0.4),
     ]
     if n > 8:
-        attempts.append(
-            ("scans-sub8", [int(i) for i in np.linspace(0, n - 1, 8, dtype=int)], 1, 0.6)
-        )
+        attempts.append(("scans-sub8", [int(i) for i in np.linspace(0, n - 1, 8, dtype=int)], 1, 0.6))
     if n >= 3:
         attempts.append(("scans-ends", [0, n // 2, n - 1], 1, 0.6))
     attempts.append(("pano-0.6", every[: min(12, n)], 0, 0.6))
@@ -429,22 +423,16 @@ def _panorama_stitch_fallback(
     # asked for >60 GB on asp_test12. Preflight with the same defaults.
     status, stitcher = _guarded_stitcher(frames, 0, 0.6)
     if stitcher is None:
-        raise CanvasError(
-            f"PANORAMA stitcher failed (status={status}); caller should try SCANS."
-        )
+        raise CanvasError(f"PANORAMA stitcher failed (status={status}); caller should try SCANS.")
 
     pano = None
     if _BATCH_CANVAS:
         try:
-            ok, result = batch.canvas.panorama_stitch_fallback(
-                [np.ascontiguousarray(f) for f in frames]
-            )
+            ok, result = batch.canvas.panorama_stitch_fallback([np.ascontiguousarray(f) for f in frames])
             if ok:
                 pano = result
             else:
-                raise CanvasError(
-                    "PANORAMA stitcher failed (C++); caller should try SCANS."
-                )
+                raise CanvasError("PANORAMA stitcher failed (C++); caller should try SCANS.")
         except CanvasError:
             raise
         except Exception as _e:
@@ -454,9 +442,7 @@ def _panorama_stitch_fallback(
         # Python fallback path: compose the preflight registration.
         status, pano = stitcher.composePanorama()
         if status != cv2.Stitcher_OK:
-            raise CanvasError(
-                f"PANORAMA stitcher failed (status={status}); caller should try SCANS."
-            )
+            raise CanvasError(f"PANORAMA stitcher failed (status={status}); caller should try SCANS.")
 
     # relocated: from middleware.src.stitching.core.stateless import _largest_valid_rect
 

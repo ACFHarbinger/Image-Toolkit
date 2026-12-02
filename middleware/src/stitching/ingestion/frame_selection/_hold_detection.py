@@ -91,10 +91,7 @@ def _estimate_background_plate(
     if not thumbs:
         raise ValueError("thumbs list cannot be empty")
 
-    stack_list = [
-        t.astype(np.float32) / 255.0 if t.dtype == np.uint8 else t.astype(np.float32)
-        for t in thumbs
-    ]
+    stack_list = [t.astype(np.float32) / 255.0 if t.dtype == np.uint8 else t.astype(np.float32) for t in thumbs]
     min_h = min(t.shape[0] for t in stack_list)
     min_w = min(t.shape[1] for t in stack_list)
     cropped = [t[:min_h, :min_w] for t in stack_list]
@@ -194,13 +191,12 @@ def _detect_hold_blocks(
     if _BATCH_FSEL and not _use_bg:
         try:
             # C++ expects uint8; convert float32 [0,1] grayscale thumbnails
-            u8 = [np.ascontiguousarray(
-                      np.clip(t * 255, 0, 255).astype(np.uint8)
-                      if t.dtype != np.uint8 else t)
-                  for t in work_thumbs]
+            u8 = [
+                np.ascontiguousarray(np.clip(t * 255, 0, 255).astype(np.uint8) if t.dtype != np.uint8 else t)
+                for t in work_thumbs
+            ]
             # C++ returns indices of hold frames (MAD < threshold w.r.t. previous)
-            hold_set = set(_batch.frame_selection.detect_hold_blocks_mad(
-                u8, hold_threshold))
+            hold_set = set(_batch.frame_selection.detect_hold_blocks_mad(u8, hold_threshold))
             return [i for i in range(N) if i not in hold_set]
         except Exception:
             pass
@@ -210,12 +206,7 @@ def _detect_hold_blocks(
         h = min(work_thumbs[i].shape[0], work_thumbs[i - 1].shape[0])
         w = min(work_thumbs[i].shape[1], work_thumbs[i - 1].shape[1])
         mad = float(
-            np.mean(
-                np.abs(
-                    work_thumbs[i][:h, :w].astype(np.float32)
-                    - work_thumbs[i - 1][:h, :w].astype(np.float32)
-                )
-            )
+            np.mean(np.abs(work_thumbs[i][:h, :w].astype(np.float32) - work_thumbs[i - 1][:h, :w].astype(np.float32)))
         )
         if mad > hold_threshold:
             blocks.append(i)
@@ -223,7 +214,7 @@ def _detect_hold_blocks(
     return blocks
 
 
-def _select_hold_keyframes_dp(
+def _select_hold_keyframes_dp(  # noqa: C901
     thumbs: list[np.ndarray],
     hold_ids: list[int],
     cumpos: list[float] | None = None,
@@ -256,6 +247,7 @@ def _select_hold_keyframes_dp(
         return list(range(N))
 
     from collections import OrderedDict
+
     blocks: OrderedDict[int, list[int]] = OrderedDict()
     for idx, hid in enumerate(hold_ids):
         blocks.setdefault(hid, []).append(idx)
@@ -290,9 +282,7 @@ def _select_hold_keyframes_dp(
     if len(layer_candidates) <= 1:
         return [min(layer_instabilities[0], key=lambda idx: layer_instabilities[0][idx])]
 
-    costs: list[dict[int, float]] = [
-        {layer_candidates[0][0]: layer_instabilities[0][layer_candidates[0][0]]}
-    ]
+    costs: list[dict[int, float]] = [{layer_candidates[0][0]: layer_instabilities[0][layer_candidates[0][0]]}]
     parents: list[dict[int, int]] = [{}]
 
     for L in range(1, len(layer_candidates)):
@@ -323,9 +313,7 @@ def _select_hold_keyframes_dp(
 
                 h_c = min(cels[p].shape[0], cels[candidate].shape[0])
                 w_c = min(cels[p].shape[1], cels[candidate].shape[1])
-                cel_diff = float(
-                    np.mean(np.abs(cels[p][:h_c, :w_c] - cels[candidate][:h_c, :w_c]))
-                )
+                cel_diff = float(np.mean(np.abs(cels[p][:h_c, :w_c] - cels[candidate][:h_c, :w_c])))
 
                 total = prior + inst_c + 0.1 * prog_penalty + 0.5 * cel_diff
                 if total < best_val:
@@ -349,9 +337,7 @@ def _select_hold_keyframes_dp(
     path.reverse()
 
     if verbose:
-        print(
-            f"  [HoldDP] Selected {len(path)} stable keyframes across {len(blocks)} hold clusters."
-        )
+        print(f"  [HoldDP] Selected {len(path)} stable keyframes across {len(blocks)} hold clusters.")
 
     return path
 
@@ -421,12 +407,11 @@ def _detect_hold_blocks_dhash(
 
     if _BATCH_FSEL:
         try:
-            u8 = [np.ascontiguousarray(
-                      np.clip(t * 255, 0, 255).astype(np.uint8)
-                      if t.dtype != np.uint8 else t)
-                  for t in thumbs]
-            hold_set = set(_batch.frame_selection.detect_hold_blocks_dhash(
-                u8, 8, distance_threshold))
+            u8 = [
+                np.ascontiguousarray(np.clip(t * 255, 0, 255).astype(np.uint8) if t.dtype != np.uint8 else t)
+                for t in thumbs
+            ]
+            hold_set = set(_batch.frame_selection.detect_hold_blocks_dhash(u8, 8, distance_threshold))
             return [i for i in range(N) if i not in hold_set]
         except Exception:
             pass

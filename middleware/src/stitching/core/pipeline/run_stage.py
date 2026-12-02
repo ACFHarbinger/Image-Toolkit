@@ -31,6 +31,9 @@ from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
+
+from middleware.src.constants import SPATIAL_DEDUP_PX
+from middleware.src.errors import CanvasError, PipelineError
 from middleware.src.stitching.alignment.bundle_adjust import _bundle_adjust_affine
 from middleware.src.stitching.alignment.canvas import (
     _compute_canvas,
@@ -55,8 +58,6 @@ from middleware.src.stitching.ingestion.masking import _compute_fg_masks
 from middleware.src.stitching.rendering.compositing import _composite_foreground
 from middleware.src.stitching.rendering.photometric import _apply_basic, _correct_vignetting
 from middleware.src.stitching.rendering.rendering import _render
-from middleware.src.constants import SPATIAL_DEDUP_PX
-from middleware.src.errors import CanvasError, PipelineError
 
 from ._affine_recovery import _recover_affine_health
 from ._content_trim import _trim_content_crop
@@ -134,19 +135,17 @@ def _refine_masks_for_plate(
         )
         return bg_masks, 0
 
-    uncertain_px = sum(
-        int(np.count_nonzero(mask == 128)) for mask in refined if mask is not None
-    )
+    uncertain_px = sum(int(np.count_nonzero(mask == 128)) for mask in refined if mask is not None)
     return refined, uncertain_px
 
 
 if TYPE_CHECKING:
-    from middleware.src.stitching.models.wrappers.aliked_lg_wrapper import ALIKEDLightGlueWrapper
-    from middleware.src.stitching.models.wrappers.efficient_loftr_wrapper import EfficientLoFTRWrapper
-    from middleware.src.stitching.models.wrappers.roma_wrapper import RoMaWrapper
     from middleware.src.models.wrappers.basic_wrapper import BaSiCWrapper as _BaSiCWrapperT
     from middleware.src.models.wrappers.birefnet_wrapper import BiRefNetWrapper
     from middleware.src.models.wrappers.loftr_wrapper import LoFTRWrapper
+    from middleware.src.stitching.models.wrappers.aliked_lg_wrapper import ALIKEDLightGlueWrapper
+    from middleware.src.stitching.models.wrappers.efficient_loftr_wrapper import EfficientLoFTRWrapper
+    from middleware.src.stitching.models.wrappers.roma_wrapper import RoMaWrapper
 
     # Type-checking-only base: gives mypy visibility into attributes set by
     # AnimeStitchPipeline.__init__ / sibling mixins (see _pipeline_protocol.py).
@@ -229,9 +228,7 @@ class _RunStageMixin(_Base):
         session.record_artifact("output_path", output_path)
         session.init_frame_provenance(image_paths)
 
-        logger.info(
-            f"[Stitch] Starting AnimeStitchPipeline on {len(image_paths)} frames."
-        )
+        logger.info(f"[Stitch] Starting AnimeStitchPipeline on {len(image_paths)} frames.")
         # OpenCV defaults to NVIDIA OpenCL on this machine; BaSiC/BiRefNet
         # then take the same GPU via CUDA. That pairing livelocks Stage 4
         # (CPU busy, GPU idle) — see ASP #49.
@@ -275,9 +272,7 @@ class _RunStageMixin(_Base):
             self._baselines = baselines
             frames = _correct_vignetting(frames)
             session.mark(PipelineStage.PHOTOMETRIC_BASIC)
-            logger.info(
-                "[Stitch] Stage 3 complete: BaSiC + Vignette correction applied."
-            )
+            logger.info("[Stitch] Stage 3 complete: BaSiC + Vignette correction applied.")
         else:
             session.mark(PipelineStage.PHOTOMETRIC_BASIC, skipped=True)
             logger.info("[Stitch] Stage 3 skipped (use_basic=False).")
@@ -307,8 +302,7 @@ class _RunStageMixin(_Base):
                 "after": _mask_memory_after,
                 "rss_delta_mb": (
                     round(_mask_memory_after["rss_mb"] - _mask_memory_before["rss_mb"], 1)
-                    if _mask_memory_before["rss_mb"] is not None
-                    and _mask_memory_after["rss_mb"] is not None
+                    if _mask_memory_before["rss_mb"] is not None and _mask_memory_after["rss_mb"] is not None
                     else None
                 ),
             },
@@ -318,8 +312,7 @@ class _RunStageMixin(_Base):
             use_birefnet=bool(self.use_birefnet),
         )
         logger.debug(
-            f"[Stitch] Stage 4 complete: foreground masks ready "
-            f"({'BiRefNet' if self.use_birefnet else 'None'})."
+            f"[Stitch] Stage 4 complete: foreground masks ready ({'BiRefNet' if self.use_birefnet else 'None'})."
         )
         _mask_ov = session.pause(
             "masks",
@@ -332,9 +325,7 @@ class _RunStageMixin(_Base):
 
         # ── Stage 4.5/4.5b: Photometric normalisation ─────────────────────────
         _gain_telem: dict = {}
-        frames = _apply_background_photometric_normalization(
-            frames, bg_masks, N, telemetry=_gain_telem
-        )
+        frames = _apply_background_photometric_normalization(frames, bg_masks, N, telemetry=_gain_telem)
         session.note_gain_telemetry(_gain_telem)
         session.mark(PipelineStage.PHOTOMETRIC_BG)
 
@@ -347,10 +338,8 @@ class _RunStageMixin(_Base):
         }
 
         # ── Pre-stage 5: Deduplicate near-static consecutive frames ─────────
-        _early, frames, scans_frames, bg_masks, image_paths, N = (
-            _dedup_near_static_frames(
-                frames, scans_frames, bg_masks, image_paths, N, output_path
-            )
+        _early, frames, scans_frames, bg_masks, image_paths, N = _dedup_near_static_frames(
+            frames, scans_frames, bg_masks, image_paths, N, output_path
         )
         if _early is not None:
             session.mark_dropped_paths(image_paths, "near_static")
@@ -373,17 +362,18 @@ class _RunStageMixin(_Base):
         _n_registration_frames = N
         _cv_cand = None
         if _reg_mode != "asp":
-            _cv_cand = self._opencv_candidate({
+            _cv_cand = self._opencv_candidate(
+                {
                     "frames": frames,
                     "scans_frames": scans_frames,
                     "bg_masks": bg_masks,
                     "image_paths": image_paths,
-                }, _full_ctx)
+                },
+                _full_ctx,
+            )
             session.record_artifact("opencv_registration_ok", _cv_cand is not None)
         if _reg_mode == "opencv" and _cv_cand is not None:
-            _cv_cand.score = pose_consistency(
-                _cv_cand.scans_frames, _cv_cand.bg_masks, _cv_cand.affines
-            )
+            _cv_cand.score = pose_consistency(_cv_cand.scans_frames, _cv_cand.bg_masks, _cv_cand.affines)
             _pick, _route = choose([_cv_cand], N, _reg_mode)
             session.record_artifact("registration_route", _route)
             return self._finish_from_poses(
@@ -410,16 +400,13 @@ class _RunStageMixin(_Base):
         # ── Matcher selection (P1.4 EfficientLoFTR / P3.2 JamMa) ───────────────
         _active_loftr = self._select_matcher(H, W)
         _pair_proposal_telemetry: dict = {}
-        edges = self._pairwise_match_with(
-            frames, bg_masks, _active_loftr, proposal_telemetry=_pair_proposal_telemetry
-        )
+        edges = self._pairwise_match_with(frames, bg_masks, _active_loftr, proposal_telemetry=_pair_proposal_telemetry)
         edge_stage_counts = {
             "frames_before_spatial_dedup": N,
             "matched_before_spatial_dedup": len(edges),
         }
         print(
-            f"[Stitch]   Pairwise matching complete ({len(edges)} edges); "
-            "starting spatial dedup...",
+            f"[Stitch]   Pairwise matching complete ({len(edges)} edges); starting spatial dedup...",
             flush=True,
         )
 
@@ -434,23 +421,18 @@ class _RunStageMixin(_Base):
         _total_spa_dropped = 0
         _spa_changed = True
         while _spa_changed:
-            frames, scans_frames, bg_masks, image_paths, edges, _n_dropped = (
-                _spatial_dedup_frames(
-                    frames,
-                    scans_frames,
-                    bg_masks,
-                    image_paths,
-                    edges,
-                    SPATIAL_DEDUP_PX,
-                )
+            frames, scans_frames, bg_masks, image_paths, edges, _n_dropped = _spatial_dedup_frames(
+                frames,
+                scans_frames,
+                bg_masks,
+                image_paths,
+                edges,
+                SPATIAL_DEDUP_PX,
             )
             _spa_changed = _n_dropped > 0
             if _n_dropped:
                 _total_spa_dropped += _n_dropped
-                logger.debug(
-                    f"[Stitch]   Spatial dedup pass: {_n_dropped} frame(s) dropped, "
-                    f"{len(frames)} remain."
-                )
+                logger.debug(f"[Stitch]   Spatial dedup pass: {_n_dropped} frame(s) dropped, {len(frames)} remain.")
                 N = len(frames)
                 if N < 2:
                     return self._route_registration_failure(
@@ -459,8 +441,12 @@ class _RunStageMixin(_Base):
                         output_path=output_path,
                         hires_keyframes=hires_keyframes,
                         cv_cand=_cv_cand,
-                        cur={"frames": frames, "scans_frames": scans_frames,
-                             "bg_masks": bg_masks, "image_paths": image_paths},
+                        cur={
+                            "frames": frames,
+                            "scans_frames": scans_frames,
+                            "bg_masks": bg_masks,
+                            "image_paths": image_paths,
+                        },
                         full=_full_ctx,
                         plate_source_has_multiple_phases=plate_source_has_multiple_phases,
                     )
@@ -475,10 +461,7 @@ class _RunStageMixin(_Base):
         session.record_artifact("frame_count", N)
         session.mark_dropped_paths(image_paths, "spatial_dedup")
         if _total_spa_dropped:
-            logger.debug(
-                f"[Stitch]   Spatial dedup complete: {_total_spa_dropped} frames "
-                f"removed, {N} remain."
-            )
+            logger.debug(f"[Stitch]   Spatial dedup complete: {_total_spa_dropped} frames removed, {N} remain.")
         print(
             f"[Stitch]   Spatial dedup complete ({N} frames); detecting phases...",
             flush=True,
@@ -493,14 +476,10 @@ class _RunStageMixin(_Base):
         try:
             phase_ids = detect_animation_phases(image_paths)
             session.mark(PipelineStage.PHASE, n_phases=len(set(phase_ids)))
-            logger.info(
-                f"[Stitch] {len(set(phase_ids))} animation phase(s) "
-                f"detected across {N} frames."
-            )
+            logger.info(f"[Stitch] {len(set(phase_ids))} animation phase(s) detected across {N} frames.")
         except Exception as _phase_exc:
             logger.warning(
-                f"[Stitch] Phase detection failed ({_phase_exc}); "
-                "phase-consistent compositing disabled for this run."
+                f"[Stitch] Phase detection failed ({_phase_exc}); phase-consistent compositing disabled for this run."
             )
             phase_ids = None
             session.mark(PipelineStage.PHASE, skipped=True, error=str(_phase_exc))
@@ -535,9 +514,7 @@ class _RunStageMixin(_Base):
         )
 
         _proposed_adjacent = [
-            candidate
-            for candidate in _pair_proposal_telemetry.get("candidates", [])
-            if candidate.get("span") == 1
+            candidate for candidate in _pair_proposal_telemetry.get("candidates", []) if candidate.get("span") == 1
         ]
         _raw_adjacent = [edge for edge in raw_registration_edges if edge["j"] == edge["i"] + 1]
         _filtered_adjacent = [edge for edge in edges if edge["j"] == edge["i"] + 1]
@@ -559,14 +536,10 @@ class _RunStageMixin(_Base):
         ):
             from ._cleancp_recovery import recover_clean_correspondence_edges
 
-            edges, cleancp_telemetry = recover_clean_correspondence_edges(
-                raw_registration_edges, edges, N
-            )
+            edges, cleancp_telemetry = recover_clean_correspondence_edges(raw_registration_edges, edges, N)
             _pair_proposal_telemetry["cleancp_recovery"] = cleancp_telemetry
             if cleancp_telemetry["accepted"]:
-                logger.info(
-                    "[Stitch] CleanCP local re-solve accepted %d robust edges.", len(edges)
-                )
+                logger.info("[Stitch] CleanCP local re-solve accepted %d robust edges.", len(edges))
             else:
                 logger.info(
                     "[Stitch] CleanCP local re-solve stopped: %s.",
@@ -581,16 +554,13 @@ class _RunStageMixin(_Base):
         # from a clean graph with a bad rendered result.
         session.record_artifact(
             "registration_telemetry",
-            collect_registration_telemetry(
-                raw_registration_edges, edges, [], pair_proposal=_pair_proposal_telemetry
-            ),
+            collect_registration_telemetry(raw_registration_edges, edges, [], pair_proposal=_pair_proposal_telemetry),
         )
 
         # §3.16B: apply HITL drop_edges after filter
         if _hitl_pipeline_state.get("boundaries"):
             logger.info(
-                f"[Stitch] §3.16B: HITL preset '{_test_name}' — "
-                f"forced_boundaries={_hitl_pipeline_state['boundaries']}."
+                f"[Stitch] §3.16B: HITL preset '{_test_name}' — forced_boundaries={_hitl_pipeline_state['boundaries']}."
             )
         edge_stage_counts["hitl_dropped"] = 0
         edge_stage_counts["final_edges"] = len(edges)
@@ -611,10 +581,7 @@ class _RunStageMixin(_Base):
         self._eloftr = None
         self._aliked = None
         self._roma = None
-        if (
-            os.environ.get("ITK_MODEL_FLUSH_CUDA_ON_UNLOAD", "0") == "1"
-            and torch.cuda.is_available()
-        ):
+        if os.environ.get("ITK_MODEL_FLUSH_CUDA_ON_UNLOAD", "0") == "1" and torch.cuda.is_available():
             torch.cuda.empty_cache()
         if os.environ.get("ITK_MODEL_FORCE_GC_ON_UNLOAD", "0") == "1":
             gc.collect()
@@ -629,8 +596,7 @@ class _RunStageMixin(_Base):
                 output_path=output_path,
                 hires_keyframes=hires_keyframes,
                 cv_cand=_cv_cand,
-                cur={"frames": frames, "scans_frames": scans_frames,
-                     "bg_masks": bg_masks, "image_paths": image_paths},
+                cur={"frames": frames, "scans_frames": scans_frames, "bg_masks": bg_masks, "image_paths": image_paths},
                 full=_full_ctx,
                 plate_source_has_multiple_phases=plate_source_has_multiple_phases,
             )
@@ -654,8 +620,7 @@ class _RunStageMixin(_Base):
         if not _edge_graph_connected:
             _n_components = len(edge_graph_components(edges, N))
             logger.info(
-                "[Stitch] §1.15: Edge graph is disconnected (%d edges, %d frames, "
-                "%d components).",
+                "[Stitch] §1.15: Edge graph is disconnected (%d edges, %d frames, %d components).",
                 len(edges),
                 N,
                 _n_components,
@@ -667,8 +632,12 @@ class _RunStageMixin(_Base):
                     output_path=output_path,
                     hires_keyframes=hires_keyframes,
                     cv_cand=_cv_cand,
-                    cur={"frames": frames, "scans_frames": scans_frames,
-                         "bg_masks": bg_masks, "image_paths": image_paths},
+                    cur={
+                        "frames": frames,
+                        "scans_frames": scans_frames,
+                        "bg_masks": bg_masks,
+                        "image_paths": image_paths,
+                    },
                     full=_full_ctx,
                     plate_source_has_multiple_phases=plate_source_has_multiple_phases,
                 )
@@ -696,10 +665,7 @@ class _RunStageMixin(_Base):
         )
         print("[Stitch]   Bundle adjustment complete.", flush=True)
         session.mark(PipelineStage.BUNDLE_ADJUST, motion_model=_motion_model)
-        logger.debug(
-            f"[Stitch] Stage 7 complete: bundle adjustment done "
-            f"(mode={_motion_model})."
-        )
+        logger.debug(f"[Stitch] Stage 7 complete: bundle adjustment done (mode={_motion_model}).")
 
         # ── Stage 7.2: Wave correction (chain-drift straightening, default off) ──
         # Experimental candidate from the 2026-08-23 roadmap critique round:
@@ -711,17 +677,12 @@ class _RunStageMixin(_Base):
             from ._wave_correction import wave_correct_affines
 
             _wc_kind = os.environ.get("ASP_WAVE_CORRECT_KIND", "auto")
-            _wc_before = np.array(
-                [[float(a[0, 2]), float(a[1, 2])] for a in affines], dtype=np.float64
-            )
+            _wc_before = np.array([[float(a[0, 2]), float(a[1, 2])] for a in affines], dtype=np.float64)
             affines = wave_correct_affines(affines, kind=_wc_kind)
-            _wc_after = np.array(
-                [[float(a[0, 2]), float(a[1, 2])] for a in affines], dtype=np.float64
-            )
+            _wc_after = np.array([[float(a[0, 2]), float(a[1, 2])] for a in affines], dtype=np.float64)
             _wc_delta = float(np.max(np.abs(_wc_before - _wc_after))) if len(_wc_before) else 0.0
             print(
-                f"[Stitch]   Wave correction applied (kind={_wc_kind}, "
-                f"max_|delta|={_wc_delta:.2f}px)",
+                f"[Stitch]   Wave correction applied (kind={_wc_kind}, max_|delta|={_wc_delta:.2f}px)",
                 flush=True,
             )
             session.mark(PipelineStage.BUNDLE_ADJUST, wave_corrected=True)
@@ -776,9 +737,8 @@ class _RunStageMixin(_Base):
                 # the frozen registration-risk rule.  The flag is default-off;
                 # ratio, rotation, scale, and monotonicity failures still take
                 # the existing safe fallback path unchanged.
-                if (
-                    os.environ.get("ASP_DEFER_MIN_GAP_TO_REGISTRATION_GATE", "0") == "1"
-                    and health.reason.startswith("min_gap=")
+                if os.environ.get("ASP_DEFER_MIN_GAP_TO_REGISTRATION_GATE", "0") == "1" and health.reason.startswith(
+                    "min_gap="
                 ):
                     from .registration_gate import RegistrationRiskGate
 
@@ -798,8 +758,7 @@ class _RunStageMixin(_Base):
                     if _deferred_decision.accept:
                         _deferred_min_gap = True
                         logger.warning(
-                            "[Stitch] Deferring affine min-gap failure to registration "
-                            "review (%s).",
+                            "[Stitch] Deferring affine min-gap failure to registration review (%s).",
                             _deferred_decision.reason,
                         )
                         health = health._replace(
@@ -814,8 +773,12 @@ class _RunStageMixin(_Base):
                         output_path=output_path,
                         hires_keyframes=hires_keyframes,
                         cv_cand=_cv_cand,
-                        cur={"frames": frames, "scans_frames": scans_frames,
-                             "bg_masks": bg_masks, "image_paths": image_paths},
+                        cur={
+                            "frames": frames,
+                            "scans_frames": scans_frames,
+                            "bg_masks": bg_masks,
+                            "image_paths": image_paths,
+                        },
                         full=_full_ctx,
                         plate_source_has_multiple_phases=plate_source_has_multiple_phases,
                     )
@@ -856,9 +819,7 @@ class _RunStageMixin(_Base):
             _cands.append(_cv_cand)
         _pick, _route = choose(_cands, _n_registration_frames, _reg_mode)
         session.record_artifact("registration_route", _route)
-        logger.info(
-            "[Stitch] Stage 7c: registration %s (%s).", _pick.source, _route.get("reason")
-        )
+        logger.info("[Stitch] Stage 7c: registration %s (%s).", _pick.source, _route.get("reason"))
         _is_asp = _pick.source == SOURCE_ASP
         return self._finish_from_poses(
             _pick,
@@ -892,9 +853,7 @@ class _RunStageMixin(_Base):
                 continue
             fwd, idx, detail = got
             detail["frame_set"] = label
-            return PoseCandidate.subset(
-                SOURCE_OPENCV, fwd, idx, dict(ctx, scans_frames=raw), detail
-            )
+            return PoseCandidate.subset(SOURCE_OPENCV, fwd, idx, dict(ctx, scans_frames=raw), detail)
         return None
 
     def _route_registration_failure(
@@ -914,22 +873,20 @@ class _RunStageMixin(_Base):
         too does the run end with the old whole-output SCANS/PANORAMA ladder."""
         cand = cv_cand if cv_cand is not None else self._opencv_candidate(cur, full)
         if cand is not None:
-            cand.score = cand.score or pose_consistency(
-                cand.scans_frames, cand.bg_masks, cand.affines
-            )
+            cand.score = cand.score or pose_consistency(cand.scans_frames, cand.bg_masks, cand.affines)
             session.record_artifact(
                 "registration_route",
                 {
                     "mode": registration_mode(),
                     "selected": cand.source,
                     "reason": f"asp_failed:{reason}",
-                    "candidates": {cand.source: {"n_frames": len(cand.affines),
-                                                  "score": cand.score, **cand.detail}},
+                    "candidates": {cand.source: {"n_frames": len(cand.affines), "score": cand.score, **cand.detail}},
                 },
             )
             logger.info(
-                "[Stitch] ASP registration failed (%s); continuing with OpenCV poses "
-                "(%d frames).", reason, len(cand.affines),
+                "[Stitch] ASP registration failed (%s); continuing with OpenCV poses (%d frames).",
+                reason,
+                len(cand.affines),
             )
             return self._finish_from_poses(
                 cand,
@@ -943,8 +900,7 @@ class _RunStageMixin(_Base):
                 plate_source_has_multiple_phases=plate_source_has_multiple_phases,
             )
         warnings.warn(
-            f"[Stitch] No registration ({reason}; OpenCV SCANS failed too) — "
-            "last-resort whole-output OpenCV stitch.",
+            f"[Stitch] No registration ({reason}; OpenCV SCANS failed too) — last-resort whole-output OpenCV stitch.",
             stacklevel=2,
         )
         session.record_fallback(ResultIdentity.SCANS, f"no_registration:{reason}")
@@ -1003,9 +959,7 @@ class _RunStageMixin(_Base):
         # provided hires_keyframes, swap in the full-resolution images now and
         # scale the locked affines so Stage 9 (canvas) operates at hires resolution.
         if hires_keyframes:
-            _n_hires, frames, affines, bg_masks = _apply_hires_keyframes(
-                frames, affines, bg_masks, hires_keyframes
-            )
+            _n_hires, frames, affines, bg_masks = _apply_hires_keyframes(frames, affines, bg_masks, hires_keyframes)
             session.mark(PipelineStage.HIRES, n_hires=_n_hires)
             if _n_hires > 0:
                 logger.info(
@@ -1046,9 +1000,7 @@ class _RunStageMixin(_Base):
             affines[i][0, 2] += T_global2[0]
             affines[i][1, 2] += T_global2[1]
         session.mark(PipelineStage.CANVAS, width=canvas_w, height=canvas_h)
-        session.note_geometry(
-            PipelineStage.CANVAS, width=canvas_w, height=canvas_h, n_frames=N
-        )
+        session.note_geometry(PipelineStage.CANVAS, width=canvas_w, height=canvas_h, n_frames=N)
         session.record_artifact("canvas_size", [canvas_w, canvas_h])
         session.record_artifact("affines", [a.tolist() for a in affines])
         session.note_pose_provenance(
@@ -1066,8 +1018,7 @@ class _RunStageMixin(_Base):
             ]
         )
         logger.debug(
-            f"[Stitch] Stage 9 complete: midplane shift ({T_mid_x:.1f}, {T_mid_y:.1f}), "
-            f"canvas {canvas_w}×{canvas_h}."
+            f"[Stitch] Stage 9 complete: midplane shift ({T_mid_x:.1f}, {T_mid_y:.1f}), canvas {canvas_w}×{canvas_h}."
         )
 
         # ── Render routing gates ─────────────────────────────────────────────
@@ -1106,9 +1057,7 @@ class _RunStageMixin(_Base):
         if _dx_gate and float(np.percentile(_dx_gate, 75)) > _align_dx_limit:
             _render_reasons.append("align_dx_gate")
         # Stage 10.5 coverage needs only the poses, so it is decided here.
-        _row_cov, _pct_cov_multi, _cov_median = _compute_row_coverage(
-            affines, frames, canvas_h
-        )
+        _row_cov, _pct_cov_multi, _cov_median = _compute_row_coverage(affines, frames, canvas_h)
         _n_cov_total = int((_row_cov > 0).sum())
         try:
             _cov_min_pct = float(os.environ.get("ASP_COV_MIN_MULTI_PCT", "0.30"))
@@ -1142,22 +1091,16 @@ class _RunStageMixin(_Base):
         if effective_renderer == "seam" and os.environ.get("ASP_SEAM_INPUT", "raw") == "raw":
             # SCANS composes uncorrected frames; BaSiC/BG photometric cast halos.
             _sf = scans_frames or _reload_scans_frames(image_paths)
-            if len(_sf) == N and all(
-                a.shape == b.shape for a, b in zip(_sf, frames, strict=True)
-            ):
+            if len(_sf) == N and all(a.shape == b.shape for a, b in zip(_sf, frames, strict=True)):
                 _render_frames = _sf
         if effective_renderer == "median" and N >= 3:
-            _dy_steps = [
-                abs(float(affines[k][1, 2]) - float(affines[k - 1][1, 2]))
-                for k in range(1, N)
-            ]
+            _dy_steps = [abs(float(affines[k][1, 2]) - float(affines[k - 1][1, 2])) for k in range(1, N)]
             _mean_dy = float(np.mean(_dy_steps)) if _dy_steps else 1.0
             _dy_cv = float(np.std(_dy_steps)) / max(_mean_dy, 1.0) if _dy_steps else 0.0
             if _dy_cv > 0.20:
                 effective_renderer = "first"
                 logger.debug(
-                    f"[Stitch]   High step variance (dy_cv={_dy_cv:.3f} > 0.20) — "
-                    f"switching renderer to 'first'."
+                    f"[Stitch]   High step variance (dy_cv={_dy_cv:.3f} > 0.20) — switching renderer to 'first'."
                 )
 
         canvas, valid_mask, warped_corr, warped_fgs = _render(
@@ -1228,9 +1171,7 @@ class _RunStageMixin(_Base):
                     "n_boundaries": len(_bounds),
                     "n_single_pose": sum(1 for v in _single.values() if v),
                     "max_seam_lum_step": _seam_meta.get("max_seam_lum_step"),
-                    "exclusion_masks": (
-                        0 if not self.exclusion_masks else len(self.exclusion_masks)
-                    ),
+                    "exclusion_masks": (0 if not self.exclusion_masks else len(self.exclusion_masks)),
                     # M3 (#34): coherence_v2 ownership decisions, present only
                     # when ASP_COHERENCE_V2=1 took the single-pose path.
                     "coherence_ownership": _seam_meta.get("coherence_ownership"),
@@ -1248,9 +1189,7 @@ class _RunStageMixin(_Base):
         # ── Stage 12: Remaining seam blend (handled inside _render). ────────
 
         # ── Stage 12.5: Scroll-axis-aware content crop (§2.6) ───────────────
-        canvas, valid_mask = _trim_content_crop(
-            canvas, valid_mask, affines, bg_masks, N, canvas_h, canvas_w
-        )
+        canvas, valid_mask = _trim_content_crop(canvas, valid_mask, affines, bg_masks, N, canvas_h, canvas_w)
         session.mark(PipelineStage.CONTENT_TRIM)
 
         # ── Stage 13: Morphological boundary crop ───────────────────────────
@@ -1275,8 +1214,7 @@ class _RunStageMixin(_Base):
         _coverage = 1.0 - float(_gap_mask.mean()) / 255.0
         if _coverage < 0.95 and _gap_mask.any():
             logger.debug(
-                f"[Stitch]   Coverage {_coverage * 100:.1f}% < 95%; "
-                f"auto-activating border fill for black corners."
+                f"[Stitch]   Coverage {_coverage * 100:.1f}% < 95%; auto-activating border fill for black corners."
             )
             try:
                 canvas = _telea_fill_gaps(canvas, _gap_mask)
@@ -1284,9 +1222,7 @@ class _RunStageMixin(_Base):
                 logger.info("[Stitch]   TELEA border fill complete.")
             except Exception as _telea_e:
                 session.mark(PipelineStage.INPAINT, skipped=True, error=str(_telea_e))
-                logger.info(
-                    f"[Stitch]   TELEA border fill failed ({_telea_e}); keeping canvas as-is."
-                )
+                logger.info(f"[Stitch]   TELEA border fill failed ({_telea_e}); keeping canvas as-is.")
         else:
             session.mark(PipelineStage.INPAINT, skipped=True)
 
@@ -1321,19 +1257,15 @@ class _RunStageMixin(_Base):
                 propose_overlap_bridge_pairs,
             )
 
-            extra_proposals, ov_telemetry = propose_overlap_bridge_pairs(
-                frames, bg_masks
-            )
+            extra_proposals, ov_telemetry = propose_overlap_bridge_pairs(frames, bg_masks)
             if proposal_telemetry is not None:
                 proposal_telemetry["overlap_proposal"] = ov_telemetry
             if ov_telemetry.get("stopped_reason"):
                 logger.warning(
-                    "[Stitch]   Overlap proposal stopped: %s "
-                    "(anchors=%d, bridges=%d)",
+                    "[Stitch]   Overlap proposal stopped: %s (anchors=%d, bridges=%d)",
                     ov_telemetry["stopped_reason"],
                     ov_telemetry["provisional_anchors"],
-                    ov_telemetry["overlap_bridge_added"]
-                    + ov_telemetry["component_bridge_added"],
+                    ov_telemetry["overlap_bridge_added"] + ov_telemetry["component_bridge_added"],
                 )
 
         return _pairwise_match(
@@ -1375,28 +1307,16 @@ class _RunStageMixin(_Base):
         if edges or len(frames) < 2 or not edgeless_reproposal_enabled():
             return edges
         composed: list = []
-        kept_orig = (
-            kept_original_indices(pre_dedup_paths, image_paths)
-            if edgeless_compose_enabled()
-            else None
-        )
+        kept_orig = kept_original_indices(pre_dedup_paths, image_paths) if edgeless_compose_enabled() else None
         if kept_orig is not None:
-            composed = compose_retained_adjacent_edges(
-                pre_dedup_edges, kept_orig, frames, bg_masks
-            )
+            composed = compose_retained_adjacent_edges(pre_dedup_edges, kept_orig, frames, bg_masks)
         edge_stage_counts["edgeless_compose_input"] = len(composed)
         if composed:
-            edges = self._filter_edges(
-                composed, image_paths, frame_h, frame_w, frames, bg_masks
-            )
+            edges = self._filter_edges(composed, image_paths, frame_h, frame_w, frames, bg_masks)
         edge_stage_counts["edgeless_compose_output"] = len(edges)
         if not edges:
-            reproposed = self._rematch_retained_adjacent_edges(
-                frames, bg_masks, active_loftr
-            )
-            edges = self._filter_edges(
-                reproposed, image_paths, frame_h, frame_w, frames, bg_masks
-            )
+            reproposed = self._rematch_retained_adjacent_edges(frames, bg_masks, active_loftr)
+            edges = self._filter_edges(reproposed, image_paths, frame_h, frame_w, frames, bg_masks)
             edge_stage_counts["edgeless_reproposal_input"] = len(reproposed)
             edge_stage_counts["edgeless_reproposal_output"] = len(edges)
         if edges:
@@ -1468,15 +1388,11 @@ class _RunStageMixin(_Base):
                     torch.cuda.empty_cache()
                     self._sea_raft = None
             except Exception as _ecc_e:
-                logger.info(
-                    f"[Stitch]   SEA-RAFT failed ({_ecc_e}); falling back to ECC."
-                )
+                logger.info(f"[Stitch]   SEA-RAFT failed ({_ecc_e}); falling back to ECC.")
                 if self.use_ecc:
                     affines = _ecc_refine(frames, affines, bg_masks)
                     refine_src = "sea_raft_ecc_fallback"
-                    logger.info(
-                        "[Stitch] Stage 8 complete: ECC refinement done (fallback)."
-                    )
+                    logger.info("[Stitch] Stage 8 complete: ECC refinement done (fallback).")
         elif self.use_ecc:
             affines = _ecc_refine(frames, affines, bg_masks)
             refine_src = "ecc"

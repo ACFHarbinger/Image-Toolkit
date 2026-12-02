@@ -12,6 +12,7 @@ canonical runner does not insert new HITL checkpoints here (that is M1c).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import time
@@ -112,9 +113,7 @@ def snapshot_pipeline_config(host: Any) -> dict[str, Any]:
     snap: dict[str, Any] = {key: getattr(host, key, None) for key in _CONFIG_KEYS}
     extra = getattr(host, "kwargs", None)
     if isinstance(extra, Mapping):
-        snap["kwargs"] = {
-            key: value for key, value in extra.items() if key != "pause_hook"
-        }
+        snap["kwargs"] = {key: value for key, value in extra.items() if key != "pause_hook"}
     return snap
 
 
@@ -228,9 +227,7 @@ class PipelineSession:
         pause_hook: PauseHook | None = None,
         telemetry: TelemetrySink | None = None,
     ) -> PipelineSession:
-        snap = dict(config) if config is not None else (
-            snapshot_pipeline_config(host) if host is not None else {}
-        )
+        snap = dict(config) if config is not None else (snapshot_pipeline_config(host) if host is not None else {})
         from .manifest import (
             configure_reproducibility,
             current_profile,
@@ -344,33 +341,25 @@ class PipelineSession:
         self.gain_telemetry = dict(payload)
         residual = payload.get("mean_residual", payload.get("clamp_residual"))
         if residual is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self.telemetry.metric(
                     METRIC_GAIN_CLAMP_RESIDUAL,
                     float(residual),
                     unit="1",
                 )
-            except Exception:
-                pass
 
     def note_seam_feasibility(self, payload: Mapping[str, Any]) -> None:
         # Drop image crops if a caller forwards seam_meta_out wholesale.
-        clean = {
-            key: value
-            for key, value in payload.items()
-            if key != "seam_crops"
-        }
+        clean = {key: value for key, value in payload.items() if key != "seam_crops"}
         self.seam_feasibility = clean
         energy = clean.get("cut_energy", clean.get("energy", clean.get("max_seam_lum_step")))
         if energy is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self.telemetry.metric(
                     METRIC_SEAM_CUT_ENERGY,
                     float(energy),
                     unit="1",
                 )
-            except Exception:
-                pass
 
     def observability(self) -> dict[str, Any]:
         return {
@@ -443,14 +432,10 @@ class PipelineSession:
                 self.output_hashes[out] = digest
         peak_vram = self.resources.peak_vram_bytes
         if peak_vram is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self.telemetry.metric(METRIC_VRAM_PEAK_BYTES, float(peak_vram), unit="By")
-            except Exception:
-                pass
-        try:
+        with contextlib.suppress(Exception):
             self.telemetry.close()
-        except Exception:
-            pass
 
     def _host_telemetry(self) -> Any | None:
         """Image-Toolkit writer when present; no-op in standalone ASP."""
@@ -479,10 +464,8 @@ class PipelineSession:
             self._span_id = None
 
     def _end_stage_span(self, record: StageRecord, error: str | None = None) -> None:
-        duration_ms = (
-            None if record.duration_s is None else round(record.duration_s * 1000, 3)
-        )
-        try:
+        duration_ms = None if record.duration_s is None else round(record.duration_s * 1000, 3)
+        with contextlib.suppress(Exception):
             self.telemetry.span_end(
                 f"asp.stage.{record.name}",
                 span_id=self._otel_span_id,
@@ -490,14 +473,12 @@ class PipelineSession:
                 error=error,
                 attributes={"asp.stage": record.name},
             )
-        except Exception:
-            pass
         self._otel_span_id = None
         tel = self._host_telemetry()
         if tel is None or self._span_id is None:
             self._span_id = None
             return
-        try:
+        with contextlib.suppress(Exception):
             tel.end_span(
                 "asp",
                 f"stage.{record.name}",
@@ -505,8 +486,6 @@ class PipelineSession:
                 duration_ms=duration_ms,
                 span_id=self._span_id,
             )
-        except Exception:
-            pass
         self._span_id = None
 
     def experiment_manifest(self) -> dict[str, Any]:
@@ -544,10 +523,7 @@ class PipelineSession:
         payload = {
             "stages": self.stage_names(),
             "identity": self.identity,
-            "fallbacks": [
-                {"identity": item.get("identity"), "reason": item.get("reason")}
-                for item in self.fallbacks
-            ],
+            "fallbacks": [{"identity": item.get("identity"), "reason": item.get("reason")} for item in self.fallbacks],
             "artifact_keys": sorted(self.artifacts),
             "config": json_safe(self.config),
         }

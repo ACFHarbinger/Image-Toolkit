@@ -64,16 +64,12 @@ def plate_single_pose_safe_for_phases(
     source_has_multiple_phases: bool = False,
 ) -> bool:
     """A single plate requires aligned, single-phase provenance."""
-    return (
-        not source_has_multiple_phases
-        and (
-            not phase_ids
-            or (len(phase_ids) == n_frames and len(set(phase_ids)) <= 1)
-        )
+    return not source_has_multiple_phases and (
+        not phase_ids or (len(phase_ids) == n_frames and len(set(phase_ids)) <= 1)
     )
 
 
-def _build_aligned_background_plate(
+def _build_aligned_background_plate(  # noqa: C901
     warped_frames: list[np.ndarray],
     warped_bg: list[np.ndarray | None],
     H: int,
@@ -125,7 +121,7 @@ def _build_aligned_background_plate(
             else np.ones((H, W), dtype=bool)
         )
         if i < len(warped_bg) and warped_bg[i] is not None:
-            if warped_bg[i].dtype == np.uint8:
+            if warped_bg[i].dtype == np.uint8:  # noqa: SIM108 - keeps the P4 mask note
                 # P4: 255 = confirmed bg, 128 = uncertain (excluded), 0 = fg
                 bg = warped_bg[i] > 200
             else:
@@ -169,9 +165,7 @@ def _build_aligned_background_plate(
                 # Compute gradient magnitude of median vs individual samples
                 valid_band_mask = np.zeros((bh, W), dtype=bool)
                 valid_band_mask[valid] = True
-                gray_med = cv2.cvtColor(
-                    np.clip(np.nan_to_num(med), 0, 255).astype(np.uint8), cv2.COLOR_BGR2GRAY
-                )
+                gray_med = cv2.cvtColor(np.clip(np.nan_to_num(med), 0, 255).astype(np.uint8), cv2.COLOR_BGR2GRAY)
                 edges = cv2.Canny(gray_med, 50, 150) > 0
                 edge_overlap = edges & valid_band_mask
 
@@ -209,7 +203,7 @@ def _build_aligned_background_plate(
     return plate, valid_plate_mask
 
 
-def composite_plate_single_pose(
+def composite_plate_single_pose(  # noqa: C901
     warped_frames: list[np.ndarray],
     warped_bg: list[np.ndarray | None],
     canvas: np.ndarray,
@@ -262,7 +256,7 @@ def composite_plate_single_pose(
         wf = warped_frames[i]
         has_content = wf.max(axis=2) > 5
         if i < len(warped_bg) and warped_bg[i] is not None:
-            if warped_bg[i].dtype == np.uint8:
+            if warped_bg[i].dtype == np.uint8:  # noqa: SIM108 - keeps the P4 mask note
                 # Foreground is confirmed character cel (value < 64)
                 fg = has_content & (warped_bg[i] < 64)
             else:
@@ -335,10 +329,10 @@ def composite_plate_single_pose(
             # Compactness & boundary truncation penalty
             ys, xs = np.where(fg_i)
             h_f, w_f = warped_frames[i].shape[:2]
-            touch_top = (ys.min() <= 1)
-            touch_bottom = (ys.max() >= h_f - 2)
-            touch_left = (xs.min() <= 1)
-            touch_right = (xs.max() >= w_f - 2)
+            touch_top = ys.min() <= 1
+            touch_bottom = ys.max() >= h_f - 2
+            touch_left = xs.min() <= 1
+            touch_right = xs.max() >= w_f - 2
             trunc_penalty = 0.5 if (touch_top or touch_bottom or touch_left or touch_right) else 1.0
 
             # Score = coverage * truncation penalty
@@ -369,13 +363,15 @@ def composite_plate_single_pose(
             result[chosen_fg] = warped_frames[best_frame][chosen_fg]
 
         claimed_map[chosen_fg] = best_frame
-        meta["zones"].append({
-            "label": int(label_idx),
-            "area": zone_area,
-            "chosen_frame": int(best_frame),
-            "score": float(best_score),
-            "candidates": [(int(c[0]), int(c[1]), float(c[2])) for c in candidates],
-        })
+        meta["zones"].append(
+            {
+                "label": int(label_idx),
+                "area": zone_area,
+                "chosen_frame": int(best_frame),
+                "score": float(best_score),
+                "candidates": [(int(c[0]), int(c[1]), float(c[2])) for c in candidates],
+            }
+        )
 
     meta["n_claimed_pixels"] = int((claimed_map >= 0).sum())
     if return_plate_valid:
@@ -498,9 +494,7 @@ def _blend_phase_plates(
         right_fill = np.where(right_valid[..., None], rf, lf)
         cy0 = max(0, y0 - half)
         cy1 = min(H, y1 + half)
-        crop_alpha = np.ascontiguousarray(
-            np.broadcast_to((1.0 - t)[cy0:cy1, None], (cy1 - cy0, W))
-        )
+        crop_alpha = np.ascontiguousarray(np.broadcast_to((1.0 - t)[cy0:cy1, None], (cy1 - cy0, W)))
         merged_crop = _laplacian_blend(
             np.ascontiguousarray(np.clip(left_fill[cy0:cy1], 0, 255).astype(np.uint8)),
             np.ascontiguousarray(np.clip(right_fill[cy0:cy1], 0, 255).astype(np.uint8)),
@@ -539,10 +533,10 @@ def composite_plate_multiphase(
     phase_results: dict[int, tuple[np.ndarray, np.ndarray, dict, np.ndarray, int, int]] = {}
     for phase, start, end in spans:
         result, claimed, meta, plate_valid = composite_plate_single_pose(
-            warped_frames[start:end + 1],
-            warped_bg[start:end + 1],
+            warped_frames[start : end + 1],
+            warped_bg[start : end + 1],
             canvas,
-            warped_valid=warped_valid[start:end + 1],
+            warped_valid=warped_valid[start : end + 1],
             edge_preserve=edge_preserve,
             multiband=multiband,
             return_plate_valid=True,
@@ -561,12 +555,17 @@ def composite_plate_multiphase(
         for zone in meta["zones"]:
             zone_out = dict(zone)
             zone_out["chosen_frame"] += start
-            zone_out["candidates"] = [
-                (idx + start, area, score) for idx, area, score in zone["candidates"]
-            ]
+            zone_out["candidates"] = [(idx + start, area, score) for idx, area, score in zone["candidates"]]
             zones.append(zone_out)
-        ownership_spans.append({"phase": phase, "start": start, "end": end, "zones": zones,
-                                "n_claimed_pixels": int((phase_claimed >= 0).sum())})
+        ownership_spans.append(
+            {
+                "phase": phase,
+                "start": start,
+                "end": end,
+                "zones": zones,
+                "n_claimed_pixels": int((phase_claimed >= 0).sum()),
+            }
+        )
 
     for phase in physical_phase_order[1:]:
         right, right_claimed, _meta, right_valid, _start, _end = phase_results[phase]
@@ -575,9 +574,7 @@ def composite_plate_multiphase(
         if len(left_rows) == 0 or len(right_rows) == 0:
             continue
         seam_y = int(round((left_rows[-1] + right_rows[0]) / 2.0))
-        result, claimed = _blend_phase_plates(
-            result, claimed, valid, right, right_claimed, right_valid, seam_y
-        )
+        result, claimed = _blend_phase_plates(result, claimed, valid, right, right_claimed, right_valid, seam_y)
         valid |= right_valid
 
     metadata = {

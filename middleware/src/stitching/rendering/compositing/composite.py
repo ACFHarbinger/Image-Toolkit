@@ -41,8 +41,7 @@ def _multiphase_plate_plan(
     if not spans or any(end - start + 1 < 2 for _phase, start, end in spans):
         if _dbg:
             print(
-                f"[Stitch]   plate_multiphase plan: reject (thin/empty span; "
-                f"phase_ids={list(phase_ids)} spans={spans})"
+                f"[Stitch]   plate_multiphase plan: reject (thin/empty span; phase_ids={list(phase_ids)} spans={spans})"
             )
         return None
     sorted_indices = sorted(range(n_frames), key=lambda index: float(affines[index][1, 2]))
@@ -67,10 +66,7 @@ def _multiphase_plate_plan(
         direction = "reverse"
     else:
         if _dbg:
-            print(
-                f"[Stitch]   plate_multiphase plan: reject (non-monotone physical_order "
-                f"{physical_order})"
-            )
+            print(f"[Stitch]   plate_multiphase plan: reject (non-monotone physical_order {physical_order})")
         return None
     if _dbg:
         print(
@@ -80,7 +76,7 @@ def _multiphase_plate_plan(
     return spans, physical_order, direction
 
 
-def _composite_foreground(
+def _composite_foreground(  # noqa: C901
     warped_corr: list[np.ndarray],
     warped_fgs: list[np.ndarray],
     canvas: np.ndarray,
@@ -108,10 +104,7 @@ def _composite_foreground(
     ty_range = float(tys.max() - tys.min())
     tx_range = float(txs.max() - txs.min())
     if tx_range > 0 and ty_range / max(tx_range, 1.0) < 0.1:
-        print(
-            "[Stitch]   Horizontal scroll — temporal median is already optimal, "
-            "skipping zone composite."
-        )
+        print("[Stitch]   Horizontal scroll — temporal median is already optimal, skipping zone composite.")
         return canvas.copy()
 
     # Strip centres and ownership ordering
@@ -136,8 +129,7 @@ def _composite_foreground(
         N,
         include_valid=True,
         preserve_ternary=(
-            os.environ.get("ASP_PLATE_SINGLE_POSE", "0") == "1"
-            or os.environ.get("ASP_PLATE_MULTIPHASE", "0") == "1"
+            os.environ.get("ASP_PLATE_SINGLE_POSE", "0") == "1" or os.environ.get("ASP_PLATE_MULTIPHASE", "0") == "1"
         ),
     )
 
@@ -151,8 +143,10 @@ def _composite_foreground(
         plate_single_pose_safe_for_phases,
     )
 
-    if plate_single_pose_enabled() and N >= 2 and plate_single_pose_safe_for_phases(
-        phase_ids, N, source_has_multiple_phases
+    if (
+        plate_single_pose_enabled()
+        and N >= 2
+        and plate_single_pose_safe_for_phases(phase_ids, N, source_has_multiple_phases)
     ):
         edge_preserve = os.environ.get("ASP_PLATE_EDGE_PRESERVE", "1") != "0"
         multiband = plate_multiband_enabled()
@@ -168,10 +162,7 @@ def _composite_foreground(
             seam_meta_out["plate_single_pose"] = True
             seam_meta_out["n_claimed"] = int((claimed >= 0).sum())
             seam_meta_out["plate_ownership"] = plate_meta
-        print(
-            "[Stitch]   plate_single_pose composite "
-            f"(ASP_PLATE_SINGLE_POSE=1, multiband={multiband})."
-        )
+        print(f"[Stitch]   plate_single_pose composite (ASP_PLATE_SINGLE_POSE=1, multiband={multiband}).")
         return result
     if plate_single_pose_enabled() and plate_multiphase_enabled() and N >= 2:
         plan = _multiphase_plate_plan(phase_ids, affines, N)
@@ -179,10 +170,7 @@ def _composite_foreground(
             spans, physical_order, direction = plan
             n_phases = len(spans)
             estimate = 2.0 + 3.0 * n_phases
-            print(
-                f"[Stitch]   plate_multiphase: {n_phases} phases -> "
-                f"~{estimate:.1f} GiB peak RSS estimated"
-            )
+            print(f"[Stitch]   plate_multiphase: {n_phases} phases -> ~{estimate:.1f} GiB peak RSS estimated")
             edge_preserve = os.environ.get("ASP_PLATE_EDGE_PRESERVE", "1") != "0"
             multiband = plate_multiband_enabled()
             result, claimed, plate_meta = composite_plate_multiphase(
@@ -214,10 +202,7 @@ def _composite_foreground(
     if coherence_v2_enabled() and N >= 2:
         from .coherence_v2 import composite_coherence_v2, fg_mask_from_warped
 
-        fgs = [
-            fg_mask_from_warped(warped_list[i], warped_bg[i] if i < len(warped_bg) else None)
-            for i in range(N)
-        ]
+        fgs = [fg_mask_from_warped(warped_list[i], warped_bg[i] if i < len(warped_bg) else None) for i in range(N)]
         result, claimed, claimed_meta = composite_coherence_v2(warped_list, fgs, canvas)
         if seam_meta_out is not None:
             seam_meta_out["coherence_v2"] = True
@@ -228,75 +213,127 @@ def _composite_foreground(
 
     # P4 ternary masks are only consumed by P1/M3. Legacy seam code has a
     # boolean-mask contract, so normalize the handoff after a plate skip.
-    warped_bg = [
-        _confirmed_background(mask) if mask is not None else None
-        for mask in warped_bg
-    ]
+    warped_bg = [_confirmed_background(mask) if mask is not None else None for mask in warped_bg]
 
     # Normalise warped frames
-    warped_norm, frame_gains = _normalize_warped_frames(
-        canvas, warped_list, warped_bg, order, N, H, W
-    )
+    warped_norm, frame_gains = _normalize_warped_frames(canvas, warped_list, warped_bg, order, N, H, W)
 
     # Optimize boundary placement and feathers
     boundaries, feathers = _optimize_boundaries_and_feathers(
-        warped_norm, order, initial_boundaries, bg_masks, affines, frames,
-        frame_gains, warped_bg, H, W, N,
+        warped_norm,
+        order,
+        initial_boundaries,
+        bg_masks,
+        affines,
+        frames,
+        frame_gains,
+        warped_bg,
+        H,
+        W,
+        N,
     )
 
     # Foreground pose registration
     seam_single_pose, seam_post_diffs, seam_synthesized = _register_foreground_poses(
-        warped_norm, warped_bg, order, boundaries, feathers, affines, frames,
-        seam_overrides, ty_range, tx_range, H, W, N, phase_ids,
+        warped_norm,
+        warped_bg,
+        order,
+        boundaries,
+        feathers,
+        affines,
+        frames,
+        seam_overrides,
+        ty_range,
+        tx_range,
+        H,
+        W,
+        N,
+        phase_ids,
     )
 
     # Adaptive feather refinement and canonical crop synthesis
     seam_canonical_crops = _adapt_feathers_and_synthesize(
-        seam_post_diffs, seam_single_pose, seam_synthesized, feathers,
-        boundaries, order, affines, frames, warped_norm, H, W,
+        seam_post_diffs,
+        seam_single_pose,
+        seam_synthesized,
+        feathers,
+        boundaries,
+        order,
+        affines,
+        frames,
+        warped_norm,
+        H,
+        W,
     )
 
     # Equalise inter-frame luminance before seam finding.
     if _GLOBAL_GAIN_COMP and len(warped_norm) >= 2:
         if _JOINT_GAIN_SOLVE:
-            warped_norm = _apply_joint_gain_solve(
-                warped_norm, warped_bg, robust=_JOINT_GAIN_ROBUST
-            )
+            warped_norm = _apply_joint_gain_solve(warped_norm, warped_bg, robust=_JOINT_GAIN_ROBUST)
         else:
             warped_norm = _equalize_warped_gains(warped_norm, block_size=32)
 
     # Try global GraphCut / Canvas-space DP composite
     global_res = _try_global_seam_composite(
-        warped_norm, warped_bg, canvas, H, W, N, boundaries,
-        seam_post_diffs, seam_single_pose, seam_meta_out
+        warped_norm, warped_bg, canvas, H, W, N, boundaries, seam_post_diffs, seam_single_pose, seam_meta_out
     )
     if global_res is not None:
         return global_res
 
     # Hard-partition fill
-    result = _initial_hard_partition_fill(
-        canvas, warped_norm, warped_bg, order, boundaries, N, H
-    )
+    result = _initial_hard_partition_fill(canvas, warped_norm, warped_bg, order, boundaries, N, H)
 
     # Pre-compute seam DP paths
     _precomp_paths, _eff_exclusion = _precompute_seam_paths(
-        result, boundaries, order, feathers, warped_norm, warped_bg,
-        frame_keys, seam_path_cache, exclusion_masks, seam_overrides, paint_mask, H, W
+        result,
+        boundaries,
+        order,
+        feathers,
+        warped_norm,
+        warped_bg,
+        frame_keys,
+        seam_path_cache,
+        exclusion_masks,
+        seam_overrides,
+        paint_mask,
+        H,
+        W,
     )
 
     # Laplacian blend at each boundary seam zone
     for k in range(len(boundaries)):
         by = boundaries[k]
         _process_single_seam(
-            k, by, result, order, feathers, warped_norm, warped_bg,
-            seam_single_pose, seam_post_diffs, seam_synthesized, seam_canonical_crops,
-            seam_overrides, _precomp_paths, _eff_exclusion, seam_meta_out, H, W
+            k,
+            by,
+            result,
+            order,
+            feathers,
+            warped_norm,
+            warped_bg,
+            seam_single_pose,
+            seam_post_diffs,
+            seam_synthesized,
+            seam_canonical_crops,
+            seam_overrides,
+            _precomp_paths,
+            _eff_exclusion,
+            seam_meta_out,
+            H,
+            W,
         )
 
     # Post-composite audit and annotations
     result = _audit_and_annotate_composite(
-        result, boundaries, order, feathers, warped_norm, _precomp_paths,
-        seam_post_diffs, seam_single_pose, seam_meta_out
+        result,
+        boundaries,
+        order,
+        feathers,
+        warped_norm,
+        _precomp_paths,
+        seam_post_diffs,
+        seam_single_pose,
+        seam_meta_out,
     )
 
     return result

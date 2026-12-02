@@ -12,6 +12,7 @@ import logging
 
 import cv2
 import numpy as np
+
 from middleware.src.constants import NEAR_DUP_LUMA_THRESH
 
 logger = logging.getLogger(__name__)
@@ -35,9 +36,7 @@ def _dedup_near_static_frames(
     if N < 3:
         return None, frames, scans_frames, bg_masks, image_paths, N
 
-    _luma_cache = [
-        cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32) for f in frames
-    ]
+    _luma_cache = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32) for f in frames]
     keep = [True] * N
     _prev_kept = 0
     for _fi in range(1, N):
@@ -49,25 +48,17 @@ def _dedup_near_static_frames(
         diff = float(np.abs(_la - _lb).mean())
         if diff < NEAR_DUP_LUMA_THRESH:
             keep[_fi] = False
-            logger.debug(
-                f"[Stitch]   Dedup: frame {_fi} ≈ frame {_prev_kept} "
-                f"(luma_diff={diff:.2f}) — dropped."
-            )
+            logger.debug(f"[Stitch]   Dedup: frame {_fi} ≈ frame {_prev_kept} (luma_diff={diff:.2f}) — dropped.")
         else:
             _prev_kept = _fi
     if not all(keep):
         keep_idx = [i for i, k in enumerate(keep) if k]
         frames = [frames[i] for i in keep_idx]
-        scans_frames = (
-            [scans_frames[i] for i in keep_idx] if scans_frames else []
-        )  # §1.9C
+        scans_frames = [scans_frames[i] for i in keep_idx] if scans_frames else []  # §1.9C
         bg_masks = [bg_masks[i] for i in keep_idx]
         image_paths = [image_paths[i] for i in keep_idx]
         N = len(frames)
-        logger.debug(
-            f"[Stitch]   Dedup complete: {sum(not k for k in keep)} "
-            f"removed, {N} remain."
-        )
+        logger.debug(f"[Stitch]   Dedup complete: {sum(not k for k in keep)} removed, {N} remain.")
         if N < 2:
             # The caller routes registration to the pre-dedup set.
             return (

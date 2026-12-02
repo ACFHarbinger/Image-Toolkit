@@ -144,9 +144,8 @@ def _resolve_out_path(args, repo_root: str) -> str:
 def build_dashboard(args):
     """Constructs (but does not show/exec) the inspector window — split out so a
     smoke test can build it under an offscreen QPA without an event loop."""
-    from middleware.src.stitching_evaluation.ui.main_window import InspectorWindow
-
     from middleware.benchmark.asp import run_history
+    from middleware.src.stitching_evaluation.ui.main_window import InspectorWindow
 
     repo_root = repo_root_from(__file__)
     default_view = DISPLAY_PIXEL if args.default_view == "pixel" else DISPLAY_RAW
@@ -196,8 +195,10 @@ def _run_inspector(args) -> None:
     if remaining:
         print(f"{remaining}/{window.total_datasets} dataset(s) still to rate. Output: {window.out_path}")
     else:
-        print(f"All {window.total_datasets} dataset(s) already rated in {window.out_path}. "
-              "Opening anyway — use the queue sidebar to revisit any of them.")
+        print(
+            f"All {window.total_datasets} dataset(s) already rated in {window.out_path}. "
+            "Opening anyway — use the queue sidebar to revisit any of them."
+        )
     window.show()
     app.exec()
     rated = sum(1 for entry in window.evaluations.values() if entry.is_rated())

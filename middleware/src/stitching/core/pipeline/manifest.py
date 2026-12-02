@@ -7,6 +7,7 @@ treats duration-only deltas as expected timing noise.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -87,10 +88,8 @@ def configure_reproducibility() -> dict[str, Any]:
             torch.backends.cudnn.deterministic = True
             torch.use_deterministic_algorithms(True, warn_only=True)
             torch.set_num_threads(1)
-            try:
+            with contextlib.suppress(RuntimeError):
                 torch.set_num_interop_threads(1)
-            except RuntimeError:
-                pass
         except Exception:
             pass
         applied = True
@@ -125,9 +124,7 @@ def reproducibility_snapshot() -> dict[str, Any]:
                 "torch_threads": torch.get_num_threads(),
                 "torch_interop_threads": torch.get_num_interop_threads(),
                 "torch_device": "cuda" if torch.cuda.is_available() else "cpu",
-                "cuda_device_name": (
-                    torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
-                ),
+                "cuda_device_name": (torch.cuda.get_device_name(0) if torch.cuda.is_available() else None),
                 "cudnn_deterministic": bool(torch.backends.cudnn.deterministic),
                 "cudnn_benchmark": bool(torch.backends.cudnn.benchmark),
                 "deterministic_algorithms": bool(torch.are_deterministic_algorithms_enabled()),
@@ -247,11 +244,7 @@ def effective_asp_env() -> dict[str, str]:
         keys = set(asp_schema())
     except Exception:
         keys = {key for key in os.environ if key.startswith("ASP_")}
-    return {
-        key: os.environ[key]
-        for key in sorted(keys)
-        if key in os.environ
-    }
+    return {key: os.environ[key] for key in sorted(keys) if key in os.environ}
 
 
 def current_profile() -> str:
@@ -340,13 +333,15 @@ def compare_traces(session_a: PipelineSession, session_b: PipelineSession) -> Tr
 
 def build_experiment_manifest(session: PipelineSession) -> dict[str, Any]:
     resources = getattr(session, "resources", None)
-    resource_dict = resources.as_dict() if resources is not None else {
-        "peak_rss_bytes": 0,
-        "peak_vram_bytes": None,
-    }
-    input_hashes = getattr(session, "input_hashes", None) or hash_paths(
-        list(session.inputs.image_paths)
+    resource_dict = (
+        resources.as_dict()
+        if resources is not None
+        else {
+            "peak_rss_bytes": 0,
+            "peak_vram_bytes": None,
+        }
     )
+    input_hashes = getattr(session, "input_hashes", None) or hash_paths(list(session.inputs.image_paths))
     output_hashes = getattr(session, "output_hashes", None) or {}
     wall_s = None
     if session.finished_at is not None:
@@ -375,10 +370,7 @@ def build_experiment_manifest(session: PipelineSession) -> dict[str, Any]:
         },
         "timings": {
             "wall_s": wall_s,
-            "stages": [
-                {"name": record.name, "duration_s": record.duration_s}
-                for record in session.stages
-            ],
+            "stages": [{"name": record.name, "duration_s": record.duration_s} for record in session.stages],
         },
         "resources": resource_dict,
         "trace": {

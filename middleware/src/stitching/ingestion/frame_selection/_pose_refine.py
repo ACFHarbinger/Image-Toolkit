@@ -72,9 +72,7 @@ def _path_structurally_safe(
         return False
 
     advances = [
-        (cumpos[b] - cumpos[a]) * dominant_sign
-        if dominant_sign
-        else abs(cumpos[b] - cumpos[a])
+        (cumpos[b] - cumpos[a]) * dominant_sign if dominant_sign else abs(cumpos[b] - cumpos[a])
         for a, b in zip(path, path[1:], strict=False)
     ]
     positive = [advance for advance in advances if advance > 0]
@@ -86,14 +84,8 @@ def _path_structurally_safe(
         return False
 
     if phase_ids is not None:
-        baseline_crossings = sum(
-            phase_ids[a] != phase_ids[b]
-            for a, b in zip(baseline, baseline[1:], strict=False)
-        )
-        path_crossings = sum(
-            phase_ids[a] != phase_ids[b]
-            for a, b in zip(path, path[1:], strict=False)
-        )
+        baseline_crossings = sum(phase_ids[a] != phase_ids[b] for a, b in zip(baseline, baseline[1:], strict=False))
+        path_crossings = sum(phase_ids[a] != phase_ids[b] for a, b in zip(path, path[1:], strict=False))
         if path_crossings > baseline_crossings + 1:
             return False
     return True
@@ -112,7 +104,7 @@ def _pose_distance(
     return _fg_center_diff(thumbs[a], thumbs[b], fg_thumb_mask)
 
 
-def _global_pose_path(
+def _global_pose_path(  # noqa: C901
     selected_v1: list[int],
     N: int,
     thumbs: list[np.ndarray],
@@ -300,17 +292,11 @@ def _pass2_pose_refine(  # noqa: C901
             continue
         if dinov2_features is not None:
             curr_score = _pose_distance(s_prev, s_curr, thumbs, dinov2_features, fg_thumb_mask)
-            scores = [
-                _pose_distance(s_prev, c, thumbs, dinov2_features, fg_thumb_mask)
-                for c in candidates
-            ]
+            scores = [_pose_distance(s_prev, c, thumbs, dinov2_features, fg_thumb_mask) for c in candidates]
         else:
             last_t = thumbs[s_prev]
             curr_score = _fg_center_diff(last_t, thumbs[s_curr], fg_thumb_mask)
-            scores = [
-                _fg_center_diff(last_t, thumbs[c], fg_thumb_mask)
-                for c in candidates
-            ]
+            scores = [_fg_center_diff(last_t, thumbs[c], fg_thumb_mask) for c in candidates]
         # Hold-block tie-breaking: candidates from the same hold block as
         # s_prev have pose identical to the previous anchor frame.  Their
         # pixel L1 is near-zero not because the pose is good but because
@@ -320,19 +306,14 @@ def _pass2_pose_refine(  # noqa: C901
         # when DINOv2 is active, but kept for consistency.)
         scores_adj = [
             s
-            + (
-                _SAME_HOLD_PENALTY
-                if hold_threshold > 0 and hold_ids[c] == hold_ids[s_prev]
-                else 0.0
-            )
+            + (_SAME_HOLD_PENALTY if hold_threshold > 0 and hold_ids[c] == hold_ids[s_prev] else 0.0)
             # §2.4: opposite-direction bias — penalise a candidate that
             # would cross into a different animation phase than s_prev
             # when a same-phase candidate is available, since cross-phase
             # pairs are harder to align/composite than within-phase ones.
             + (
                 phase_cross_penalty
-                if _cand_phase_ids is not None
-                and _cand_phase_ids[c] != _cand_phase_ids[s_prev]
+                if _cand_phase_ids is not None and _cand_phase_ids[c] != _cand_phase_ids[s_prev]
                 else 0.0
             )
             for s, c in zip(scores, candidates, strict=False)
@@ -344,10 +325,7 @@ def _pass2_pose_refine(  # noqa: C901
             refined.append(best)
             n_subs += 1
             if verbose:
-                print(
-                    f"  [PoseSelect] Slot {k}: {s_curr}→{best} "
-                    f"(score {curr_score:.3f}→{best_score:.3f})"
-                )
+                print(f"  [PoseSelect] Slot {k}: {s_curr}→{best} (score {curr_score:.3f}→{best_score:.3f})")
         else:
             refined.append(s_curr)
     refined.append(selected_v1[-1])

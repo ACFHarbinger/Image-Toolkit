@@ -13,6 +13,7 @@ import logging
 import warnings
 
 import numpy as np
+
 from middleware.src.constants import LANCZOS_BLEED, RENDERING_FADE_ROWS
 
 from . import _native
@@ -63,7 +64,10 @@ def _render_median_gpu_fastpath(  # noqa: C901
         _gpu_kw: dict = {"try_gpu": True} if _native._BATCH_GPU else {}
         warped = _native._batch_render.canvas.warp_frames_to_canvas(
             [np.ascontiguousarray(f) for f in frames],
-            affines_f32, H, W, **_gpu_kw,
+            affines_f32,
+            H,
+            W,
+            **_gpu_kw,
         )
         canvas = np.ascontiguousarray(_native._batch_render.canvas.render_median(warped, **_gpu_kw))
         for w in warped:
@@ -90,9 +94,7 @@ def _render_median_gpu_fastpath(  # noqa: C901
                     local_end = min(H, int(np.ceil(fade_end)))
                     if local_start >= local_end:
                         continue
-                    s_f_full = _warped_stack[:, local_start:local_end, :, :].astype(
-                        np.float32
-                    )
+                    s_f_full = _warped_stack[:, local_start:local_end, :, :].astype(np.float32)
                     m_full = _masks_stack[:, local_start:local_end, :]
                     s_f_no_i = s_f_full.copy()
                     m_no_i = m_full.copy()
@@ -110,13 +112,9 @@ def _render_median_gpu_fastpath(  # noqa: C901
                         med_without = _gpu_nanmedian(s_f_no_i)
                     canvas_ys = np.arange(local_start, local_end, dtype=np.float64)
                     if is_entry:
-                        alphas = np.clip(
-                            (canvas_ys - fade_start) / RENDERING_FADE_ROWS, 0.0, 1.0
-                        )
+                        alphas = np.clip((canvas_ys - fade_start) / RENDERING_FADE_ROWS, 0.0, 1.0)
                     else:
-                        alphas = np.clip(
-                            (fade_end - canvas_ys) / RENDERING_FADE_ROWS, 0.0, 1.0
-                        )
+                        alphas = np.clip((fade_end - canvas_ys) / RENDERING_FADE_ROWS, 0.0, 1.0)
                     alphas = alphas[:, np.newaxis, np.newaxis]
                     blended = (1.0 - alphas) * med_without + alphas * med_with
                     canvas_rows = canvas[local_start:local_end]
@@ -140,9 +138,7 @@ def _render_median_gpu_fastpath(  # noqa: C901
                     local_end = min(W, int(np.ceil(fade_end)))
                     if local_start >= local_end:
                         continue
-                    s_f_full = _warped_stack[:, :, local_start:local_end, :].astype(
-                        np.float32
-                    )
+                    s_f_full = _warped_stack[:, :, local_start:local_end, :].astype(np.float32)
                     m_full = _masks_stack[:, :, local_start:local_end]
                     s_f_no_i = s_f_full.copy()
                     m_no_i = m_full.copy()
@@ -160,13 +156,9 @@ def _render_median_gpu_fastpath(  # noqa: C901
                         med_without = _gpu_nanmedian(s_f_no_i)
                     canvas_xs = np.arange(local_start, local_end, dtype=np.float64)
                     if is_entry:
-                        alphas = np.clip(
-                            (canvas_xs - fade_start) / RENDERING_FADE_ROWS, 0.0, 1.0
-                        )
+                        alphas = np.clip((canvas_xs - fade_start) / RENDERING_FADE_ROWS, 0.0, 1.0)
                     else:
-                        alphas = np.clip(
-                            (fade_end - canvas_xs) / RENDERING_FADE_ROWS, 0.0, 1.0
-                        )
+                        alphas = np.clip((fade_end - canvas_xs) / RENDERING_FADE_ROWS, 0.0, 1.0)
                     alphas = alphas[np.newaxis, :, np.newaxis]
                     blended = (1.0 - alphas) * med_without + alphas * med_with
                     canvas_cols = canvas[:, local_start:local_end]
@@ -175,8 +167,14 @@ def _render_median_gpu_fastpath(  # noqa: C901
         # Animation re-render (same logic as the chunked path).
         if not skip_anim:
             canvas = _render_animation_repaint(
-                canvas, frames, affines, bg_masks, H, W,
-                _baselines=None, confidence_weights=None,
+                canvas,
+                frames,
+                affines,
+                bg_masks,
+                H,
+                W,
+                _baselines=None,
+                confidence_weights=None,
             )
         return canvas, valid_mask
     except Exception as _e:
