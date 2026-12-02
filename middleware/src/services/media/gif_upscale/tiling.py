@@ -15,15 +15,16 @@ def process_tiled(
     frame: np.ndarray,
     function: TileFn,
     *,
-    scale: int = 1,
+    scale: float = 1,
     tile: int = 256,
     overlap: int = 16,
     min_tile: int = 32,
 ) -> np.ndarray:
     """Run ``function`` on overlapping tiles of an HxW(xC) ``frame`` and blend the results.
 
-    ``function`` must turn an hxw tile into an (h*scale)x(w*scale) one. ``tile``
-    and ``overlap`` are in source pixels; ``overlap`` is capped at half a tile.
+    ``function`` must turn an hxw tile into an (h*scale)x(w*scale) one, and
+    ``scale`` must be a whole number (2.0 is fine). ``tile`` and ``overlap`` are
+    in source pixels; ``overlap`` is capped at half a tile.
     The outer quarter of each overlap is dropped on both sides (tile-border
     artefacts) and the middle half cross-fades, so a kernel whose radius is at
     most ``overlap // 4`` source pixels gives the untiled result.
