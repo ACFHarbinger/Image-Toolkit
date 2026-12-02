@@ -376,6 +376,21 @@ def test_invalid_requests_fail_before_launch(installed, no_launch, operation, in
         installed.run(PLUGIN_ID, operation, inputs)
 
 
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"f": os.getcwd}, "options contain builtin_function_or_method"),
+        ({"paths": [Path("/")]}, "options contain PosixPath"),
+        ({"a": np.array([None], dtype=object)}, "options contain an array of unsupported dtype object"),
+        ({"d": {1: "x"}}, "options contain a dict with non-string keys"),
+    ],
+)
+def test_non_plain_options_fail_before_launch(installed, no_launch, options, message):
+    # options_schema defaults to {"type": "object"}, which accepts any value.
+    with pytest.raises(SchemaValidationError, match=message):
+        installed.run(PLUGIN_ID, "version", options=options)
+
+
 def test_unknown_and_disabled_plugins_fail_before_launch(registry, tmp_path, no_launch):
     with pytest.raises(PluginNotFound, match="install it with"):
         registry.run("nobody.here", "anything")

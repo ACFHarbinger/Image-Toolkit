@@ -206,25 +206,28 @@ def _dispatch_plugin(request: JobRequest) -> Any:
     return plain_result(function(**request.inputs, **request.options))
 
 
-def plain_result(value: Any) -> Any:
-    """Copy a plugin result into builtins and plain ndarrays, rejecting anything else."""
+def plain_result(value: Any, subject: str = "plugin returned") -> Any:
+    """Copy a value into builtins and plain ndarrays, rejecting anything else.
+
+    Guards both directions of the plugin pipe; ``subject`` prefixes the error.
+    """
     if type(value) in _PLAIN_SCALARS:
         return value
     if isinstance(value, np.generic):
-        return plain_result(value.item())
+        return plain_result(value.item(), subject)
     if isinstance(value, np.ndarray):
         array = np.asarray(value)
         if array.dtype.kind not in _PLAIN_ARRAY_KINDS or array.dtype.fields is not None:
-            raise TypeError(f"plugin returned an array of unsupported dtype {array.dtype}")
+            raise TypeError(f"{subject} an array of unsupported dtype {array.dtype}")
         return array
     if type(value) in (list, tuple):
-        return type(value)(plain_result(item) for item in value)
+        return type(value)(plain_result(item, subject) for item in value)
     if type(value) is dict:
         if not all(type(key) is str for key in value):
-            raise TypeError("plugin returned a dict with non-string keys")
-        return {key: plain_result(item) for key, item in value.items()}
+            raise TypeError(f"{subject} a dict with non-string keys")
+        return {key: plain_result(item, subject) for key, item in value.items()}
     raise TypeError(
-        f"plugin returned {type(value).__name__}; results must be numbers, strings, "
+        f"{subject} {type(value).__name__}; values must be numbers, strings, "
         "bytes, lists, tuples, string-keyed dicts or numeric ndarrays"
     )
 

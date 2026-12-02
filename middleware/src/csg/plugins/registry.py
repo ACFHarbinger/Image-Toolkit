@@ -27,6 +27,7 @@ from middleware.src.csg.execution import (
     WorkerCrashed,
     append_diagnostic,
     default_diagnostics_path,
+    plain_result,
 )
 from middleware.src.csg.plugins.errors import (
     InvalidManifest,
@@ -325,6 +326,13 @@ class PluginRegistry:
         inputs, options = dict(inputs or {}), dict(options or {})
         validate(inputs, spec.input_schema, "inputs")
         validate(options, spec.options_schema, "options")
+        # A loose schema such as {"type": "object"} accepts anything, so hold
+        # the request side to the same plain-data allow-list as the replies.
+        try:
+            inputs = plain_result(inputs, "inputs contain")
+            options = plain_result(options, "options contain")
+        except TypeError as error:
+            raise SchemaValidationError(f"{error}; only plain data crosses the worker boundary") from None
         target = PluginTarget(
             plugin_id=plugin_id,
             plugin_version=manifest.plugin_version,
