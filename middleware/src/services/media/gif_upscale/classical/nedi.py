@@ -1,9 +1,11 @@
-"""2x new edge-directed interpolation from the local luminance covariance.
+"""2x edge-directed interpolation steered by the local gradient covariance.
 
-A structure tensor over a small window is the covariance of the luminance
-gradient. Its dominant eigenvector is the edge normal. The 4-tap kernel
-stays wide along the edge and tightens across it, so a horizontal edge is
-not filled from a diagonal pair.
+This is not Li-Orchard NEDI, which solves least-squares weights from the
+low-res covariance and needs a corner-aligned grid; the other scalers here
+are center-aligned. A structure tensor over a small window is the covariance
+of the luminance gradient. Its dominant eigenvector is the edge normal. The
+4-tap kernel stays wide along the edge and tightens across it, so a
+horizontal edge is not filled from a diagonal pair.
 """
 
 from __future__ import annotations
