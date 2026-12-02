@@ -1,8 +1,8 @@
 """Pinned weight files for the GIF upscale backends (#1127, #1133).
 
 Every entry is fetched through ``policy.ensure_weight``, which checks the SHA-256.
-Hashes were computed once from the upstream release assets; the Hugging Face
-mirror of anime-6B has the same bytes. A backend without an entry here has no
+Hashes were computed once from the upstream release assets (Anime4K: the v4.0.1
+tag's GLSL files); the Hugging Face mirror of anime-6B has the same bytes. A backend without an entry here has no
 download path and stays greyed out until its file is cached by hand.
 """
 
@@ -26,6 +26,8 @@ from middleware.src.services.media.gif_upscale.policy import (
 logger = logging.getLogger(__name__)
 
 _RELEASES = "https://github.com/xinntao/Real-ESRGAN/releases/download"
+# Anime4K v4.0.1 tag. The GLSL shaders are the weights: neural/anime4k_cnn.py parses them.
+_ANIME4K = "https://raw.githubusercontent.com/bloc97/Anime4K/4029bf701ecaa15f163cdc49cffe5501c1acf410/glsl"
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,54 @@ WEIGHTS: dict[str, WeightFile] = {
             f"{_RELEASES}/v0.2.5.0/realesr-animevideov3.pth",
             "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d",
             2504012,
+        ),
+        WeightFile(
+            "Anime4K_Restore_CNN_S.glsl",
+            f"{_ANIME4K}/Restore/Anime4K_Restore_CNN_S.glsl",
+            "97c24dc370ab300c108bfaa09db7f175aeff343674842c299cf3940a3d330427",
+            17136,
+        ),
+        WeightFile(
+            "Anime4K_Restore_CNN_M.glsl",
+            f"{_ANIME4K}/Restore/Anime4K_Restore_CNN_M.glsl",
+            "67ea3ed26539e8de3b7d307688535d2ff17e8d147e11dda0247da7770dbecf41",
+            35916,
+        ),
+        WeightFile(
+            "Anime4K_Restore_CNN_L.glsl",
+            f"{_ANIME4K}/Restore/Anime4K_Restore_CNN_L.glsl",
+            "d6efe215e6ee8af1ec560478a91afc1df83fac4ba43b2c806ee61ca2267ed674",
+            69921,
+        ),
+        WeightFile(
+            "Anime4K_Restore_CNN_Soft_M.glsl",
+            f"{_ANIME4K}/Restore/Anime4K_Restore_CNN_Soft_M.glsl",
+            "a78a2c76898e08e09e442a9628c64208c26e8e15789649b8755223f009794c02",
+            36016,
+        ),
+        WeightFile(
+            "Anime4K_Restore_CNN_Soft_L.glsl",
+            f"{_ANIME4K}/Restore/Anime4K_Restore_CNN_Soft_L.glsl",
+            "8f2a5c73b526c6e4c67bce0366f7dcd7410bfa4a31e718240d86f53660788e63",
+            70020,
+        ),
+        WeightFile(
+            "Anime4K_Upscale_CNN_x2_S.glsl",
+            f"{_ANIME4K}/Upscale/Anime4K_Upscale_CNN_x2_S.glsl",
+            "4c53ec2e287908f7ee7bcb266b0170421626d663576468b7d7dafc62962649a4",
+            18638,
+        ),
+        WeightFile(
+            "Anime4K_Upscale_CNN_x2_M.glsl",
+            f"{_ANIME4K}/Upscale/Anime4K_Upscale_CNN_x2_M.glsl",
+            "716e02098a68f0d648761f2b96b4dd139e1cb09b174bb369fca3aa34328fff7e",
+            37685,
+        ),
+        WeightFile(
+            "Anime4K_Upscale_CNN_x2_L.glsl",
+            f"{_ANIME4K}/Upscale/Anime4K_Upscale_CNN_x2_L.glsl",
+            "db1fedf7be82f6fd9034e6bf39b64daf2b7576988bb584ec38f24f5236b1cd97",
+            73443,
         ),
     )
 }

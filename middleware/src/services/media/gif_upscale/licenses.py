@@ -65,7 +65,7 @@ LICENSES: dict[str, LicenseRecord] = {
             "MIT",
             "https://github.com/bloc97/Anime4K",
             "ok",
-            "GitHub repository license is MIT. This tree ports the published shader math.",
+            "GitHub repository license is MIT. v1 push is ported; the v4 CNN modes parse the upstream GLSL, fetched at v4.0.1.",
         ),
         LicenseRecord(
             "animesr",
