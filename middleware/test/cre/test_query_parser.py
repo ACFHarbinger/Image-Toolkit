@@ -112,9 +112,7 @@ class TestQueryParserParsing:
             "filters": [],
             "length_preference_episodes": None,
         }
-        parsed = _run_with_response(
-            None, resp, "something like Evangelion but less depressing"
-        )
+        parsed = _run_with_response(None, resp, "something like Evangelion but less depressing")
         assert parsed.semantic_query != ""
         assert parsed.filters == []
         assert parsed.length_preference_episodes is None
@@ -146,9 +144,7 @@ class TestQueryParserParsing:
             ],
             "length_preference_episodes": 26,
         }
-        parsed = _run_with_response(
-            None, resp, "short highly-rated mecha from the 90s I haven't seen"
-        )
+        parsed = _run_with_response(None, resp, "short highly-rated mecha from the 90s I haven't seen")
         assert "mecha" in parsed.semantic_query.lower()
         assert parsed.length_preference_episodes == 26
         fields = [f.field for f in parsed.filters]
@@ -163,9 +159,7 @@ class TestQueryParserParsing:
             ],
             "length_preference_episodes": None,
         }
-        parsed = _run_with_response(
-            None, resp, "psychological thriller anime rated above 8"
-        )
+        parsed = _run_with_response(None, resp, "psychological thriller anime rated above 8")
         rating_f = [f for f in parsed.filters if f.field == "rating"]
         assert rating_f and rating_f[0].op == "gte" and rating_f[0].value == 8.0
 
@@ -202,23 +196,17 @@ class TestQueryParserParsing:
             ],
             "length_preference_episodes": None,
         }
-        parsed = _run_with_response(
-            None, resp, "classic sci-fi movies from before 2000"
-        )
+        parsed = _run_with_response(None, resp, "classic sci-fi movies from before 2000")
         year_f = [f for f in parsed.filters if f.field == "year_released"]
         assert year_f and year_f[0].op == "lt"
 
     def test_plan_to_watch_list(self):
         resp = {
             "semantic_query": "",
-            "filters": [
-                {"field": "watch_status", "op": "eq", "value": "plan_to_watch"}
-            ],
+            "filters": [{"field": "watch_status", "op": "eq", "value": "plan_to_watch"}],
             "length_preference_episodes": None,
         }
-        parsed = _run_with_response(
-            None, resp, "show me everything on my plan-to-watch list"
-        )
+        parsed = _run_with_response(None, resp, "show me everything on my plan-to-watch list")
         assert parsed.semantic_query == ""
         assert parsed.filters[0].value == "plan_to_watch"
 
@@ -231,9 +219,7 @@ class TestQueryParserParsing:
             ],
             "length_preference_episodes": None,
         }
-        parsed = _run_with_response(
-            None, resp, "dark fantasy books I'm currently reading"
-        )
+        parsed = _run_with_response(None, resp, "dark fantasy books I'm currently reading")
         assert any(f.value == "book" for f in parsed.filters)
         assert any(f.value == "reading" for f in parsed.filters)
 
@@ -258,7 +244,7 @@ class TestQueryParserParsing:
 
 
 class TestQueryParserFallbacks:
-    def test_no_api_key_falls_back_to_semantic(self):
+    def test_no_api_key_falls_back_to_rule_based(self):
         from middleware.src.cre.core.config import Settings
 
         cfg = Settings(anthropic_api_key=None, sqlite_path="/tmp/test.db")
@@ -266,6 +252,9 @@ class TestQueryParserFallbacks:
         parsed = parser.parse("anything goes")
         assert parsed.semantic_query == "anything goes"
         assert parsed.filters == []
+
+        parsed = parser.parse("anime rated above 8")
+        assert _fmap(parsed) == {"type": [("eq", "anime")], "rating": [("gte", 8.0)]}
 
     def test_malformed_json_falls_back(self):
         from middleware.src.cre.core.config import Settings
@@ -279,6 +268,31 @@ class TestQueryParserFallbacks:
         p = _BadParser(cfg)
         parsed = p.parse("test query")
         assert parsed.semantic_query == "test query"
+        parsed = p.parse("movies from before 2000")
+        assert _fmap(parsed)["year_released"] == [("lt", 2000)]
+
+    def test_api_exception_uses_rule_based(self, mock_anthropic):
+        from middleware.src.cre.core.config import Settings
+
+        def boom(self, **kw):
+            raise RuntimeError("network down")
+
+        mock_anthropic.Anthropic().messages.__class__.create = boom
+        cfg = Settings(anthropic_api_key="sk-test", sqlite_path="/tmp/test.db")
+        parsed = QueryParser(cfg).parse("manga I'm currently reading")
+        assert _fmap(parsed) == {"type": [("eq", "manga")], "watch_status": [("eq", "reading")]}
+
+    def test_rule_based_result_is_cached(self, monkeypatch):
+        from middleware.src.cre.core.config import Settings
+        from middleware.src.cre.search import query_parser as qp
+
+        calls = []
+        real = qp._rule_based_parse
+        monkeypatch.setattr(qp, "_rule_based_parse", lambda q, **kw: calls.append(q) or real(q, **kw))
+        parser = QueryParser(Settings(anthropic_api_key=None, sqlite_path="/tmp/test.db"))
+        first = parser.parse("Anime from the 90s")
+        assert parser.parse("anime  from the 90s") is first
+        assert calls == ["Anime from the 90s"]
 
     def test_api_error_falls_back(self):
         from middleware.src.cre.core.config import Settings
@@ -299,6 +313,107 @@ class TestQueryParserFallbacks:
             # We test the fallback path by going through _parse_response instead.
             parsed = p._parse_response("bad", "test query after error")
         assert parsed.semantic_query == "test query after error"
+
+
+# ------------------------------------------------------------------
+# Rule-based fallback parser
+# ------------------------------------------------------------------
+
+
+def _fmap(parsed: ParsedQuery) -> dict[str, list[tuple[str, object]]]:
+    out: dict[str, list[tuple[str, object]]] = {}
+    for f in parsed.filters:
+        out.setdefault(f.field, []).append((f.op, f.value))
+    return out
+
+
+def _rb(query: str) -> ParsedQuery:
+    from middleware.src.cre.search.query_parser import _rule_based_parse
+
+    return _rule_based_parse(query, short_episodes=12)
+
+
+_UNSEEN = [("nin", ["watched", "dropped"])]
+
+
+class TestRuleBasedParser:
+    """The few-shot examples from the Claude prompt, parsed without Claude."""
+
+    def test_pure_semantic_keeps_query_and_no_filters(self):
+        q = "something like Evangelion but less depressing"
+        parsed = _rb(q)
+        assert parsed.semantic_query == q
+        assert parsed.filters == []
+        assert parsed.length_preference_episodes is None
+
+    def test_unwatched_anime(self):
+        parsed = _rb("all anime I haven't watched yet")
+        assert _fmap(parsed) == {"type": [("eq", "anime")], "watch_status": _UNSEEN}
+        assert parsed.semantic_query == ""
+
+    def test_short_highly_rated_90s_unseen(self):
+        parsed = _rb("short highly-rated mecha from the 90s I haven't seen")
+        assert _fmap(parsed) == {
+            "watch_status": _UNSEEN,
+            "rating": [("gte", 8.0)],
+            "year_released": [("gte", 1990), ("lte", 1999)],
+        }
+        assert parsed.semantic_query == "mecha"
+        assert parsed.length_preference_episodes == 12
+
+    def test_rated_above(self):
+        parsed = _rb("psychological thriller anime rated above 8 I haven't seen")
+        assert _fmap(parsed) == {
+            "watch_status": _UNSEEN,
+            "rating": [("gte", 8.0)],
+            "type": [("eq", "anime")],
+        }
+        assert parsed.semantic_query == "psychological thriller"
+
+    def test_manga_over_volumes(self):
+        parsed = _rb("manga with over 30 volumes")
+        assert _fmap(parsed) == {"type": [("eq", "manga")], "num_episodes_or_pages": [("gt", 30)]}
+        assert parsed.semantic_query == ""
+
+    def test_paper_type(self):
+        parsed = _rb("CS paper about attention mechanisms in transformers")
+        assert _fmap(parsed) == {"type": [("eq", "paper")]}
+        assert "attention mechanisms" in parsed.semantic_query
+
+    def test_movies_before_2000(self):
+        parsed = _rb("classic sci-fi movies from before 2000")
+        assert _fmap(parsed) == {"type": [("eq", "movie")], "year_released": [("lt", 2000)]}
+        assert parsed.semantic_query == "classic sci-fi"
+
+    def test_show_me_is_not_a_type(self):
+        parsed = _rb("show me everything on my plan-to-watch list")
+        assert _fmap(parsed) == {"watch_status": [("eq", "plan_to_watch")]}
+        assert parsed.semantic_query == ""
+
+    def test_currently_reading_books(self):
+        parsed = _rb("dark fantasy books I'm currently reading")
+        assert _fmap(parsed) == {"type": [("eq", "book")], "watch_status": [("eq", "reading")]}
+        assert parsed.semantic_query == "dark fantasy"
+
+    def test_under_n_episodes(self):
+        parsed = _rb("space opera anime under 26 episodes with action")
+        assert _fmap(parsed) == {"type": [("eq", "anime")], "num_episodes_or_pages": [("lt", 26)]}
+        assert parsed.length_preference_episodes == 26
+        assert parsed.semantic_query.startswith("space opera")
+
+    def test_year_forms(self):
+        assert _fmap(_rb("films after 2015"))["year_released"] == [("gt", 2015)]
+        assert _fmap(_rb("anime since 2010"))["year_released"] == [("gte", 2010)]
+        assert _fmap(_rb("books from 1999"))["year_released"] == [("eq", 1999)]
+        assert _fmap(_rb("tv shows from 2010 to 2015"))["year_released"] == [("gte", 2010), ("lte", 2015)]
+        assert _fmap(_rb("2000s anime"))["year_released"] == [("gte", 2000), ("lte", 2009)]
+
+    def test_several_types_become_in(self):
+        assert _fmap(_rb("anime or manga about cooking"))["type"] == [("in", ["anime", "manga"])]
+
+    def test_raw_filters_mirror_filters(self):
+        parsed = _rb("highly rated anime")
+        assert parsed.raw_filters == [f.model_dump() for f in parsed.filters]
 
 
 # ------------------------------------------------------------------
@@ -348,18 +463,14 @@ class TestBuildSQLFilter:
     def test_eq_filter(self):
         from middleware.src.cre.search.query_parser import _build_sql_filter
 
-        clause, params = _build_sql_filter(
-            [FilterClause(field="type", op="eq", value="anime")]
-        )
+        clause, params = _build_sql_filter([FilterClause(field="type", op="eq", value="anime")])
         assert "type" in clause
         assert "anime" in params
 
     def test_range_filter(self):
         from middleware.src.cre.search.query_parser import _build_sql_filter
 
-        clause, params = _build_sql_filter(
-            [FilterClause(field="rating", op="gte", value=8.0)]
-        )
+        clause, params = _build_sql_filter([FilterClause(field="rating", op="gte", value=8.0)])
         assert "rating" in clause
         assert ">=" in clause
         assert 8.0 in params
@@ -367,9 +478,7 @@ class TestBuildSQLFilter:
     def test_in_filter_array_field(self):
         from middleware.src.cre.search.query_parser import _build_sql_filter
 
-        clause, params = _build_sql_filter(
-            [FilterClause(field="genres", op="in", value=["Action", "Sci-Fi"])]
-        )
+        clause, params = _build_sql_filter([FilterClause(field="genres", op="in", value=["Action", "Sci-Fi"])])
         assert "json_each" in clause
         assert "Action" in params
         assert "Sci-Fi" in params
@@ -377,9 +486,7 @@ class TestBuildSQLFilter:
     def test_ne_filter_scalar(self):
         from middleware.src.cre.search.query_parser import _build_sql_filter
 
-        clause, params = _build_sql_filter(
-            [FilterClause(field="watch_status", op="ne", value="watched")]
-        )
+        clause, params = _build_sql_filter([FilterClause(field="watch_status", op="ne", value="watched")])
         assert "watch_status" in clause
         assert "!=" in clause
         assert "watched" in params
@@ -387,11 +494,26 @@ class TestBuildSQLFilter:
     def test_nin_filter_scalar(self):
         from middleware.src.cre.search.query_parser import _build_sql_filter
 
-        clause, params = _build_sql_filter(
-            [FilterClause(field="watch_status", op="nin", value=["watched", "dropped"])]
-        )
+        clause, params = _build_sql_filter([FilterClause(field="watch_status", op="nin", value=["watched", "dropped"])])
         assert "NOT IN" in clause.upper()
         assert "watched" in params and "dropped" in params
+
+    def test_unknown_field_is_dropped(self):
+        from middleware.src.cre.search.query_parser import _build_sql_filter
+
+        clause, params = _build_sql_filter(
+            [
+                FilterClause(field="rating) OR 1=1 --", op="eq", value=1),
+                FilterClause(field="type", op="eq", value="anime"),
+            ]
+        )
+        assert clause == "type = ?"
+        assert params == ["anime"]
+
+    def test_unknown_op_is_dropped(self):
+        from middleware.src.cre.search.query_parser import _build_sql_filter
+
+        assert _build_sql_filter([FilterClause(field="rating", op="like", value="%")]) == ("", [])
 
     def test_multiple_filters_joined_with_and(self):
         from middleware.src.cre.search.query_parser import _build_sql_filter
