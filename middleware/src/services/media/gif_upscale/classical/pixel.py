@@ -3,6 +3,9 @@
 Frames are HxWx4 float32 in 0..1 with straight alpha. ``looks_like_pixel_art``
 is a detector only — it is not a resample backend. Border samples are the
 nearest edge pixel, which is the published Scale2x rule for out-of-range neighbors.
+
+xBRZ and hqx are ports of copyleft code and live in ``_xbrz`` (GPL-3.0-only) and
+``_hqx`` (LGPL-2.1-or-later); their specs carry those licenses.
 """
 
 from __future__ import annotations
@@ -10,15 +13,8 @@ from __future__ import annotations
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, AlgorithmSpec
+from middleware.src.services.media.gif_upscale.classical import _hqx, _xbrz
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
-
-# hq2x declares a neighbor different above these YUV gaps on a 0..255 scale.
-_HQ_Y = 48.0
-_HQ_U = 7.0
-_HQ_V = 6.0
-_CW_3X3 = (6, 3, 0, 7, 4, 1, 8, 5, 2)
-# One 90° turn moves the bottom-right corner test onto the next corner.
-_XBR_SLOTS = ((1, 1), (0, 1), (0, 0), (1, 0))
 
 
 def looks_like_pixel_art(frame: np.ndarray) -> bool:
@@ -94,17 +90,18 @@ def _target_size(
         return target_w, target_h
     supported = ", ".join(str(item) for item in sorted(allowed))
     raise AlgorithmError(
-        f"{algorithm_id} supports scales {supported}, not {scale} "
-        f"({target_w}x{target_h} from {width}x{height})."
+        f"{algorithm_id} supports scales {supported}, not {scale} ({target_w}x{target_h} from {width}x{height})."
     )
 
 
-def _map_frames(frames: list[np.ndarray], scale: float, opts: dict, allowed: frozenset[float], algorithm_id: str, expand):
+def _map_frames(
+    frames: list[np.ndarray], scale: float, opts: dict, allowed: frozenset[float], algorithm_id: str, expand
+):
     scaled: list[np.ndarray] = []
     for frame in frames:
         image = _as_frame(frame)
         target_w, target_h = _target_size(image, scale, opts, allowed, algorithm_id)
-        output = expand(image)
+        output = expand(image, int(round(target_w / image.shape[1])))
         if (int(output.shape[0]), int(output.shape[1])) != (target_h, target_w):
             raise AlgorithmError(
                 f"{algorithm_id} produced {output.shape[1]}x{output.shape[0]}, expected {target_w}x{target_h}."
@@ -113,7 +110,7 @@ def _map_frames(frames: list[np.ndarray], scale: float, opts: dict, allowed: fro
     return scaled
 
 
-def _register(algorithm_id: str, allowed: frozenset[float], upscale) -> None:
+def _register(algorithm_id: str, allowed: frozenset[float], upscale, spdx: str = "MIT") -> None:
     register_algorithm(
         AlgorithmSpec(
             id=algorithm_id,
@@ -124,7 +121,7 @@ def _register(algorithm_id: str, allowed: frozenset[float], upscale) -> None:
             supports_downscale=False,
             needs_gpu=False,
             vram_mb_estimate=0,
-            license="MIT",
+            license=spdx,
             weights_sha256=None,
             available=_available,
         ),
@@ -132,11 +129,27 @@ def _register(algorithm_id: str, allowed: frozenset[float], upscale) -> None:
     )
 
 
-def _bind(algorithm_id: str, allowed: frozenset[float], expand) -> None:
+def _bind(algorithm_id: str, allowed: frozenset[float], expand, spdx: str = "MIT") -> None:
+    """``expand(image, factor)`` scales one frame; ``factor`` is already checked against ``allowed``."""
+
     def upscale(frames: list[np.ndarray], scale: float, opts: dict) -> list[np.ndarray]:
         return _map_frames(frames, scale, opts, allowed, algorithm_id, expand)
 
-    _register(algorithm_id, allowed, upscale)
+    _register(algorithm_id, allowed, upscale, spdx)
+
+
+def _fixed(frame_scaler):
+    return lambda image, _factor: frame_scaler(image)
+
+
+def _bytes(port):
+    """Run a port of 8-bit reference code on frames quantized once to 0..255."""
+
+    def expand(image: np.ndarray, factor: int) -> np.ndarray:
+        rgba = np.rint(np.clip(image, 0.0, 1.0) * np.float32(255.0)).astype(np.int64)
+        return port(rgba, factor).astype(np.float32) / np.float32(255.0)
+
+    return expand
 
 
 def _neighbors(frame: np.ndarray) -> dict[str, np.ndarray]:
@@ -245,116 +258,6 @@ def _epx_frame(frame: np.ndarray) -> np.ndarray:
     )
 
 
-def _luma(color: np.ndarray) -> np.ndarray:
-    rgb = color[..., :3]
-    return rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
-
-
-def _ydf(left: np.ndarray, right: np.ndarray) -> np.ndarray:
-    return np.abs(_luma(left) - _luma(right))
-
-
-def _xbr_corner(
-    center: np.ndarray,
-    up: np.ndarray,
-    up_right: np.ndarray,
-    left: np.ndarray,
-    right: np.ndarray,
-    down_left: np.ndarray,
-    down: np.ndarray,
-    down_right: np.ndarray,
-) -> np.ndarray:
-    """One corner of Hyllian's xBR lv1 test. ``down_right`` is the diagonal.
-
-    The half mix is the discrete 2x corner: the shader ramps across that same
-    quadrant, and a hard step lands strictly between the two colors.
-    """
-
-    near = _ydf(down_left, center) + _ydf(center, up_right) + 3.0 * _ydf(down, right)
-    far = _ydf(up, right) + _ydf(left, down) + 3.0 * _ydf(center, down_right)
-    # lv0 only. Hyllian's stricter CORNER_C gate also requires a neighbor equality
-    # that rejects this square stair, so the corner would stay a hard nearest step.
-    edge = (near < far) & ~_eq(center, right) & ~_eq(center, down)
-    choose_right = _ydf(center, right) <= _ydf(center, down)
-    target = np.where(choose_right[..., None], right, down)
-    mixed = (center + target) * np.float32(0.5)
-    return np.where(edge[..., None], mixed, center).astype(np.float32, copy=False)
-
-
-def _turn(neighborhood: tuple[np.ndarray, ...]) -> tuple[np.ndarray, ...]:
-    return tuple(neighborhood[index] for index in _CW_3X3)
-
-
-def _xbrz_frame(frame: np.ndarray) -> np.ndarray:
-    """2x xBR-style corner scaler (lv1 3x3 distance, not the full xBRZ kernel).
-
-    Flat regions fail the strict distance test and stay copies of E. A one-pixel
-    stair blends the outer corner. Scales other than 2 are refused by the registry
-    wrapper. This is an original port of the published rule, not zenju's xBRZ table.
-    """
-
-    n = _neighbors(frame)
-    neighborhood = (n["A"], n["B"], n["C"], n["D"], n["E"], n["F"], n["G"], n["H"], n["I"])
-    height, width = frame.shape[:2]
-    out = np.empty((height * 2, width * 2, 4), dtype=np.float32)
-    out[0::2, 0::2] = frame
-    out[0::2, 1::2] = frame
-    out[1::2, 0::2] = frame
-    out[1::2, 1::2] = frame
-    for slot_y, slot_x in _XBR_SLOTS:
-        _a, up, up_right, left, _center, right, down_left, down, down_right = neighborhood
-        out[slot_y::2, slot_x::2] = _xbr_corner(frame, up, up_right, left, right, down_left, down, down_right)
-        neighborhood = _turn(neighborhood)
-    return out
-
-
-def _hq_yuv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    red, green, blue = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-    y = (red + green + blue) * (0.25 * (63.5 / 48.0))
-    u = ((red - blue) * 0.25 + 128.0) * (7.5 / 7.0)
-    v = ((green * 2.0 - red - blue) * 0.125 + 128.0) * (7.5 / 6.0)
-    return y, u, v
-
-
-def _hq_differs(center: np.ndarray, neighbor: np.ndarray) -> np.ndarray:
-    y1, u1, v1 = _hq_yuv(center[..., :3] * 255.0)
-    y2, u2, v2 = _hq_yuv(neighbor[..., :3] * 255.0)
-    return (np.abs(y1 - y2) > _HQ_Y) | (np.abs(u1 - u2) > _HQ_U) | (np.abs(v1 - v2) > _HQ_V)
-
-
-def _hq_luma(color: np.ndarray) -> np.ndarray:
-    rgb = color[..., :3] * 255.0
-    return (rgb[..., 0] + rgb[..., 1] + rgb[..., 2]) * (0.25 * (63.5 / 48.0))
-
-
-def _hqx_frame(frame: np.ndarray) -> np.ndarray:
-    """Reduced hq2x.
-
-    Difference bits use Maxim Stepin's YUV thresholds (Y>48, U>7, V>6). Covered
-    cases: no difference (including a solid field) is a 2x2 copy; a hard
-    luminance step (Y gap > 48, including a pure black/white checker) is also a
-    2x2 copy so the palette is not grayed; a diagonal that differs only in
-    chroma mixes that corner 3:1 toward the neighbor. Orthogonal patterns and
-    the full 256-entry hq2x table are not in this port.
-    """
-
-    n = _neighbors(frame)
-    center = n["E"]
-    out = _assemble2(center, center, center, center)
-    # Diagonal corners of the 2x2, in E0 E1 / E2 E3 order.
-    diagonals = (n["A"], n["C"], n["G"], n["I"])
-    slots = ((0, 0), (0, 1), (1, 0), (1, 1))
-    for (slot_y, slot_x), diagonal in zip(slots, diagonals, strict=True):
-        differs = _hq_differs(center, diagonal)
-        # A set bit with luma still under 48 is chroma. Hard black/white fails
-        # that test, so the checker stays on the two source colors.
-        mild = differs & (np.abs(_hq_luma(center) - _hq_luma(diagonal)) < _HQ_Y)
-        mixed = (center * np.float32(3.0) + diagonal) * np.float32(0.25)
-        view = out[slot_y::2, slot_x::2]
-        out[slot_y::2, slot_x::2] = np.where(mild[..., None], mixed, view)
-    return out
-
-
 def _upscale_integer(frames: list[np.ndarray], scale: float, opts: dict) -> list[np.ndarray]:
     """Repeat each pixel by a positive integer factor. Alpha is copied, not mixed."""
 
@@ -371,9 +274,9 @@ def _upscale_integer(frames: list[np.ndarray], scale: float, opts: dict) -> list
     return scaled
 
 
-_bind("scale2x", frozenset({2.0}), _scale2x_frame)
-_bind("scale3x", frozenset({3.0}), _scale3x_frame)
-_bind("epx", frozenset({2.0}), _epx_frame)
-_bind("xbrz", frozenset({2.0}), _xbrz_frame)
-_bind("hqx", frozenset({2.0}), _hqx_frame)
+_bind("scale2x", frozenset({2.0}), _fixed(_scale2x_frame))
+_bind("scale3x", frozenset({3.0}), _fixed(_scale3x_frame))
+_bind("epx", frozenset({2.0}), _fixed(_epx_frame))
+_bind("xbrz", frozenset(float(item) for item in _xbrz.SCALES), _bytes(_xbrz.scale), "GPL-3.0-only")
+_bind("hqx", frozenset(float(item) for item in _hqx.SCALES), _bytes(_hqx.scale), "LGPL-2.1-or-later")
 _register("integer-nearest", frozenset(), _upscale_integer)

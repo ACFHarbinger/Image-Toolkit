@@ -105,11 +105,26 @@ LICENSES: dict[str, LicenseRecord] = {
             "COPYRIGHT read 2026-10-30: Kornel Lesiński's changes are GPL-3.0-or-later. A separate commercial license exists outside that file.",
         ),
         LicenseRecord(
+            "xbrz",
+            "GPL-3.0-only",
+            "https://github.com/hrydgard/ppsspp/blob/a66cb1237d747ed07deb9933f7d3c3a60d400c18/ext/xbrz/xbrz.cpp",
+            "private-use",
+            "NumPy port of Zenju's xBRZ 1.4 in classical/_xbrz.py. Header: GNU GPL plus a MAME linking exception.",
+        ),
+        LicenseRecord(
+            "hqx",
+            "LGPL-2.1-or-later",
+            "https://github.com/grom358/hqx/tree/b0f4dca54572dff3fb512f3a4a78e1e9e6610b07/src",
+            "private-use",
+            "NumPy port of Maxim Stepin's hq2x/hq3x/hq4x tables in classical/_hqx.py, kept as its own LGPL file.",
+        ),
+        LicenseRecord(
             "classical",
             "MIT",
             "middleware/src/services/media/gif_upscale/classical",
             "ok",
-            "Local implementations of published resampling and pixel-art scalers. No weights.",
+            "Local implementations of published resampling and pixel-art scalers. No weights. "
+            "xbrz and hqx are ports of copyleft code and have their own records.",
         ),
     )
 }
