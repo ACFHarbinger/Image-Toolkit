@@ -1,29 +1,22 @@
 """
-QThread worker for content recommendations via the local Recommendation Engine.
+QThread worker for content recommendations via the in-tree CRE
+(``middleware.src.cre``).
 
-Uses BGE-M3 hybrid search (dense cosine + sparse dot-product, RRF fusion)
-backed by a SQLite store at IMAGE_TOOLKIT_DIR/rec_engine.db.
-No external services or C++ extensions required.
+Uses BGE-M3 hybrid search (dense cosine + sparse dot-product, RRF fusion).
+The index is the ``rec_engine_items`` table in the encrypted library.db, or
+a plaintext IMAGE_TOOLKIT_DIR/rec_engine.db when no library session is open.
 """
+
 from __future__ import annotations
 
 import logging
-import sys
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import Signal
 
 from gui.src.helpers.base import BaseQThreadWorker
 
-from ...constants import RECOMMENDATION_ENGINE_DIR
-
 logger = logging.getLogger(__name__)
-
-def _ensure_re_on_path() -> None:
-    """Add CRE/ to sys.path so ``from src.X import Y`` works."""
-    path = str(RECOMMENDATION_ENGINE_DIR)
-    if path not in sys.path:
-        sys.path.insert(0, path)
 
 
 class RecommendationWorker(BaseQThreadWorker):
@@ -35,7 +28,8 @@ class RecommendationWorker(BaseQThreadWorker):
     1. Sync *entries* → SQLite store (only newly added entries are embedded).
     2. Build a ParsedQuery from the structured *inputs* dict.
     3. Run HybridRetriever + Scorer to produce a ranked result list.
-    4. Emit ``finished`` with ``List[Tuple[str, float]]`` (UUID, score).
+    4. Return ``List[Tuple[str, float]]`` (UUID, score); the base class emits
+       it once on ``finished``.
 
     Parameters
     ----------
@@ -51,7 +45,7 @@ class RecommendationWorker(BaseQThreadWorker):
     top_k        : Maximum number of results to return (default 50).
     """
 
-    finished = Signal(object)    # List[Tuple[str, float]], None on failure/cancel
+    finished = Signal(object)  # List[Tuple[str, float]], None on failure/cancel
     status = Signal(str)
     progress = Signal(int, int)  # current, total
 
@@ -78,9 +72,7 @@ class RecommendationWorker(BaseQThreadWorker):
     def _entity_name_map(self) -> Dict[str, str]:
         return {e["id"]: e.get("name", "") for e in self._all_entities if e.get("id")}
 
-    def _entry_to_payload(
-        self, entry: Dict[str, Any], name_map: Dict[str, str]
-    ) -> Optional[Dict[str, Any]]:
+    def _entry_to_payload(self, entry: Dict[str, Any], name_map: Dict[str, str]) -> Optional[Dict[str, Any]]:
         """
         Convert a listings-tab entry dict to a MediaItem-compatible dict.
 
@@ -160,7 +152,8 @@ class RecommendationWorker(BaseQThreadWorker):
 
         filter_clauses = []
         if type_val and type_val not in ("All Types", "All", ""):
-            from src.schema import FilterClause  # pyrefly: ignore [missing-import]
+            from middleware.src.cre.core.schema import FilterClause
+
             filter_clauses.append(FilterClause(field="type", op="eq", value=type_val))
 
         return semantic_query, filter_clauses
@@ -177,22 +170,22 @@ class RecommendationWorker(BaseQThreadWorker):
         # to the legacy plaintext store only if no session is open yet
         # (e.g. this worker somehow ran before login) -- recommendations
         # still work either way, just not encrypted in that edge case.
-        from middleware.src.database.unified import session as unified_session
         from middleware.src.cre.data.store import EncryptedSQLiteStore, SQLiteStore
+        from middleware.src.database.unified import session as unified_session
 
         if unified_session.is_open():
             store = EncryptedSQLiteStore(unified_session.get_session())
         else:
-            logger.warning(
-                "Unified library session not open -- falling back to "
-                "plaintext rec_engine.db for this run."
-            )
+            logger.warning("Unified library session not open -- falling back to plaintext rec_engine.db for this run.")
             store = SQLiteStore(settings)
         store.create_collection()
         return store
 
     def _collect_new_payloads(self, store) -> List[Dict[str, Any]]:
-        existing_ids = {row["id"] for row in store.fetch_filtered()}
+        # LIMIT -1 is SQLite for "no limit". The default of 500 left every
+        # row past it out of the set, so those entries were re-embedded on
+        # every run.
+        existing_ids = {row["id"] for row in store.fetch_filtered(limit=-1)}
         name_map = self._entity_name_map()
 
         new_payloads: List[Dict[str, Any]] = []
@@ -205,15 +198,13 @@ class RecommendationWorker(BaseQThreadWorker):
         return new_payloads
 
     def _index_new_payloads(self, store, embedder, new_payloads: List[Dict[str, Any]]) -> None:
-        from src.schema import MediaItem  # pyrefly: ignore [missing-import]
+        from middleware.src.cre.core.schema import MediaItem
 
         if not new_payloads:
             self.status.emit("Index is up-to-date. Searching…")
             return
 
-        self.status.emit(
-            f"Loading embedding model and indexing {len(new_payloads)} new items…"
-        )
+        self.status.emit(f"Loading embedding model and indexing {len(new_payloads)} new items…")
         self.progress.emit(0, len(new_payloads))
 
         items_to_embed: List[MediaItem] = []
@@ -227,14 +218,12 @@ class RecommendationWorker(BaseQThreadWorker):
             self.progress.emit(cur, tot)
             self.status.emit(f"Indexing… {cur}/{tot}")
 
-        embedded = embedder.embed_batch(
-            items_to_embed, batch_size=16, progress_callback=_cb
-        )
+        embedded = embedder.embed_batch(items_to_embed, batch_size=16, progress_callback=_cb)
         store.upsert(embedded)
         self.status.emit(f"Indexed {len(embedded)} new items.")
 
     def _build_history_profile(self, settings):
-        from src.schema import HistoryProfile  # pyrefly: ignore [missing-import]
+        from middleware.src.cre.core.schema import HistoryProfile
 
         try:
             profile_payloads = []
@@ -246,10 +235,12 @@ class RecommendationWorker(BaseQThreadWorker):
                 ):
                     genres_raw = e.get("genres", "") or ""
                     tags_raw = e.get("tags", "") or ""
-                    profile_payloads.append({
-                        "genres": [g.strip() for g in genres_raw.split(",") if g.strip()],
-                        "tags": [t.strip() for t in tags_raw.split(",") if t.strip()],
-                    })
+                    profile_payloads.append(
+                        {
+                            "genres": [g.strip() for g in genres_raw.split(",") if g.strip()],
+                            "tags": [t.strip() for t in tags_raw.split(",") if t.strip()],
+                        }
+                    )
             if profile_payloads:
                 return HistoryProfile.from_payloads(profile_payloads)
         except Exception:
@@ -258,15 +249,13 @@ class RecommendationWorker(BaseQThreadWorker):
 
     def _execute(self) -> object:
         try:
-            _ensure_re_on_path()
-
             from middleware.src.constants import IMAGE_TOOLKIT_DIR
-            from src.config import Settings  # pyrefly: ignore [missing-import]
-            from src.embedder import Embedder  # pyrefly: ignore [missing-import]
-            from src.query_parser import _build_sql_filter  # pyrefly: ignore [missing-import]
-            from src.retriever import HybridRetriever  # pyrefly: ignore [missing-import]
-            from src.schema import ParsedQuery  # pyrefly: ignore [missing-import]
-            from src.scorer import Scorer  # pyrefly: ignore [missing-import]
+            from middleware.src.cre.core.config import Settings
+            from middleware.src.cre.core.schema import ParsedQuery
+            from middleware.src.cre.data.embedder import Embedder
+            from middleware.src.cre.search.query_parser import _build_sql_filter
+            from middleware.src.cre.search.retriever import HybridRetriever
+            from middleware.src.cre.search.scorer import Scorer
 
             db_path = str(IMAGE_TOOLKIT_DIR / "rec_engine.db")
             settings = Settings(sqlite_path=db_path)
@@ -279,20 +268,16 @@ class RecommendationWorker(BaseQThreadWorker):
 
             total_indexed = store.collection_info()["points_count"]
             if total_indexed == 0:
-                self.error.emit(
-                    "No items in the recommendation index yet. "
-                    "Add some listings first."
-                )
-                return
+                self.error.emit("No items in the recommendation index yet. Add some listings first.")
+                return None
 
             # ---- Build query ----
             semantic_query, filter_clauses = self._build_query()
             if not semantic_query:
                 self.error.emit(
-                    "Please enter a natural language prompt or at least one "
-                    "keyword field (genres, tags, or entities)."
+                    "Please enter a natural language prompt or at least one keyword field (genres, tags, or entities)."
                 )
-                return
+                return None
 
             self.status.emit("Searching…")
             sql_filter = _build_sql_filter(filter_clauses)
@@ -300,9 +285,7 @@ class RecommendationWorker(BaseQThreadWorker):
 
             # ---- Retrieve ----
             retriever = HybridRetriever(store, embedder, settings)
-            candidates = retriever.retrieve(
-                parsed, top_k=self._top_k * 2, sql_filter=sql_filter
-            )
+            candidates = retriever.retrieve(parsed, top_k=self._top_k * 2, sql_filter=sql_filter)
 
             # ---- Watch-history boost from completed / highly-rated entries ----
             history = self._build_history_profile(settings)
@@ -314,8 +297,9 @@ class RecommendationWorker(BaseQThreadWorker):
             results = [(r.item.id, r.recommendation_value) for r in ranked]
             self.status.emit(f"Done — {len(results)} recommendation(s) found.")
             self.progress.emit(1, 1)
-            self.finished.emit(results)
+            return results
 
         except Exception as exc:
             logger.exception("[RecommendationWorker] %s", exc)
             self.error.emit(str(exc))
+            return None

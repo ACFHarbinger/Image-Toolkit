@@ -3,9 +3,9 @@
 ``ImageEmbeddingWorker`` exactly -- ``QThread`` subclass overriding
 ``run()``, not ``QObject`` + ``moveToThread`` (JPype-JVM-safe pattern).
 
-Reuses the BGE-M3 ``Embedder`` already built and tested for the standalone
-``CRE`` sub-project (``middleware/src/cre/data/embedder.py``) instead of loading a second copy of the model or
-inventing a new embedding pathway -- same principle DB.7's image side used
+Reuses the CRE's BGE-M3 ``Embedder`` (``middleware/src/cre/data/embedder.py``)
+instead of loading a second copy of the model or inventing a new embedding
+pathway -- same principle DB.7's image side used
 (reusing the Similarity tab's existing open_clip embedder).
 """
 
@@ -14,16 +14,6 @@ from typing import List, Tuple
 from PySide6.QtCore import Signal
 
 from gui.src.helpers.base import BaseQThreadWorker
-
-from ...constants import RECOMMENDATION_ENGINE_DIR
-
-
-def _ensure_re_on_path() -> None:
-    import sys
-
-    path = str(RECOMMENDATION_ENGINE_DIR)
-    if path not in sys.path:
-        sys.path.insert(0, path)
 
 
 class ListingsEmbeddingWorker(BaseQThreadWorker):
@@ -40,14 +30,10 @@ class ListingsEmbeddingWorker(BaseQThreadWorker):
         self.items = items
 
     def _execute(self) -> object:
-        _ensure_re_on_path()
         try:
             from middleware.src.cre.data.embedder import Embedder
         except ImportError as exc:
-            self.error.emit(
-                "BGE-M3 embedder unavailable (FlagEmbedding not "
-                f"installed, or CRE not present): {exc}"
-            )
+            self.error.emit(f"BGE-M3 embedder unavailable: {exc}")
             return None
 
         embedder = Embedder()
