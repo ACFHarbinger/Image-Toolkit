@@ -96,9 +96,7 @@ class TestHybridRetriever:
         assert isinstance(candidates, list)
         assert all(isinstance(c, ScoredCandidate) for c in candidates)
 
-    def test_semantic_query_returns_scored_candidates(
-        self, cfg, mock_embedder, sample_items
-    ):
+    def test_semantic_query_returns_scored_candidates(self, cfg, mock_embedder, sample_items):
         store, retriever = self._make_store_and_retriever(cfg, mock_embedder)
         embedded = mock_embedder.embed_batch(sample_items)
         store.upsert(embedded)
@@ -139,3 +137,101 @@ class TestHybridRetriever:
         assert len(candidates) == len(sample_items)
         titles = {c.item.title for c in candidates}
         assert "Ghost in the Shell" in titles
+
+
+# ------------------------------------------------------------------
+# Fusion tunables (rrf_k, dense_weight, sparse_weight)
+# ------------------------------------------------------------------
+
+# (dense cosine, sparse dot) per row. A ranks (1, 10) and B ranks (4, 4):
+# B wins at k=60 (2/64 > 1/61 + 1/70) and A wins at k=1 (1/2 + 1/11 > 2/5).
+_LEGS = {
+    "A": (0.99, 0.01),
+    "B": (0.90, 0.90),
+    "f1": (0.97, 0.99),
+    "f2": (0.95, 0.98),
+    "f3": (0.50, 0.97),
+    "f4": (0.40, 0.50),
+    "f5": (0.30, 0.40),
+    "f6": (0.20, 0.30),
+    "f7": (0.10, 0.20),
+    "f8": (0.05, 0.10),
+}
+
+
+class _LegStore:
+    def fetch_all(self, where_clause="", params=None):
+        return [
+            {
+                "id": name,
+                "title": name,
+                "dense_vector": [d, (1 - d * d) ** 0.5],
+                "sparse_indices": [0],
+                "sparse_values": [s],
+            }
+            for name, (d, s) in _LEGS.items()
+        ]
+
+
+class _UnitEmbedder:
+    def embed_dense(self, text):
+        return [1.0, 0.0]
+
+    def embed_sparse(self, text):
+        return [0], [1.0]
+
+
+def _order(**overrides) -> list[str]:
+    from middleware.src.cre.core.config import Settings
+    from middleware.src.cre.search.retriever import HybridRetriever
+
+    cfg = Settings(sqlite_path=":memory:", **overrides)
+    r = HybridRetriever(_LegStore(), _UnitEmbedder(), cfg)
+    return [c.item.id for c in r.retrieve(ParsedQuery(semantic_query="q"), top_k=len(_LEGS))]
+
+
+def _rel(order: list[str], a: str, b: str) -> bool:
+    return order.index(a) < order.index(b)
+
+
+class TestFusionSettings:
+    def test_default_rrf_k_puts_b_above_a(self):
+        assert _rel(_order(), "B", "A")
+
+    def test_rrf_k_changes_fused_order(self):
+        assert _rel(_order(rrf_k=1), "A", "B")
+
+    def test_rrf_k_changes_scores(self):
+        from middleware.src.cre.core.config import Settings
+        from middleware.src.cre.search.retriever import HybridRetriever
+
+        def top_score(k):
+            cfg = Settings(sqlite_path=":memory:", rrf_k=k)
+            r = HybridRetriever(_LegStore(), _UnitEmbedder(), cfg)
+            return r.retrieve(ParsedQuery(semantic_query="q"), top_k=1)[0].rrf_score
+
+        assert top_score(1) > top_score(60)
+
+    def test_sparse_weight_zero_is_dense_only_order(self):
+        dense_order = sorted(_LEGS, key=lambda n: _LEGS[n][0], reverse=True)
+        assert _order(sparse_weight=0.0) == dense_order
+        assert _order(sparse_weight=0.0, fusion_method="dbsf") == dense_order
+
+    def test_dense_weight_zero_is_sparse_only_order(self):
+        sparse_order = sorted(_LEGS, key=lambda n: _LEGS[n][1], reverse=True)
+        assert _order(dense_weight=0.0) == sparse_order
+        assert _order(dense_weight=0.0, fusion_method="dbsf") == sparse_order
+
+    def test_weights_shift_rrf_order(self):
+        # A is dense-strong; tripling the dense leg lifts it over B.
+        assert _rel(_order(dense_weight=3.0), "A", "B")
+
+    def test_fusion_method_validated_and_case_insensitive(self):
+        import pytest
+        from pydantic import ValidationError
+
+        from middleware.src.cre.core.config import Settings
+
+        assert Settings(fusion_method="DBSF").fusion_method == "dbsf"
+        with pytest.raises(ValidationError):
+            Settings(fusion_method="max")

@@ -4,7 +4,7 @@ fused with Reciprocal Rank Fusion (RRF), backed by SQLite.
 
 All vector arithmetic runs in Python — suitable for personal library sizes
 (up to ~10 000 items).  Dense and sparse scores are computed independently
-then merged with RRF, falling back to dense-only when no sparse data is
+then merged with weighted RRF (or DBSF), falling back to dense-only when no sparse data is
 present (e.g. freshly ingested with sparse encoding disabled).
 """
 
@@ -46,8 +46,8 @@ def _sparse_dot(
     return sum(v * doc.get(i, 0.0) for i, v in zip(idx_q, val_q, strict=False))
 
 
-def _rrf(ranks: list[int], k: int = 60) -> float:
-    return sum(1.0 / (k + r) for r in ranks)
+def _rrf(ranks: list[int], k: int, weights: list[float]) -> float:
+    return sum(w / (k + r) for r, w in zip(ranks, weights, strict=True))
 
 
 # ------------------------------------------------------------------
@@ -83,7 +83,8 @@ class HybridRetriever:
       1. Embed semantic_query → dense vector + sparse vector.
       2. Compute cosine similarity (dense leg) and dot-product (sparse leg)
          against all rows matching the SQL filter.
-      3. Rank each leg independently, then fuse with RRF (default) or DBSF.
+      3. Rank each leg independently, then fuse with RRF (default) or DBSF,
+         weighting the legs by dense_weight / sparse_weight.
       4. Return ScoredCandidate list.
 
     Falls back to dense-only when all items have empty sparse vectors.
@@ -97,7 +98,11 @@ class HybridRetriever:
     ):
         self._cfg = settings or get_settings()
         self._store = store or SQLiteStore(self._cfg)
-        self._embedder = embedder or Embedder(self._cfg.embed_model)
+        self._embedder = embedder or Embedder(
+            self._cfg.embed_model,
+            max_length=self._cfg.embed_max_length,
+            sparse_max_length=self._cfg.sparse_max_length,
+        )
 
     def retrieve(
         self,
@@ -126,15 +131,11 @@ class HybridRetriever:
         sp_idx, sp_val = self._embedder.embed_sparse(query_text)
 
         try:
-            candidates = self._hybrid_query(
-                dense_vec, sp_idx, sp_val, where_clause, params, k
-            )
+            candidates = self._hybrid_query(dense_vec, sp_idx, sp_val, where_clause, params, k)
             logger.debug("Hybrid retrieval returned %d candidates.", len(candidates))
             return candidates
         except Exception as exc:
-            logger.warning(
-                "Hybrid retrieval failed (%s) — falling back to dense-only.", exc
-            )
+            logger.warning("Hybrid retrieval failed (%s) — falling back to dense-only.", exc)
             return self._dense_only(dense_vec, where_clause, params, k)
 
     # ------------------------------------------------------------------
@@ -154,15 +155,11 @@ class HybridRetriever:
         if not rows:
             return []
 
-        dense_scores = [
-            (i, _cosine(dense_vec, row["dense_vector"])) for i, row in enumerate(rows)
-        ]
+        dense_scores = [(i, _cosine(dense_vec, row["dense_vector"])) for i, row in enumerate(rows)]
         sparse_scores = [
             (
                 i,
-                _sparse_dot(
-                    sp_idx, sp_val, row["sparse_indices"], row["sparse_values"]
-                ),
+                _sparse_dot(sp_idx, sp_val, row["sparse_indices"], row["sparse_values"]),
             )
             for i, row in enumerate(rows)
         ]
@@ -173,27 +170,21 @@ class HybridRetriever:
         dense_rank = {idx: r + 1 for r, (idx, _) in enumerate(dense_ranked)}
         sparse_rank = {idx: r + 1 for r, (idx, _) in enumerate(sparse_ranked)}
 
-        use_dbsf = self._cfg.fusion_method.lower() == "dbsf"
+        cfg = self._cfg
+        w_d, w_s = cfg.dense_weight, cfg.sparse_weight
+        d_map = dict(dense_scores)
+        s_map = dict(sparse_scores)
 
-        if use_dbsf:
-            max_d = max(s for _, s in dense_scores) if dense_scores else 1.0
-            max_s = max(s for _, s in sparse_scores) if sparse_scores else 1.0
-            d_map = dict(dense_scores)
-            s_map = dict(sparse_scores)
-            fused = [
-                (i, d_map[i] / (max_d or 1.0) + s_map[i] / (max_s or 1.0))
-                for i in range(len(rows))
-            ]
+        if cfg.fusion_method == "dbsf":
+            max_d = max(d_map.values()) or 1.0
+            max_s = max(s_map.values()) or 1.0
+            fused = [(i, w_d * d_map[i] / max_d + w_s * s_map[i] / max_s) for i in range(len(rows))]
         else:
-            fused = [
-                (i, _rrf([dense_rank[i], sparse_rank[i]])) for i in range(len(rows))
-            ]
+            fused = [(i, _rrf([dense_rank[i], sparse_rank[i]], cfg.rrf_k, [w_d, w_s])) for i in range(len(rows))]
 
         fused.sort(key=lambda x: x[1], reverse=True)
         fused = fused[:top_k]
 
-        d_map = dict(dense_scores)
-        s_map = dict(sparse_scores)
         return [
             ScoredCandidate(
                 item=_payload_to_item(rows[i]),
@@ -216,10 +207,7 @@ class HybridRetriever:
             return []
 
         scored = sorted(
-            (
-                (i, _cosine(dense_vec, row["dense_vector"]))
-                for i, row in enumerate(rows)
-            ),
+            ((i, _cosine(dense_vec, row["dense_vector"])) for i, row in enumerate(rows)),
             key=lambda x: x[1],
             reverse=True,
         )[:top_k]
@@ -241,6 +229,4 @@ class HybridRetriever:
     ) -> list[ScoredCandidate]:
         """Return metadata rows matching the filter, scored 1.0 (no ranking)."""
         rows = self._store.fetch_filtered(where_clause, params, limit=top_k)
-        return [
-            ScoredCandidate(item=_payload_to_item(row), rrf_score=1.0) for row in rows
-        ]
+        return [ScoredCandidate(item=_payload_to_item(row), rrf_score=1.0) for row in rows]

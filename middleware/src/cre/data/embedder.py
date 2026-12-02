@@ -30,10 +30,7 @@ def _get_model(model_name: str = "BAAI/bge-m3"):
         try:
             from FlagEmbedding import BGEM3FlagModel
         except ImportError as e:
-            raise RuntimeError(
-                "FlagEmbedding is not installed. "
-                "Run: pip install 'FlagEmbedding>=1.3.5'"
-            ) from e
+            raise RuntimeError("FlagEmbedding is not installed. Run: pip install 'FlagEmbedding>=1.3.5'") from e
         t0 = time.perf_counter()
         logger.info("Loading %s — first load may download ~2 GB…", model_name)
         _model = BGEM3FlagModel(model_name, use_fp16=True)
@@ -55,9 +52,15 @@ class Embedder:
         Embeds a batch of MediaItems, returning EmbeddedItem list.
     """
 
-    def __init__(self, model_name: str = "BAAI/bge-m3", max_length: int = 512):
+    def __init__(
+        self,
+        model_name: str = "BAAI/bge-m3",
+        max_length: int = 512,
+        sparse_max_length: int = 256,
+    ):
         self._model_name = model_name
         self._max_length = max_length
+        self._sparse_max_length = sparse_max_length
 
     @property
     def _model(self):
@@ -114,7 +117,7 @@ class Embedder:
             sparse_out = self._model.encode(
                 sparse_texts,
                 batch_size=batch_size,
-                max_length=256,
+                max_length=self._sparse_max_length,
                 return_dense=False,
                 return_sparse=True,
                 return_colbert_vecs=False,
