@@ -15,6 +15,7 @@ from middleware.src.services.media.gif_upscale.encode import PALETTE_MODES, open
 from middleware.src.services.media.gif_upscale.io import GifClip, decode_gif, iter_gif_frames
 from middleware.src.services.media.gif_upscale.job_settings import with_job_settings
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
+from middleware.src.services.media.gif_upscale.threads import job_thread_limits, ordered_map
 
 __all__ = ["ResampleCancelled", "list_algorithms", "resample_gif", "resample_still"]
 
@@ -22,6 +23,11 @@ __all__ = ["ResampleCancelled", "list_algorithms", "resample_gif", "resample_sti
 def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> dict[str, Any]:
     """Raises ResampleCancelled when ``params["progress"]`` raises it. The partial output is removed."""
     params = with_job_settings(params)
+    with job_thread_limits(_workers(params)):
+        return _resample_gif(input_path, output_path, params)
+
+
+def _resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> dict[str, Any]:
     progress = params.get("progress")
     try:
         _report(progress, "decode", 0, 1)
@@ -59,6 +65,7 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
                 progress=progress,
                 timings=timings,
                 notes=encoder_notes,
+                workers=_workers(params),
             )
             for frame, duration in zip(scaled, clip.durations, strict=True):
                 writer.add_frame(frame, duration)
@@ -173,11 +180,7 @@ def _resample_gif_stream(
     progress: Any,
 ) -> dict[str, Any]:
     """Scale and write one frame (or GPU batch) at a time. The palette comes from a spread of frames."""
-    from middleware.src.services.media.gif_upscale.encode import (
-        IndexedGifWriter,
-        _shared_palette,
-        index_frame,
-    )
+    from middleware.src.services.media.gif_upscale.encode import IndexedGifWriter, _shared_palette
     from middleware.src.services.media.gif_upscale.gpu_schedule import acquire_gpu_sessions
 
     timings = _stage_timings()
@@ -248,34 +251,28 @@ def _resample_gif_stream(
     writer = IndexedGifWriter(
         output_path, width, height, palette, loop, transparent=transparent, workers=_workers(params)
     )
+    frame_job = _cpu_stream_job(registered, float(scale), opts, algorithm_id, palette, transparent, dither, quality)
     cancelled = False
     decoded = None
+    indexed_frames = None
     try:
         _report(progress, "scale_encode", 0, count)
         decoded = _frame_iter(input_path, params)
-        for seen, (frame, duration, _frame_loop) in enumerate(_timed_frames(decoded, timings), start=1):
-            _write_cpu_stream_frame(
-                seen,
-                frame,
-                duration,
-                registered,
-                float(scale),
-                opts,
-                algorithm_id,
-                palette,
-                transparent,
-                dither,
-                quality,
-                writer,
-                timings,
-                progress,
-                count,
-                index_frame,
-            )
+        indexed_frames = ordered_map(frame_job, _timed_frames(decoded, timings), _workers(params))
+        for seen, (indexed, duration, scale_s, index_s) in enumerate(indexed_frames, start=1):
+            # Summed per-frame seconds: with workers > 1 these exceed wall time.
+            timings["scale"] += scale_s
+            timings["index"] += index_s
+            started = time.perf_counter()
+            writer.add_frame(indexed, duration)
+            _tick(timings, "lzw", started)
+            _report(progress, "scale_encode", seen, count)
     except ResampleCancelled:
         cancelled = True
         raise
     finally:
+        if indexed_frames is not None:
+            indexed_frames.close()  # cancels queued frames and joins the frame threads
         if decoded is not None:
             decoded.close()  # stops the decode pool on cancel or error
         writer.close()
@@ -510,10 +507,7 @@ def _resample_gif_stream_scheduled(
     )
 
 
-def _write_cpu_stream_frame(
-    seen: int,
-    frame: np.ndarray,
-    duration: int,
+def _cpu_stream_job(
     registered: Any,
     scale: float,
     opts: dict[str, Any],
@@ -522,22 +516,25 @@ def _write_cpu_stream_frame(
     transparent: bool,
     dither: str,
     quality: str,
-    writer: Any,
-    timings: dict[str, float],
-    progress: Any,
-    count: int,
-    index_frame_fn: Any,
-) -> None:
-    started = time.perf_counter()
-    scaled = _one_frame(registered, frame.astype(np.float32) / 255.0, scale, opts, algorithm_id)
-    _tick(timings, "scale", started)
-    started = time.perf_counter()
-    indexed = index_frame_fn(_uint8(scaled), palette, transparent=transparent, dither=dither, quality=quality)
-    _tick(timings, "index", started)
-    started = time.perf_counter()
-    writer.add_frame(indexed, duration)
-    _tick(timings, "lzw", started)
-    _report(progress, "scale_encode", seen, count)
+) -> Any:
+    """Scale and index one decoded frame. Safe to run on several threads at once."""
+    from middleware.src.services.media.gif_upscale.encode import _bayer_grid, build_palette_lut, index_frame
+
+    # Build the shared caches here: their eviction is not thread-safe.
+    colors = palette[1:] if transparent else palette
+    lut = build_palette_lut(colors) if str(quality).strip().lower() != "exact" else None
+    height, width = opts["size"][1], opts["size"][0]
+    _bayer_grid(height, width)
+
+    def job(item: tuple[np.ndarray, int, int]) -> tuple[np.ndarray, int, float, float]:
+        frame, duration, _loop = item
+        started = time.perf_counter()
+        scaled = _uint8(_one_frame(registered, frame.astype(np.float32) / 255.0, scale, opts, algorithm_id))
+        scaled_at = time.perf_counter()
+        indexed = index_frame(scaled, palette, transparent=transparent, dither=dither, quality=quality, lut=lut)
+        return indexed, duration, scaled_at - started, time.perf_counter() - scaled_at
+
+    return job
 
 
 def _first_size(input_path: str) -> tuple[int, int]:
@@ -590,13 +587,13 @@ def _collect_samples(
         started = time.perf_counter()
         if gpu_session is not None:
             try:
-                samples.extend(gpu_session.scale_batch_uint8([frame]))
+                samples.extend(_gpu_sample(gpu_session, frame, opts))
                 _tick(timings, "scale", started)
             except Exception as exc:
                 gpu_session.close()
                 gpu_session = None
                 opts["_device"] = "cpu"
-                opts["_gpu_fallback"] = f"GPU sample scale failed ({exc}); fell back to CPU"
+                _add_gpu_note(opts, f"GPU sample scale failed ({exc}); fell back to CPU")
                 scaled = _one_frame(registered, frame.astype(np.float32) / 255.0, scale, opts, algorithm_id)
                 _tick(timings, "scale", started)
                 samples.append(_uint8(scaled))
@@ -606,6 +603,37 @@ def _collect_samples(
             samples.append(_uint8(scaled))
         if len(samples) == len(wanted):
             break
+
+
+def _gpu_sample(session: Any, frame: np.ndarray, opts: dict[str, Any]) -> list[np.ndarray]:
+    """Scale one palette sample on the card. An OOM frees the cache and retries once.
+
+    Same rule as the scheduler (#1172): only a second OOM at batch size 1 retires the card,
+    so one spike during sampling does not send a long clip to the CPU.
+    """
+    from middleware.src.services.media.gif_upscale.gpu_schedule import (
+        _device_label,
+        _free_session_cache,
+        _is_cuda_oom,
+    )
+
+    try:
+        return session.scale_batch_uint8([frame])
+    except Exception as exc:
+        if not _is_cuda_oom(exc):
+            raise
+    _free_session_cache(session)
+    label = _device_label(session)
+    _add_gpu_note(opts, f"{label} out of memory on a palette sample and retried on {label}")
+    return session.scale_batch_uint8([frame])
+
+
+def _add_gpu_note(opts: dict[str, Any], note: str) -> None:
+    previous = opts.get("_gpu_fallback")
+    if not isinstance(previous, str) or not previous:
+        opts["_gpu_fallback"] = note
+    elif note not in previous.split("; "):
+        opts["_gpu_fallback"] = f"{previous}; {note}"
 
 
 def _iter_rgba(input_path: str, workers: int = 1):
@@ -639,9 +667,11 @@ def _notes(opts: dict[str, Any], params: dict[str, Any] | None = None, *, stream
 
 
 def _workers(params: dict[str, Any]) -> int:
-    """Processes for one request. The global ``workers`` setting; 1 keeps the in-process decoder and encoder.
+    """The global ``workers`` setting for one request; 1 keeps everything in this process and thread.
 
-    Decode and encode each use a pool of this size, so up to twice this many processes run at once.
+    Budget with N workers and no GPU: N decode processes and N encode processes with one native
+    thread each, plus N frame threads here (scale and index) with cores // N native threads each
+    (``threads.job_thread_limits``). A GPU job adds one scheduler thread per leased card.
     """
     try:
         return max(1, int(params.get("workers") or 1))
@@ -814,9 +844,10 @@ def _scale_frames(
         raise AlgorithmError(refusal)
     scale = width / source_width
     progress = params.get("progress")
-    # No callback keeps the one batch call. A callback has to run between frames,
-    # so those jobs scale one frame at a time.
-    if progress is None or registered.spec.needs_gpu:
+    workers = _workers(params)
+    # No callback and one worker keep the one batch call. A callback has to run between
+    # frames and a frame pool needs single frames, so those jobs scale one frame at a time.
+    if (progress is None and workers <= 1) or registered.spec.needs_gpu:
         opts = {"size": (width, height), "params": params}
         _report(progress, "scale", 0, len(frames))
         scaled = registered.upscale(frames, float(scale), opts)
@@ -824,7 +855,7 @@ def _scale_frames(
     else:
         backend_params = {key: value for key, value in params.items() if key != "progress"}
         opts = {"size": (width, height), "params": backend_params}
-        scaled = _scale_frame_by_frame(registered, frames, float(scale), opts, progress, algorithm_id)
+        scaled = _scale_frame_by_frame(registered, frames, float(scale), opts, progress, algorithm_id, workers)
     if len(scaled) != len(frames):
         raise AlgorithmError(f"{algorithm_id} returned {len(scaled)} frames for {len(frames)} inputs.")
     return scaled, width, height, algorithm_id, opts
@@ -837,16 +868,19 @@ def _scale_frame_by_frame(
     opts: dict[str, Any],
     progress: Any,
     algorithm_id: str,
+    workers: int = 1,
 ) -> list[np.ndarray]:
     total = len(frames)
     scaled: list[np.ndarray] = []
     _report(progress, "scale", 0, total)
-    for index, frame in enumerate(frames):
-        one = registered.upscale([frame], scale, opts)
-        if len(one) != 1:
-            raise AlgorithmError(f"{algorithm_id} returned {len(one)} frames for 1 input.")
-        scaled.append(one[0])
-        _report(progress, "scale", index + 1, total)
+
+    def job(frame: np.ndarray) -> np.ndarray:
+        return _one_frame(registered, frame, scale, opts, algorithm_id)
+
+    with contextlib.closing(ordered_map(job, frames, workers)) as results:
+        for index, one in enumerate(results):
+            scaled.append(one)
+            _report(progress, "scale", index + 1, total)
     return scaled
 
 

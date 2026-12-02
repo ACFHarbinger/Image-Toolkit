@@ -25,6 +25,7 @@ from multiprocessing import get_context
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.io import iter_gif_frames
+from middleware.src.services.media.gif_upscale.threads import limit_native_threads
 
 DEFAULT_DURATION_MS = 100
 
@@ -228,7 +229,7 @@ def iter_gif_frames_parallel(
         return
     in_flight = max(workers * 2, int(window or workers * 4))
     compositor = _Compositor(info)
-    pool = ProcessPoolExecutor(max_workers=min(workers, len(frames)), mp_context=get_context("spawn"))
+    pool = _decode_pool(min(workers, len(frames)))
     pending: deque[Future] = deque()
     next_job = 0
     try:
@@ -244,6 +245,11 @@ def iter_gif_frames_parallel(
         for future in pending:
             future.cancel()
         pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _decode_pool(workers: int) -> ProcessPoolExecutor:
+    # One native thread per child: the parent and the encode pool run beside it.
+    return ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"), initializer=limit_native_threads)
 
 
 def default_workers() -> int:

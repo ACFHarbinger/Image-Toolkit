@@ -8,6 +8,7 @@ previous frame), and keeps a transparent index when any frame needs it.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
 from middleware.src.services.media.gif_upscale.encode_pool import FrameEncodePool
+from middleware.src.services.media.gif_upscale.threads import ordered_map
 
 _BAYER_8 = np.array(
     [
@@ -252,12 +254,15 @@ def encode_gif(
     progress: Callable[[str, int, int], None] | None = None,
     timings: dict[str, float] | None = None,
     notes: list[str] | None = None,
+    workers: int = 1,
 ) -> str:
     """Write an animated GIF. Returns the encoder that actually ran.
 
     ``palette_mode`` is the temporal writer's shared-palette method. ``timings`` gains
     palette, index and lzw seconds; a gifski run is all lzw. ``notes`` gains one line
     when the requested encoder did not run, and why, so the fallback is never silent.
+    ``workers`` above 1 indexes that many frames at once; Pillow's save stays serial,
+    so the bytes match ``workers=1``.
     """
     if not frames:
         raise ValueError("GIF has no frames.")
@@ -278,6 +283,7 @@ def encode_gif(
             quality=quality,
             progress=progress,
             timings=timings,
+            workers=workers,
         )
 
     def fell_back(ran: str, why: str) -> None:
@@ -414,6 +420,7 @@ def _write_palette_gif(
     quality: str = "balanced",
     progress: Callable[[str, int, int], None] | None = None,
     timings: dict[str, float] | None = None,
+    workers: int = 1,
 ) -> None:
     started = time.perf_counter()
     uint8 = [_as_uint8(frame) for frame in frames]
@@ -428,16 +435,26 @@ def _write_palette_gif(
     started = time.perf_counter()
     active_colors = palette[1:] if transparent else palette
     lut = build_palette_lut(active_colors) if _normalize_quality(quality) != "exact" else None
-    images = []
-    frame_count = len(uint8)
-    for frame_index, frame in enumerate(uint8):
-        if progress is not None:
-            progress("encode", frame_index, frame_count)
+    # Built before any frame thread starts: the cache eviction is not thread-safe.
+    _bayer_grid(*uint8[0].shape[:2])
+
+    def index_one(frame: np.ndarray) -> np.ndarray:
         index = _indexes(frame[:, :, :3], active_colors, dither, quality=quality, lut=lut)
         if transparent:
             index = index + 1
             index[frame[:, :, 3] < 128] = 0
-        images.append(_paletted(index, palette))
+        return index
+
+    images = []
+    frame_count = len(uint8)
+    if progress is not None:
+        progress("encode", 0, frame_count)
+    with contextlib.closing(ordered_map(index_one, uint8, workers)) as indexed:
+        for frame_index, index in enumerate(indexed):
+            # Reported after the frame, so cancel lands between frames for any worker count.
+            if progress is not None and frame_index + 1 < frame_count:
+                progress("encode", frame_index + 1, frame_count)
+            images.append(_paletted(index, palette))
     _add_seconds(timings, "index", started)
     extra: dict = {"disposal": 2, "optimize": False}
     if transparent:
