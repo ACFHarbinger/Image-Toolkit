@@ -12,10 +12,13 @@ Phase 7: volumes, abstract fields on MediaItem; modality-aware dense_text.
 
 from __future__ import annotations
 
+import logging
 from enum import Enum
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+logger = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------
 # Enumerations
@@ -210,6 +213,7 @@ class ComponentScores(BaseModel):
     rating_boost: float
     recency_decay: float
     length_decay: float
+    history_boost: float = 1.0
 
 
 class RankedResult(BaseModel):
@@ -232,5 +236,8 @@ class ExplainedResult(RankedResult):
     def validate_matched_tags(self) -> "ExplainedResult":
         """Strip any tags that aren't in the item's actual tag/genre lists."""
         valid = set(self.item.tags) | set(self.item.genres)
-        self.matched_tags = [t for t in self.matched_tags if t in valid]
+        stripped = [t for t in self.matched_tags if t not in valid]
+        if stripped:
+            logger.warning("Stripped matched_tags not on %r: %s", self.item.title, stripped)
+            self.matched_tags = [t for t in self.matched_tags if t in valid]
         return self
