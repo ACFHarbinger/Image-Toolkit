@@ -51,7 +51,8 @@ LICENSES: dict[str, LicenseRecord] = {
             "MIT",
             "https://github.com/nagadomi/waifu2x/blob/master/LICENSE",
             "ok",
-            "Upstream project license is MIT.",
+            "Upstream project license is MIT. Weights are its models/ JSON exports at commit cc385f97;"
+            " the networks port nagadomi/nunif (MIT).",
         ),
         LicenseRecord(
             "apisr",

@@ -1,12 +1,12 @@
 """Pinned weight files for the GIF upscale backends (#1127, #1133).
 
 Every entry is fetched through ``policy.ensure_weight``, which checks the SHA-256.
-Hashes were computed once from the upstream release assets; the Hugging Face mirror
-of anime-6B has the same bytes. Anime4K pins the v4.0.1 tag's GLSL files. Real-CUGAN
-is officially on Google Drive and Baidu only, so it is pinned to one commit of a
-GitHub mirror whose files match the JacksonYan/Real-CUGAN Hugging Face LFS hashes
-(#1134). A backend without an entry here has no download path and stays greyed out
-until its file is cached by hand.
+Hashes were computed once from the upstream release assets; the Hugging Face
+mirror of anime-6B has the same bytes. A backend without an entry here has no
+download path and stays greyed out until its file is cached by hand. Anime4K pins
+the v4.0.1 tag's GLSL files; Real-CUGAN is pinned to a GitHub mirror commit whose
+files match the JacksonYan/Real-CUGAN Hugging Face LFS hashes (#1134); the waifu2x
+JSON hashes match their git blob ids at the pinned commit.
 """
 
 from __future__ import annotations
@@ -29,10 +29,10 @@ from middleware.src.services.media.gif_upscale.policy import (
 logger = logging.getLogger(__name__)
 
 _RELEASES = "https://github.com/xinntao/Real-ESRGAN/releases/download"
-# Anime4K v4.0.1 tag. The GLSL shaders are the weights: neural/anime4k_cnn.py parses them.
+
 _ANIME4K = "https://raw.githubusercontent.com/bloc97/Anime4K/4029bf701ecaa15f163cdc49cffe5501c1acf410/glsl"
-# Pinned commit of a GitHub copy of the official files; the Hugging Face mirror's CDN now refuses downloads.
 _CUGAN = "https://raw.githubusercontent.com/wuzerun-888/Real-CUGAN/a5814b68a484b140d127ff2d400479a292f27859/weights_v3"
+_WAIFU2X = "https://raw.githubusercontent.com/nagadomi/waifu2x/cc385f97a9debfe611316aabfd5d8bb30ba2dbeb/models"
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,11 @@ class WeightFile:
     url: str
     sha256: str
     size: int
+
+
+def _waifu2x(arch: str, upstream: str, sha256: str, size: int) -> WeightFile:
+    """Upstream names repeat across architectures, so the cache name carries the arch."""
+    return WeightFile(f"waifu2x_{arch}_art_{upstream}", f"{_WAIFU2X}/{arch}/art/{upstream}", sha256, size)
 
 
 WEIGHTS: dict[str, WeightFile] = {
@@ -123,6 +128,8 @@ WEIGHTS: dict[str, WeightFile] = {
             f"{_ANIME4K}/Upscale/Anime4K_Upscale_CNN_x2_L.glsl",
             "db1fedf7be82f6fd9034e6bf39b64daf2b7576988bb584ec38f24f5236b1cd97",
             73443,
+        ),
+        WeightFile(
             "up2x-latest-conservative.pth",
             f"{_CUGAN}/up2x-latest-conservative.pth",
             "6cfe3b23687915d08ba96010f25198d9cfe8a683aa4131f1acf7eaa58ee1de93",
@@ -187,6 +194,66 @@ WEIGHTS: dict[str, WeightFile] = {
             f"{_CUGAN}/up4x-latest-no-denoise.pth",
             "aaf3ef78a488cce5d3842154925eb70ff8423b8298e2cd189ec66eb7f6f66fae",
             5636403,
+        ),
+        _waifu2x(
+            "cunet",
+            "noise0_scale2.0x_model.json",
+            "e19f91b527d4f63b0fec1941eec5cf780643da3c02aeeeed817b0b4ece0e5c55",
+            24330771,
+        ),
+        _waifu2x(
+            "cunet",
+            "noise1_scale2.0x_model.json",
+            "0d7872907b71e6db0a46f93a4414de159ba2aeda77833d6ffc7b51a1995c17f9",
+            24329046,
+        ),
+        _waifu2x(
+            "cunet",
+            "noise2_scale2.0x_model.json",
+            "0ddfaf9be36f888a145958b052bd6aec2ea1e37903250576ff1276a8513b8436",
+            24321854,
+        ),
+        _waifu2x(
+            "cunet",
+            "noise3_scale2.0x_model.json",
+            "491d7a99dc99292d65ccc395e4c1933bf7b0543dee2710b786f9f742aad6a831",
+            24309642,
+        ),
+        _waifu2x(
+            "cunet",
+            "scale2.0x_model.json",
+            "b04dc3718e61a2c4e3ada1584ddafa6938dded73fa1aa8deae4484a11f757ade",
+            24511697,
+        ),
+        _waifu2x(
+            "upconv_7",
+            "noise0_scale2.0x_model.json",
+            "f162822427316af890a4ed87c32d593d7b7802f86a43e48074db136b9e150143",
+            10554843,
+        ),
+        _waifu2x(
+            "upconv_7",
+            "noise1_scale2.0x_model.json",
+            "6c0688159ab0023619d1b0e472fead370619df1d36251f14f299edc43b30d1e3",
+            10551050,
+        ),
+        _waifu2x(
+            "upconv_7",
+            "noise2_scale2.0x_model.json",
+            "52f6c17d7f5c2d5cb0010ee3c24a45deab16837b674f5d39c0358b73362b6f07",
+            10548439,
+        ),
+        _waifu2x(
+            "upconv_7",
+            "noise3_scale2.0x_model.json",
+            "bf3d813527a5d5974b99452a89b8b8a896744bb7a89cffbd0e2eead4eb0d797a",
+            10540364,
+        ),
+        _waifu2x(
+            "upconv_7",
+            "scale2.0x_model.json",
+            "8e5e66b0826607d29c038d5b8399b71fe9cc23950eb5ec57be5ab1f865f1ca31",
+            10625676,
         ),
     )
 }
