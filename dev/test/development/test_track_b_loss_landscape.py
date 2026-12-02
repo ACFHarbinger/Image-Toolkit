@@ -318,3 +318,9 @@ class TestModelAdapters:
         """Adapters resolve only when the underlying module imports; the
         function must not raise in any environment."""
         resolve_model_adapter(name)  # None when deps absent is fine — no exception.
+
+    def test_animestitchnet_resolves_to_the_absorbed_model(self):
+        # None here means the adapter names a module that no longer exists.
+        from middleware.src.stitching.models.stitch_net import AnimeStitchNet
+
+        assert resolve_model_adapter("animestitchnet") is AnimeStitchNet

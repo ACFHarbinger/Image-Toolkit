@@ -299,12 +299,12 @@ def resolve_model_adapter(name: str) -> Optional[Any]:
     """Map a live-model name to its nn.Module factory, lazily.
 
     The heavy models are import-optional: the host may run on a machine
-    without the ASP submodule or the wrapper weights, in which case the
+    without torch or the wrapper weights, in which case the
     adapter simply is not available and the caller charts previously
     exported artifacts instead. Nothing is imported until first called.
     """
     adapters = {
-        "animestitchnet": ("submodules.ASP.backend.src.models.stitch_net", "AnimeStitchNet"),
+        "animestitchnet": ("middleware.src.stitching.models.stitch_net", "AnimeStitchNet"),
         "birefnet": ("middleware.src.models.wrappers.birefnet_wrapper", "BiRefNetWrapper"),
         "loftr": ("middleware.src.models.wrappers.loftr_wrapper", "LoFTRWrapper"),
     }

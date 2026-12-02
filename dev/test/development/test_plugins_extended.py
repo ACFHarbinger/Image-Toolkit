@@ -71,7 +71,7 @@ def test_asp_evaluator_launch_and_cli(tmp_path, monkeypatch):
     from tool.cli.parser import COMMANDS, build_parser
 
     # Create dummy eval_dispatch.py
-    dispatch = tmp_path / "submodules" / "ASP" / "backend" / "src" / "cli" / "eval_dispatch.py"
+    dispatch = tmp_path / "middleware" / "src" / "stitching" / "cli" / "eval_dispatch.py"
     dispatch.parent.mkdir(parents=True)
     dispatch.write_text("#!/usr/bin/env python3\npass\n")
 
