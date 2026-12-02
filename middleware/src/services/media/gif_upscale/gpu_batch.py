@@ -33,11 +33,13 @@ from middleware.src.core.gpu_lease_arbiter import (
 from middleware.src.services.media.gif_upscale.classical._resize import (
     _LANCZOS_DERING,
     _OPAQUE_ALPHA,
+    _WINDOW_UNFIT,
     _clip_plan,
     _dering_strength,
     _ensure_sgemm,
     _lanczos_quality,
     lanczos_kernel,
+    note_dering,
 )
 from middleware.src.services.media.gif_upscale.encode import (
     _bayer_grid,
@@ -293,6 +295,12 @@ class GpuResampleSession:
             and self.quality != "exact"
         )
         self.strength: float | None = _dering_strength(opts) if self.quality == "fast" else None
+        note_dering(
+            opts,
+            self.quality,
+            self.dst_w < self.src_w or self.dst_h < self.src_h,
+            None if self.plan["window"] else _WINDOW_UNFIT,
+        )
 
         params = opts.get("params") if isinstance(opts.get("params"), dict) else {}
         vram_cap = params.get("vram_cap_gb")
