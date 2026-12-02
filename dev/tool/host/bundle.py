@@ -23,9 +23,11 @@ Bundle layout (the on-disk contract):
         <session>.run.json    -- run sidecars (command/cwd/env/exit)
         gdb-backtrace.txt     -- if the investigation had one
 
-run.json has home-directory paths rewritten to "~" while the workspace
-setting redact_home_paths is on (the default). repro.sh keeps absolute
-paths: replay runs it as written.
+manifest.json, notes.jsonl and run.json have home-directory paths
+rewritten to "~" while the workspace setting redact_home_paths is on (the
+default). repro.sh keeps absolute paths: replay runs it as written. Notes
+by GDB_NOTE_AUTHOR (gdb frames) are crash-capture content and ship only
+with --include-captures.
 
 A bundle is a plain directory unless zip_out=True, which produces
 <name>.zip. The replay path accepts either a folder or a zip.
@@ -56,6 +58,8 @@ RUN_SUFFIX = ".run.json"
 RUN_CONFIG_FILENAME = "run.json"
 # Crash captures kept local unless --include-captures (D20).
 _CRASH_CAPTURE_GLOBS = (GDB_FILENAME, "hs_err_pid*.log")
+# Author of repro notes that quote gdb frames; dropped from default bundles.
+GDB_NOTE_AUTHOR = "tool.repro.gdb"
 _RUN_CONFIG_KEYS = ("verb", "command", "cwd", "exit_code", "duration_s", "env", "channels")
 
 
@@ -142,6 +146,22 @@ def _run_config(run: Dict[str, Any], git: Optional[Dict[str, Any]], redact: bool
     return redact_home(payload) if redact else payload
 
 
+def _bundle_notes(notes_path: Path, include_captures: bool, redact: bool) -> str:
+    out = []
+    for line in notes_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            note = json.loads(line)
+        except json.JSONDecodeError:
+            out.append(redact_home(line) if redact else line)
+            continue
+        if not include_captures and isinstance(note, dict) and note.get("author") == GDB_NOTE_AUTHOR:
+            continue
+        out.append(json.dumps(redact_home(note) if redact else note))
+    return "".join(line + "\n" for line in out)
+
+
 def _repro_script(command: List[str], cwd: str) -> str:
     """POSIX shell script re-running the captured command from its cwd."""
     lines = [
@@ -185,14 +205,17 @@ def build_bundle(  # noqa: C901
 
     # 1. Manifest + notes (D20 content), with the code version even when
     # only the run sidecar recorded it.
+    redact = store.load_settings().redact_home_paths
     manifest = dict(inv.manifest)
     manifest["git"] = git
+    if redact:
+        manifest = redact_home(manifest)
     (folder / MANIFEST_FILENAME).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     notes_path = inv.notes_path
     if notes_path.exists():
-        shutil.copy2(notes_path, folder / NOTES_FILENAME)
+        (folder / NOTES_FILENAME).write_text(_bundle_notes(notes_path, include_captures, redact), encoding="utf-8")
     if run:
-        config = _run_config(run, git, store.load_settings().redact_home_paths)
+        config = _run_config(run, git, redact)
         (folder / RUN_CONFIG_FILENAME).write_text(json.dumps(config, indent=2), encoding="utf-8")
 
     # 2. Repro script.
@@ -355,6 +378,7 @@ def replay_bundle(artifact: Path, store: WorkspaceStore, telemetry_dir: Optional
 
 
 __all__ = [
+    "GDB_NOTE_AUTHOR",
     "BundleResult",
     "build_bundle",
     "extract_bundle",

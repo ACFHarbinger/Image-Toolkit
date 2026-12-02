@@ -252,11 +252,17 @@ def cmd_repro(args: Any) -> int:  # noqa: C901
         inv = store.create_investigation(name)
     except FileExistsError:
         inv = store.open_investigation(name)
-    # Notes ship in every bundle while the backtrace stays local (D20), so
-    # they carry only the top frame.
-    for line in _summarize(session, session_path, exit_code, gdb_output, frame_limit=1).splitlines():
+    # Notes ship in every bundle while gdb captures stay local (D20): the
+    # top frame gets its own author so bundles drop it unless captures are
+    # included.
+    from ..host.bundle import GDB_NOTE_AUTHOR
+    from ..host.gdbwrap import signal_frames
+
+    for line in _summarize(session, session_path, exit_code, gdb_output, frame_limit=0).splitlines():
         if line.strip():
             inv.append_note(line, author="tool.repro")
+    for frame in signal_frames(gdb_output, limit=1) if gdb_output else []:
+        inv.append_note(f"gdb top frame: {frame[:200]}", author=GDB_NOTE_AUTHOR)
     if session_path is not None:
         inv.link_session(str(session_path))
     if gdb_output:

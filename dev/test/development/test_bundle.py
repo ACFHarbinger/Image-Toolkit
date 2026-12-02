@@ -196,6 +196,29 @@ class TestRedaction:
         # repro.sh keeps the real path so replay still runs it.
         assert str(home / "repo") in (result.path / "repro.sh").read_text()
 
+    def test_manifest_and_notes_are_redacted_and_gdb_notes_stay_local(self, store, tmp_path, monkeypatch):
+        from tool.host.bundle import GDB_NOTE_AUTHOR
+
+        home = self._home_run(store, tmp_path, monkeypatch)
+        inv = store.open_investigation("homey")
+        session = home / ".image-toolkit" / "telemetry" / "telemetry-1.jsonl"
+        session.parent.mkdir(parents=True)
+        session.write_text("{}\n", encoding="utf-8")
+        inv.link_session(str(session))
+        inv.append_note(f"session: {session}", author="tool.repro")
+        inv.append_note("gdb top frame: #0 abort () at /usr/lib/x.c:1", author=GDB_NOTE_AUTHOR)
+
+        result = build_bundle(store, "homey", dest_dir=tmp_path / "out", zip_out=False)
+        for name in ("manifest.json", "notes.jsonl"):
+            assert str(home) not in (result.path / name).read_text(), name
+        notes = [json.loads(line) for line in (result.path / "notes.jsonl").read_text().splitlines()]
+        assert "session: ~/.image-toolkit/telemetry/telemetry-1.jsonl" in [n["text"] for n in notes]
+        assert all(n["author"] != GDB_NOTE_AUTHOR for n in notes)
+
+        result = build_bundle(store, "homey", dest_dir=tmp_path / "out", zip_out=False, include_captures=True)
+        notes = (result.path / "notes.jsonl").read_text()
+        assert "gdb top frame" in notes and str(home) not in notes
+
     def test_redaction_follows_the_workspace_setting(self, store, tmp_path, monkeypatch):
         from tool.host.settings import Settings
 

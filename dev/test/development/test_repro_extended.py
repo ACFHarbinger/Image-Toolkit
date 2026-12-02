@@ -224,4 +224,8 @@ def test_cli_repro_gdb_captures_signal_frames(tmp_path, capsys):
     run = json.loads((inv_root / "repro.run.json").read_text())["run"]
     assert run["exit_code"] == -6
     notes = " ".join(n["text"] for n in Investigation.open(inv_root).notes())
-    assert "#0 " in notes and "#1 " not in notes  # only the top frame leaves the machine
+    assert "#0 " in notes and "#1 " not in notes
+    from tool.host.bundle import GDB_NOTE_AUTHOR
+
+    frame_notes = [n for n in Investigation.open(inv_root).notes() if "#0 " in n["text"]]
+    assert frame_notes and all(n["author"] == GDB_NOTE_AUTHOR for n in frame_notes)
