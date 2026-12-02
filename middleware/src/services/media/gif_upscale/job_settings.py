@@ -14,6 +14,7 @@ Keys (all DEVICE scope, extension settings like ``gif_upscale.weights_policy``):
 ``gif_upscale.encoder``           temporal (default) | auto | gifski | libimagequant. Only temporal
                                   runs on the GPU or streams; gifski is AGPL, private use.
 ``gif_upscale.dering_strength``   0.0 to 1.0, default 1.0.
+``gif_upscale.temporal``          off (default) | flow | flow_anime: the flicker post-pass (#1142).
 ``gif_upscale.no_gpu_threshold_s`` estimate above which the no-GPU window opens, default 120 (D17).
 ``gif_upscale.no_gpu_prompt``     show that window at all; False is "do not ask again" (D18).
 """
@@ -23,6 +24,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from middleware.src.services.media.gif_upscale.temporal import MODES as TEMPORAL_MODES
 from middleware.src.settings.keys import SettingDefinition, register_definitions
 from middleware.src.settings.scopes import SettingScope
 
@@ -37,6 +39,7 @@ DEVICES_KEY = "gif_upscale.devices"
 PALETTE_MODE_KEY = "gif_upscale.palette_mode"
 ENCODER_KEY = "gif_upscale.encoder"
 DERING_STRENGTH_KEY = "gif_upscale.dering_strength"
+TEMPORAL_KEY = "gif_upscale.temporal"
 NO_GPU_THRESHOLD_KEY = "gif_upscale.no_gpu_threshold_s"
 NO_GPU_PROMPT_KEY = "gif_upscale.no_gpu_prompt"
 
@@ -129,6 +132,14 @@ DEFINITIONS = [
         _float_between(0.0, 1.0),
     ),
     SettingDefinition(
+        TEMPORAL_KEY,
+        SettingScope.DEVICE,
+        "off",
+        str,
+        "GIF flicker reduction after scaling: off, flow or flow_anime.",
+        _choice(TEMPORAL_MODES),
+    ),
+    SettingDefinition(
         NO_GPU_THRESHOLD_KEY,
         SettingScope.DEVICE,
         DEFAULT_NO_GPU_THRESHOLD_S,
@@ -207,4 +218,11 @@ def with_job_settings(params: dict[str, Any], service: Any | None = None) -> dic
         out["encoder"] = str(read_setting(_BY_KEY[ENCODER_KEY], store)).strip().lower()
     if out.get("dering_strength") in (None, ""):
         out["dering_strength"] = float(read_setting(_BY_KEY[DERING_STRENGTH_KEY], store))
+    if out.get("temporal") in (None, ""):
+        out["temporal"] = str(read_setting(_BY_KEY[TEMPORAL_KEY], store)).strip().lower()
     return out
+
+
+def temporal_setting(service: Any | None = None) -> str:
+    """The stored flicker mode, for a UI that shows it as the initial choice."""
+    return str(read_setting(_BY_KEY[TEMPORAL_KEY], _service(service))).strip().lower()

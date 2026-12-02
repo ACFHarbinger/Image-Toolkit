@@ -230,6 +230,9 @@ class SamplerWorker(BaseQThreadWorker):
         workers = self.config.get("workers")
         if isinstance(workers, int) and workers >= 1:
             params["workers"] = workers
+        temporal = self.config.get("temporal")
+        if temporal:
+            params["temporal"] = str(temporal)
         return params
 
     def _resample_image(self, in_path: str, out_path: str, src_ext: str, progress) -> bool:

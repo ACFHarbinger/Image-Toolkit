@@ -65,6 +65,7 @@ class SamplerWorkerController(TabBoundController):
             "target_height": self.dim_h_spin.value() if scale_mode == "dimensions" else None,
             "preserve_aspect_ratio": self.preserve_ar_cb.isChecked(),
             "algorithm": str(algorithm or "lanczos"),
+            "temporal": str(self.temporal_combo.currentData() or "off"),
             "output_format": out_fmt,
             "output_path": self.out_dir_edit.text().strip() or None,
             "output_filename_prefix": self.prefix_edit.text().strip(),

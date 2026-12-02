@@ -48,6 +48,7 @@ def test_defaults_fill_an_empty_request() -> None:
         "palette_mode": "mediancut",
         "encoder": "temporal",
         "dering_strength": 1.0,
+        "temporal": "off",
     }
 
 

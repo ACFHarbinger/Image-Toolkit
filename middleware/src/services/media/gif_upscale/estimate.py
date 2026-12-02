@@ -30,7 +30,13 @@ from middleware.src.services.media.gif_upscale.encode import IndexedGifWriter, _
 from middleware.src.services.media.gif_upscale.io import iter_gif_frames
 from middleware.src.services.media.gif_upscale.job_settings import with_job_settings
 from middleware.src.services.media.gif_upscale.parallel_decode import scan_gif
-from middleware.src.services.media.gif_upscale.pipeline import _one_frame, _prepare_scale, _uint8, _workers
+from middleware.src.services.media.gif_upscale.pipeline import (
+    _one_frame,
+    _prepare_scale,
+    _resolve_auto,
+    _uint8,
+    _workers,
+)
 from middleware.src.services.media.gif_upscale.registry import get_algorithm
 
 _STAGES = ("decode", "palette", "scale", "index", "lzw")
@@ -256,6 +262,8 @@ def estimate_gif_job(
     if sample_frames < 1:
         raise ValueError("sample_frames must be at least 1")
     request = with_job_settings(dict(params or {}), settings_service)
+    # Time the backend auto would run, not a registry lookup of "auto".
+    request = _resolve_auto(input_path, request, "gif")
     algorithm_preview = str(request.get("algorithm") or "lanczos").strip().lower()
     if get_algorithm(algorithm_preview).spec.needs_gpu:
         raise AlgorithmError(
@@ -312,9 +320,7 @@ def estimate_gif_job(
     projected["index"] = _project_index(index_setup, index_rest, sample, frame_count)
     warning = workers_batch_warning(workers, use_multicore)
     notes = _notes(device, device_note, workers, frame_ratio, palette_ratio, palette_target, sample)
-    path = _path_text(
-        algorithm_id, sample, frame_count, device, workers, bool(use_multicore), device != "cpu"
-    )
+    path = _path_text(algorithm_id, sample, frame_count, device, workers, bool(use_multicore), device != "cpu")
     return GifEstimate(
         frame_count=frame_count,
         sample_frames=sample,
@@ -409,9 +415,7 @@ def _project_index(setup: float, rest: float, sample: int, frame_count: int) -> 
 def _time_lzw(indexed, decoded, width, height, palette, loop, transparent, scratch_dir, progress, frame_count) -> float:
     directory = _scratch_workspace(scratch_dir)
     try:
-        return _write_lzw(
-            indexed, decoded, width, height, palette, loop, transparent, directory, progress, frame_count
-        )
+        return _write_lzw(indexed, decoded, width, height, palette, loop, transparent, directory, progress, frame_count)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
@@ -420,9 +424,7 @@ def _write_lzw(
     indexed, decoded, width, height, palette, loop, transparent, directory: Path, progress, frame_count
 ) -> float:
     path = directory / "gif-estimate-lzw.gif"
-    writer = IndexedGifWriter(
-        str(path), width, height, palette, int(loop), transparent=transparent, workers=1
-    )
+    writer = IndexedGifWriter(str(path), width, height, palette, int(loop), transparent=transparent, workers=1)
     started = time.perf_counter()
     try:
         for offset, (index, (_frame, duration, _loop)) in enumerate(zip(indexed, decoded, strict=True), start=1):
