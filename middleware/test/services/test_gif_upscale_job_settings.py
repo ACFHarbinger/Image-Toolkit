@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import numpy as np
 import pytest
+from middleware.src.services.media.gif_upscale import encode, pipeline
 from middleware.src.services.media.gif_upscale import job_settings as js
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
-from middleware.src.services.media.gif_upscale.pipeline import _palette_mode
+from middleware.src.services.media.gif_upscale.pipeline import _palette_mode, resample_gif
 from middleware.src.settings.keys import definition_for
+from PIL import Image
 
 
 class Store:
@@ -36,11 +41,23 @@ def test_every_key_is_registered_with_the_documented_default() -> None:
 
 def test_defaults_fill_an_empty_request() -> None:
     out = js.with_job_settings({}, Store())
-    assert out == {"quality": "balanced", "workers": 1, "palette_mode": "mediancut", "dering_strength": 1.0}
+    assert out == {
+        "quality": "balanced",
+        "workers": 1,
+        "palette_mode": "mediancut",
+        "dering_strength": 1.0,
+    }
 
 
 def test_settings_fill_the_keys_the_request_left_out() -> None:
-    store = Store(mode="fast", workers=4, vram_cap_gb=6, devices=[1], palette_mode="libimagequant", dering_strength=0.5)
+    store = Store(
+        mode="fast",
+        workers=4,
+        vram_cap_gb=6,
+        devices=[1],
+        palette_mode="libimagequant",
+        dering_strength=0.5,
+    )
     out = js.with_job_settings({}, store)
     assert out["quality"] == "fast"
     assert out["workers"] == 4
@@ -105,3 +122,82 @@ def test_palette_mode_in_the_pipeline() -> None:
     assert _palette_mode({"palette_mode": "LibImageQuant"}) == "libimagequant"
     with pytest.raises(AlgorithmError):
         _palette_mode({"palette_mode": "kmeans"})
+
+
+def _clip(path: Path, frames: int = 2) -> None:
+    images = [Image.new("RGB", (4, 2), (255, 0, 0) if index % 2 == 0 else (0, 0, 255)) for index in range(frames)]
+    images[0].save(path, format="GIF", save_all=True, append_images=images[1:], duration=40, loop=0)
+    for image in images:
+        image.close()
+
+
+def _use_store(monkeypatch, store: Store) -> None:
+    monkeypatch.setattr(pipeline, "with_job_settings", lambda params: js.with_job_settings(params, store))
+
+
+def _spy_palette(monkeypatch) -> list[str]:
+    methods: list[str] = []
+
+    def shared_palette(frames, colors, method):
+        del frames
+        methods.append(method)
+        return np.linspace(0, 255, colors * 3, dtype=np.float32).reshape(colors, 3)
+
+    monkeypatch.setattr(encode, "_shared_palette", shared_palette)
+    return methods
+
+
+@pytest.mark.parametrize("mode", ["mediancut", "libimagequant"])
+def test_stored_palette_mode_reaches_the_in_memory_writer(tmp_path, monkeypatch, mode: str) -> None:
+    """#1159: a short clip used to take median cut whatever the setting said."""
+    source = tmp_path / "clip.gif"
+    _clip(source)
+    _use_store(monkeypatch, Store(palette_mode=mode))
+    methods = _spy_palette(monkeypatch)
+    result = resample_gif(str(source), str(tmp_path / "out.gif"), {"algorithm": "nearest", "factor": 2})
+    assert result["success"] is True, result["message"]
+    assert methods == [mode]
+    assert result["encoder"] == "temporal"
+    assert result["path"]["palette_mode"] == mode
+    assert f"palette={mode}" in result["message"]
+
+
+def test_missing_libimagequant_fails_instead_of_using_median_cut(tmp_path) -> None:
+    from PIL import features
+
+    if features.check_feature("libimagequant"):
+        pytest.skip("this Pillow has libimagequant")
+    source = tmp_path / "clip.gif"
+    output = tmp_path / "out.gif"
+    _clip(source)
+    result = resample_gif(str(source), str(output), {"algorithm": "nearest", "palette_mode": "libimagequant"})
+    assert result["success"] is False
+    assert "libimagequant" in result["message"]
+    assert not output.exists()
+
+
+def _fake_gifski(monkeypatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(args, check, capture_output):
+        del check, capture_output
+        calls.append(list(args))
+        Path(args[args.index("-o") + 1]).write_bytes(b"GIF89a")
+
+    monkeypatch.setattr(encode.shutil, "which", lambda _name: "/usr/bin/gifski")
+    monkeypatch.setattr(encode.subprocess, "run", run)
+    return calls
+
+
+def test_gifski_fallback_keeps_the_palette_mode(tmp_path, monkeypatch) -> None:
+    """Uneven delays send gifski back to the temporal writer, which must keep ``palette_mode``."""
+    _fake_gifski(monkeypatch)
+    methods = _spy_palette(monkeypatch)
+    frames = [np.zeros((2, 2, 4), dtype=np.uint8), np.full((2, 2, 4), 255, dtype=np.uint8)]
+    ran = encode.encode_gif(
+        str(tmp_path / "varied.gif"), frames, [40, 80], 0, encoder="gifski", palette_mode="libimagequant"
+    )
+    assert ran == "temporal"
+    assert methods == ["libimagequant"]
+    with pytest.raises(AlgorithmError):
+        encode.encode_gif(str(tmp_path / "bad.gif"), frames, [40, 40], 0, palette_mode="kmeans")

@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, ResampleCancelled
-from middleware.src.services.media.gif_upscale.encode import encode_gif
+from middleware.src.services.media.gif_upscale.encode import PALETTE_MODES, encode_gif
 from middleware.src.services.media.gif_upscale.io import GifClip, decode_gif, iter_gif_frames
 from middleware.src.services.media.gif_upscale.job_settings import with_job_settings
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
@@ -33,6 +33,7 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
         _report(progress, "decode", 1, 1)
         algorithm_id = str(params.get("algorithm") or "lanczos").strip().lower()
         chosen_encoder = str(params.get("encoder") or "temporal").strip().lower()
+        palette_mode = _palette_mode(params)
         if algorithm_id == "lanczos3-dering" and chosen_encoder == "temporal":
             gpu_res = _resample_gif_in_memory_gpu(clip, output_path, params, timings, progress)
             if gpu_res is not None:
@@ -44,23 +45,22 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
             opts["_gpu_fallback"] = params["_gpu_fallback"]
         _tick(timings, "scale", started)
         _report(progress, "encode", 0, 1)
-        started = time.perf_counter()
         try:
             encoder = encode_gif(
                 output_path,
                 scaled,
                 clip.durations,
                 clip.loop,
-                encoder=str(params.get("encoder") or "temporal"),
+                encoder=chosen_encoder,
                 dither=str(params.get("dither") or "ordered"),
                 quality=str(params.get("quality") or "balanced"),
+                palette_mode=palette_mode,
                 progress=progress,
+                timings=timings,
             )
         except ResampleCancelled:
             Path(output_path).unlink(missing_ok=True)
             raise
-        # encode_gif hides index versus LZW, so the whole call is lzw and index stays 0.
-        _tick(timings, "lzw", started)
         _report(progress, "encode", 1, 1)
     except (AlgorithmError, OSError, ValueError) as exc:
         return {"success": False, "message": str(exc)}
@@ -70,7 +70,7 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
         output_path,
         encoder,
         timings,
-        _path_record(opts, algorithm_id, encoder),
+        _path_record(opts, algorithm_id, _palette_label(encoder, palette_mode)),
         opts.get("_gpu_fallback"),
     )
 
@@ -333,6 +333,7 @@ def _resample_gif_in_memory_scheduled(
     from middleware.src.services.media.gif_upscale.gpu_schedule import schedule_gif_frames
 
     total = len(clip.frames)
+    palette_mode = _palette_mode(params)
     dither = str(params.get("dither") or "ordered")
     quality = str(params.get("quality") or "balanced")
     fallback = _cpu_batch_fallback(registered, scale, opts, algorithm_id, None, True, dither, quality)
@@ -351,8 +352,9 @@ def _resample_gif_in_memory_scheduled(
     )["frames"]
     transparent = any(int(frame[:, :, 3].min()) < 128 for frame in scaled)
     colors = 255 if transparent else 256
+    _report(progress, "palette", 0, 1)
     started = time.perf_counter()
-    palette = _shared_palette(scaled, colors, _palette_mode(params))
+    palette = _shared_palette(scaled, colors, palette_mode)
     _tick(timings, "palette", started)
     if transparent:
         palette = np.vstack([np.zeros((1, 3), dtype=np.float32), palette])
@@ -395,7 +397,7 @@ def _resample_gif_in_memory_scheduled(
         output_path,
         "temporal",
         timings,
-        _path_record(opts, algorithm_id, "temporal"),
+        _path_record(opts, algorithm_id, palette_mode),
         opts.get("_gpu_fallback"),
     )
 
@@ -602,9 +604,14 @@ def _iter_rgba(input_path: str, workers: int = 1):
 def _palette_mode(params: dict[str, Any]) -> str:
     """The shared-palette method: ``params["palette_mode"]``, else median cut. An unknown name raises."""
     mode = str(params.get("palette_mode") or "mediancut").strip().lower()
-    if mode not in ("mediancut", "libimagequant"):
+    if mode not in PALETTE_MODES:
         raise AlgorithmError(f"Unknown palette_mode {mode!r}; use mediancut or libimagequant.")
     return mode
+
+
+def _palette_label(encoder: str, palette_mode: str) -> str:
+    """gifski and the libimagequant encoder pick their own palette; the temporal writer used ``palette_mode``."""
+    return encoder if encoder in ("gifski", "libimagequant") else palette_mode
 
 
 def _workers(params: dict[str, Any]) -> int:

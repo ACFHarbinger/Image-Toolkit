@@ -180,6 +180,8 @@ class SamplerWorker(BaseQThreadWorker):
         """Sum per-file ticks so overlapping multicore jobs cannot rewind the bar."""
         ticks = max(0, min(100, int(ticks)))
         with self._progress_lock:
+            # A stage can start below where the last ended (an in-memory GIF builds its palette after scaling).
+            ticks = max(ticks, self._file_ticks.get(file_index, 0))
             self._file_ticks[file_index] = ticks
             done_ticks = sum(self._file_ticks.values())
             self.progress_update.emit(done_ticks, file_count * 100)

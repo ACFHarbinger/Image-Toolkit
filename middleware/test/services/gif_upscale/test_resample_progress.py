@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from middleware.src.services.media.gif_upscale.base import ResampleCancelled
 from middleware.src.services.media.gif_upscale.pipeline import resample_gif
@@ -46,19 +47,71 @@ def test_lanczos_gif_reports_decode_scale_and_encode(tmp_path) -> None:
     assert "scale_encode" not in stages
     assert stages.count("scale") > 1
     assert stages.index("decode") < stages.index("scale") < stages.index("encode")
+    palette_at = stages.index("palette")
+    assert "scale" not in stages[palette_at:] and "encode" in stages[palette_at:]
     assert ("decode", 0, 1) in events and ("decode", 1, 1) in events
+    assert ("palette", 0, 1) in events
     assert all(total == 2 for _stage, _done, total in events if _stage == "scale")
     assert set(result["timings"]) == {"decode", "palette", "scale", "index", "lzw"}
-    assert result["timings"]["index"] == 0.0
-    assert result["timings"]["palette"] == 0.0
+    # #1148: the in-memory writer splits its time instead of booking it all as lzw.
+    assert result["timings"]["palette"] > 0
+    assert result["timings"]["index"] > 0
+    assert result["timings"]["lzw"] > 0
     assert result["path"] == {
         "device": "cpu",
         "kernel": "lanczos",
-        "palette_mode": "temporal",
+        "palette_mode": "mediancut",
         "delta_mode": "off",
     }
-    assert "index 0.000s" in result["message"]
+    assert result["encoder"] == "temporal"
+    assert "palette=mediancut" in result["message"]
+    assert "index 0.000s" not in result["message"]
     assert result["message"].startswith(f"Wrote 8x4 {output} ")
+
+
+class _IdentitySession:
+    """A leased card that returns frames unchanged (factor 1) and indexes everything to 0."""
+
+    device_index = 0
+    device_name = "cuda:0"
+    batch_size = 4
+
+    def scale_batch_uint8(self, frames):
+        return [np.asarray(frame, dtype=np.uint8) for frame in frames]
+
+    def index_batch_uint8(self, frames):
+        return np.zeros((len(frames), *np.asarray(frames[0]).shape[:2]), dtype=np.uint8)
+
+    def prepare_palette(self, palette, transparent: bool, dither: str, quality: str) -> None:
+        del palette, transparent, dither, quality
+
+    def release_cached_memory(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def test_in_memory_gpu_path_names_the_palette_mode(tmp_path, monkeypatch) -> None:
+    from middleware.src.services.media.gif_upscale import gpu_schedule
+    from middleware.src.services.media.gif_upscale.io import GifClip
+    from middleware.src.services.media.gif_upscale.pipeline import _resample_gif_in_memory_gpu, _stage_timings
+
+    monkeypatch.setattr(gpu_schedule, "acquire_gpu_sessions", lambda **_kwargs: ([_IdentitySession()], None))
+    clip = GifClip([np.full((2, 2, 4), 255, dtype=np.uint8) for _ in range(3)], [40] * 3, 0)
+    output = tmp_path / "gpu.gif"
+    events: list[tuple[str, int, int]] = []
+    params = {"algorithm": "lanczos3-dering", "encoder": "temporal", "factor": 1, "workers": 1}
+
+    def progress(stage: str, done: int, total: int) -> None:
+        events.append((stage, done, total))
+
+    result = _resample_gif_in_memory_gpu(clip, str(output), params, _stage_timings(), progress)
+    assert result is not None and result["success"] is True
+    assert result["path"]["palette_mode"] == "mediancut"
+    assert "palette=mediancut" in result["message"]
+    assert "palette=temporal" not in result["message"]
+    assert ("palette", 0, 1) in events
 
 
 def test_subtabs_resample_prints_progress_on_stderr(tmp_path, capsys) -> None:

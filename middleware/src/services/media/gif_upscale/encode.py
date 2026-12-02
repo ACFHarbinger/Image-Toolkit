@@ -12,6 +12,7 @@ import io
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -37,6 +38,8 @@ _BAYER_8 = np.array(
 
 # Above this size of scaled RGBA floats, a clip is written one frame at a time.
 STREAM_RGBA_BYTES = 256 * 1024 * 1024
+
+PALETTE_MODES = ("mediancut", "libimagequant")
 
 
 class IndexedGifWriter:
@@ -244,45 +247,74 @@ def encode_gif(
     encoder: str = "temporal",
     dither: str = "ordered",
     quality: str = "balanced",
+    palette_mode: str = "mediancut",
     progress: Callable[[str, int, int], None] | None = None,
+    timings: dict[str, float] | None = None,
 ) -> str:
-    """Write an animated GIF. Returns the encoder that actually ran."""
+    """Write an animated GIF. Returns the encoder that actually ran.
+
+    ``palette_mode`` is the temporal writer's shared-palette method. ``timings`` gains
+    palette, index and lzw seconds; a gifski run is all lzw.
+    """
     if not frames:
         raise ValueError("GIF has no frames.")
     if len(durations) != len(frames):
         raise ValueError("each frame needs a duration")
+    if palette_mode not in PALETTE_MODES:
+        raise AlgorithmError(f"Unknown palette_mode {palette_mode!r}; use mediancut or libimagequant.")
     chosen = encoder.strip().lower()
-    if chosen == "gifski":
-        if _encode_gifski(path, frames, durations, loop):
-            return "gifski"
+
+    def write(method: str) -> None:
         _write_palette_gif(
-            path, frames, durations, loop, dither=dither, method="mediancut", quality=quality, progress=progress
+            path,
+            frames,
+            durations,
+            loop,
+            dither=dither,
+            method=method,
+            quality=quality,
+            progress=progress,
+            timings=timings,
         )
+
+    if chosen == "gifski":
+        if _timed_gifski(path, frames, durations, loop, timings):
+            return "gifski"
+        write(palette_mode)
         return "temporal"
     if chosen == "libimagequant":
-        _write_palette_gif(
-            path, frames, durations, loop, dither=dither, method="libimagequant", quality=quality, progress=progress
-        )
+        write("libimagequant")
         return "libimagequant"
     if chosen not in {"temporal", "auto"}:
         raise AlgorithmError(f"Unknown GIF encoder {encoder!r}.")
     if chosen == "auto" and shutil.which("gifski"):
         try:
-            if _encode_gifski(path, frames, durations, loop):
+            if _timed_gifski(path, frames, durations, loop, timings):
                 return "gifski"
         except (OSError, subprocess.CalledProcessError):
             pass
         try:
-            _write_palette_gif(
-                path, frames, durations, loop, dither=dither, method="libimagequant", quality=quality, progress=progress
-            )
+            write("libimagequant")
             return "libimagequant"
         except AlgorithmError:
             pass
-    _write_palette_gif(
-        path, frames, durations, loop, dither=dither, method="mediancut", quality=quality, progress=progress
-    )
+    write(palette_mode)
     return "temporal"
+
+
+def _add_seconds(timings: dict[str, float] | None, stage: str, started: float) -> None:
+    if timings is not None:
+        timings[stage] = timings.get(stage, 0.0) + time.perf_counter() - started
+
+
+def _timed_gifski(
+    path: str, frames: list[np.ndarray], durations: list[int], loop: int, timings: dict[str, float] | None
+) -> bool:
+    started = time.perf_counter()
+    try:
+        return _encode_gifski(path, frames, durations, loop)
+    finally:
+        _add_seconds(timings, "lzw", started)
 
 
 def _as_uint8(frame: np.ndarray) -> np.ndarray:
@@ -302,13 +334,19 @@ def _write_palette_gif(
     method: str,
     quality: str = "balanced",
     progress: Callable[[str, int, int], None] | None = None,
+    timings: dict[str, float] | None = None,
 ) -> None:
+    started = time.perf_counter()
     uint8 = [_as_uint8(frame) for frame in frames]
     transparent = any(int(frame[:, :, 3].min()) < 128 for frame in uint8)
     colors = 255 if transparent else 256
+    if progress is not None:
+        progress("palette", 0, 1)
     palette = _shared_palette(uint8, colors, method)
     if transparent:
         palette = np.vstack([np.zeros((1, 3), dtype=np.float32), palette])
+    _add_seconds(timings, "palette", started)
+    started = time.perf_counter()
     active_colors = palette[1:] if transparent else palette
     lut = build_palette_lut(active_colors) if _normalize_quality(quality) != "exact" else None
     images = []
@@ -321,10 +359,12 @@ def _write_palette_gif(
             index = index + 1
             index[frame[:, :, 3] < 128] = 0
         images.append(_paletted(index, palette))
+    _add_seconds(timings, "index", started)
     extra: dict = {"disposal": 2, "optimize": False}
     if transparent:
         extra["transparency"] = 0
     Path(path).parent.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
     images[0].save(
         path,
         format="GIF",
@@ -334,6 +374,7 @@ def _write_palette_gif(
         loop=int(loop),
         **extra,
     )
+    _add_seconds(timings, "lzw", started)
     for image in images:
         image.close()
 
