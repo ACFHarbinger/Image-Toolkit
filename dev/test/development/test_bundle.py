@@ -104,6 +104,31 @@ class TestBuildBundle:
         assert run["config"]["env"] == {"QT_QPA_PLATFORM": "offscreen"}
         assert run["config"]["exit_code"] == 0
 
+    def test_runner_channels_reach_run_config_but_samples_stay_local(self, store, tmp_path):
+        # D1 sidecars carry channels + process cmdlines; only the former is config.
+        from tool.host.runner import resolve_channels, run_workflow
+
+        tel = tmp_path / "tel"
+        tel.mkdir()
+        target = tel / "telemetry-77.jsonl"
+        code = f"import pathlib; pathlib.Path({str(target)!r}).write_text('{{}}')"
+        record = run_workflow(
+            "test",
+            [sys.executable, "-c", code],
+            cwd=tmp_path,
+            telemetry_dir=tel,
+            channels=resolve_channels(None, ["git=off"]),
+            sample_interval=0.1,
+            vram_probe=None,
+        )
+        inv = store.create_investigation("chan")
+        inv.link_session(record.session_path)
+        result = build_bundle(store, "chan", dest_dir=tmp_path, zip_out=False)
+        config = json.loads((result.path / "run.json").read_text())["config"]
+        assert config["channels"]["runner.git"] is False
+        assert config["channels"]["runner.system"] is True
+        assert "process_tree" not in config and "system" not in config
+
     def test_folder_mode_no_zip(self, store, investigation, tmp_path):
         result = build_bundle(store, "demo", dest_dir=tmp_path, zip_out=False)
         assert result.path == tmp_path / "demo"

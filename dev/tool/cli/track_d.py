@@ -1,8 +1,9 @@
-"""Track D CLI: D2 benchmark image/result A/B (not a winner claim)."""
+"""Track D CLI: D1 runner verbs and D2 benchmark A/B (not a winner claim)."""
 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -118,15 +119,17 @@ def format_compare(report: Dict[str, Any]) -> str:
 
 
 def cmd_bench(args: Any) -> int:
+    if getattr(args, "bench_command", None) == "run":
+        return _run_bench_subset(args)
     if getattr(args, "bench_command", None) != "compare":
-        print("usage: bench compare A B", file=__import__("sys").stderr)
+        print("usage: bench compare A B | bench run SUBSET", file=sys.stderr)
         return 2
     repo = Path.cwd()
     try:
         path_a = _resolve_run(args.a, repo)
         path_b = _resolve_run(args.b, repo)
     except FileNotFoundError as exc:
-        print(str(exc), file=__import__("sys").stderr)
+        print(str(exc), file=sys.stderr)
         return 2
     report = compare_benchmarks(path_a, path_b, cwd=repo)
     if getattr(args, "investigation", None):
@@ -159,55 +162,142 @@ def add_parsers(sub) -> None:
         help="Stamp git provenance + note onto this investigation",
     )
 
+    p_run = bench_sub.add_parser("run", help="Run a fixed benchmark subset under telemetry (D1)")
+    p_run.add_argument("subset", nargs="?", choices=sorted(BENCH_SUBSETS), help="Named subset")
+    p_run.add_argument("--list", action="store_true", help="List the subsets and their commands")
+    _add_runner_args(p_run)
+
     # D1 runner verbs: explicit only (D27), no arbitrary shell.
     for verb, help_text in (
         ("build", "Run the project build under telemetry (D1)"),
-        ("test", "Run the Python test suite under telemetry (D1)"),
+        ("test", "Run pytest on middleware/test and gui/test (or PATHs) under telemetry (D1)"),
         ("app", "Launch the desktop app under telemetry (D1)"),
     ):
         p = sub.add_parser(verb, help=help_text)
-        p.add_argument("--json", action="store_true", help="Machine-readable RunRecord")
+        if verb == "test":
+            p.add_argument("paths", nargs="*", metavar="PATH", help="Test paths under the repo (default: all)")
+        _add_runner_args(p)
 
 
-def _runner_commands(verb: str) -> list:
+def _add_runner_args(p) -> None:
+    p.add_argument("--json", action="store_true", help="Machine-readable RunRecord")
+    p.add_argument(
+        "--channel",
+        action="append",
+        default=[],
+        metavar="NAME=on|off",
+        help="Override a capture channel (D28): command_env, git, stdout_stderr, "
+        "telemetry, system, process_tree, screenshots. Repeatable; defaults come "
+        "from the workspace settings.",
+    )
+    p.add_argument("--timeout", type=float, default=None, metavar="S", help="Kill the run after S seconds (a hang)")
+    p.add_argument("--sample-interval", type=float, default=1.0, metavar="S", help="System channel sampling period")
+
+
+# Repo root: cwd for every runner verb (the justfile lives here).
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+_ASP_SMOKE_CASES = ("asp_test04", "asp_test08", "asp_test09", "asp_test27", "asp_test57")
+
+# Fixed subsets only: never the full corpus (AGENTS.md resource rule).
+# smoke_v1 is spelled out because bench_anime_stitch --slice imports a
+# module that does not resolve.
+BENCH_SUBSETS = {
+    "asp-one": ["just", "asp-benchmark-tests", "asp_test04"],
+    "asp-smoke": ["just", "asp-benchmark-tests", *_ASP_SMOKE_CASES],
+}
+
+
+def _runner_commands(verb: str, paths: Optional[List[str]] = None) -> list:
     """Fixed command for each explicit verb (no arbitrary shell)."""
+    if verb == "test":
+        return [sys.executable, "-m", "pytest", *(paths or ["middleware/test", "gui/test"]), "-q"]
     return {
         "build": ["just", "build-base"],
-        "test": ["just", "test-base-py"],
         "app": ["just", "python"],
     }[verb]
 
 
+def _check_test_paths(paths: List[str]) -> Optional[str]:
+    """Paths must be relative files/dirs inside the repo, not pytest options."""
+    for raw in paths:
+        if raw.startswith("-"):
+            return f"not a test path: {raw!r} (options are not passed through)"
+        target = (REPO_ROOT / raw).resolve()
+        if not target.is_relative_to(REPO_ROOT) or not target.exists():
+            return f"no such test path in the repo: {raw!r}"
+    return None
+
+
 def cmd_build(args: Any) -> int:
-    return _run_verb(args, "build")
+    return _run_verb(args, "build", _runner_commands("build"))
 
 
 def cmd_test(args: Any) -> int:
-    return _run_verb(args, "test")
+    paths = list(getattr(args, "paths", None) or [])
+    error = _check_test_paths(paths)
+    if error:
+        print(error, file=sys.stderr)
+        return 2
+    return _run_verb(args, "test", _runner_commands("test", paths))
 
 
 def cmd_app(args: Any) -> int:
-    return _run_verb(args, "app")
+    return _run_verb(args, "app", _runner_commands("app"), capture_output=False)
 
 
-def _run_verb(args: Any, verb: str) -> int:
-    from ..host.runner import run_workflow
+def _run_bench_subset(args: Any) -> int:
+    if getattr(args, "list", False) or not getattr(args, "subset", None):
+        for name, command in sorted(BENCH_SUBSETS.items()):
+            print(f"{name:10} {' '.join(command)}")
+        return 0 if getattr(args, "list", False) else 2
+    return _run_verb(args, "bench", list(BENCH_SUBSETS[args.subset]))
 
-    record = run_workflow(
+
+def _load_channels(args: Any) -> Dict[str, bool]:
+    from ..host.runner import resolve_channels
+    from ..host.store import WorkspaceStore
+
+    root = Path(args.workspace) if getattr(args, "workspace", None) else None
+    settings = WorkspaceStore(root=root).load_settings()
+    return resolve_channels(settings, getattr(args, "channel", None) or ())
+
+
+def _run_verb(args: Any, verb: str, command: List[str], *, capture_output: bool = True) -> int:
+    from ..host import runner
+
+    try:
+        channels = _load_channels(args)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    record = runner.run_workflow(
         verb,
-        _runner_commands(verb),
-        cwd=(Path(args.workspace) if getattr(args, "workspace", None) else Path.cwd()),
-        capture_output=(verb != "app"),
+        command,
+        cwd=REPO_ROOT,
+        capture_output=capture_output,
+        channels=channels,
+        timeout=getattr(args, "timeout", None),
+        sample_interval=getattr(args, "sample_interval", 1.0) or 1.0,
     )
     if getattr(args, "json", False):
-        import json as _json
-
-        print(_json.dumps(record.to_dict(), indent=2))
+        print(json.dumps(record.to_dict(), indent=2))
     else:
-        print(f"{verb} exit={record.exit_code} session={record.session_path or 'none'}")
+        status = "timed out" if record.timed_out else f"exit={record.exit_code}"
+        print(f"{verb} {status} session={record.session_path or 'none'}")
         print(f"  command: {' '.join(record.command)}")
         print(f"  cwd: {record.cwd}")
-    return record.exit_code
+        off = [k.split(".", 1)[1] for k, v in record.channels.items() if not v]
+        if off:
+            print(f"  channels off: {', '.join(off)}")
+        if record.system and record.system.get("peak_rss_mb") is not None:
+            print(f"  peak RSS: {record.system['peak_rss_mb']} MB over {len(record.system['samples'])} samples")
+        if record.process_tree is not None:
+            print(f"  processes seen: {len(record.process_tree)}")
+        for note in record.notes:
+            print(f"  note: {note}")
+    # A timeout has no meaningful returncode (the tree was killed).
+    return 124 if record.timed_out else record.exit_code
 
 
 __all__ = [
@@ -216,6 +306,7 @@ __all__ = [
     "cmd_bench",
     "cmd_build",
     "cmd_test",
+    "BENCH_SUBSETS",
     "compare_benchmarks",
     "format_compare",
 ]
