@@ -67,6 +67,34 @@ def cmd_diff(args: Any) -> int:
 
 
 # ---------------------------------------------------------------------------
+# rss (A5)
+# ---------------------------------------------------------------------------
+
+
+def cmd_rss(args: Any) -> int:
+    """RSS trajectory across an investigation's linked sessions (or given files)."""
+    from ..queries.rss import format_rss_report, investigation_rss, rss_across
+
+    if args.session:
+        report = rss_across(open_session(path=Path(p)) for p in args.session)
+    elif args.investigation:
+        from ..host.store import WorkspaceStore
+
+        store = WorkspaceStore(root=Path(args.workspace) if getattr(args, "workspace", None) else None)
+        try:
+            inv = store.open_investigation(args.investigation)
+        except FileNotFoundError as err:
+            print(f"rss: {err}", file=sys.stderr)
+            return 1
+        report = investigation_rss(inv)
+    else:
+        print("rss requires an investigation name or --session PATH", file=sys.stderr)
+        return 2
+    print(json.dumps(report, indent=2) if args.json else format_rss_report(report))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # resolve-offset (A2)
 # ---------------------------------------------------------------------------
 
@@ -379,6 +407,13 @@ def add_parsers(sub) -> None:
     p_diff.add_argument("b", help="Second telemetry JSONL file")
     p_diff.add_argument("--json", action="store_true", help="Machine-readable")
 
+    p_rss = sub.add_parser("rss", help="RSS trajectory across an investigation's sessions (A5)")
+    p_rss.add_argument("investigation", nargs="?", help="Investigation name")
+    p_rss.add_argument(
+        "--session", action="append", default=[], help="Telemetry JSONL file instead of an investigation (repeatable)"
+    )
+    p_rss.add_argument("--json", action="store_true", help="Machine-readable")
+
     p_ro = sub.add_parser("resolve-offset", help="Resolve lib.so+0xOFF to a symbol")
     p_ro.add_argument("frame", nargs="?", help="e.g. libQt6Core.so.6+0x1e74d5")
     p_ro.add_argument("--hs-err", default=None, help="Scan an hs_err/gdb log for frames")
@@ -421,4 +456,5 @@ __all__ = [
     "cmd_prune",
     "cmd_repro",
     "cmd_resolve_offset",
+    "cmd_rss",
 ]

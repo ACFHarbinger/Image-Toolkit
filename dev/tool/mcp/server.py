@@ -93,6 +93,15 @@ TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "investigation_rss",
+        "description": "RSS trajectory across an investigation's linked sessions, ordered by wall clock (A5).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"investigation": {"type": "string"}},
+            "required": ["investigation"],
+        },
+    },
+    {
         "name": "profile_session",
         "description": "Compute microsecond stage latencies, percentiles, bottlenecks, and throughput for a session (D4).",
         "inputSchema": {
@@ -133,6 +142,8 @@ class McpServer:
             return self._search_knowledge(arguments)
         if name == "profile_session":
             return self._profile_session(arguments)
+        if name == "investigation_rss":
+            return self._investigation_rss(arguments)
         return _text_result(f"unknown tool: {name}", is_error=True)
 
     def _list_sessions(self) -> Dict[str, Any]:
@@ -208,6 +219,16 @@ class McpServer:
             return _text_result("session not found", is_error=True)
         profile = profile_session(session)
         return _text_result(format_profile_report(profile, json_mode=False))
+
+    def _investigation_rss(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from ..queries.rss import format_rss_report, investigation_rss
+
+        name = args.get("investigation", "")
+        try:
+            inv = self.store.open_investigation(name)
+        except FileNotFoundError:
+            return _text_result(f"no investigation named {name!r}", is_error=True)
+        return _text_result(format_rss_report(investigation_rss(inv)))
 
     # ------------------------------------------------------------------
     # JSON-RPC 2.0
