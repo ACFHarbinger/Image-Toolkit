@@ -52,7 +52,7 @@ Rules:
 """
 
 
-def _build_user_message(result: RankedResult, user_query: str, snippet_chars: int = 300) -> str:
+def _build_user_message(result: RankedResult, user_query: str, snippet_chars: int) -> str:
     item = result.item
     meta = {
         "title": item.title,
@@ -160,8 +160,8 @@ async def _explain_one(
     result: RankedResult,
     user_query: str,
     model: str,
-    max_tokens: int = 512,
-    snippet_chars: int = 300,
+    max_tokens: int,
+    snippet_chars: int,
 ) -> ExplainedResult:
     """Explain a single result; falls back to template on any error."""
     try:

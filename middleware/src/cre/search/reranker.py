@@ -1,7 +1,7 @@
 """
 Phase 8 — Cross-encoder reranker using bge-reranker-v2-m3.
 
-Sits between the HybridRetriever (top-200) and the Scorer to improve
+Sits between the HybridRetriever (capped candidate pool) and the Scorer to improve
 precision before applying business-logic decay functions.
 
 The reranker scores each (query, item_text) pair and re-orders candidates
