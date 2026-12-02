@@ -363,8 +363,9 @@ def cmd_bundle(args: Any) -> int:
     """Bundle one investigation into a portable D5 artifact.
 
     Emits <name>.zip (or a folder with --no-zip) containing manifest,
-    notes, repro.sh and gdb backtrace; telemetry JSONL + run sidecars are
-    only included with --include-captures (D20 redaction).
+    notes, run.json (code version + run config) and repro.sh; telemetry
+    JSONL, run sidecars and the gdb backtrace are only included with
+    --include-captures (D20 redaction).
     """
     from ..host.bundle import build_bundle
     from ..host.store import WorkspaceStore
@@ -387,6 +388,12 @@ def cmd_bundle(args: Any) -> int:
     print(f"  investigation: {result.investigation}")
     print(f"  sessions linked: {result.n_sessions}")
     print(f"  repro command: {' '.join(result.command) or '(none captured)'}")
+    git = result.git or {}
+    if git.get("commit"):
+        dirty = f" dirty={git.get('dirty_hash')}" if git.get("dirty") else ""
+        print(f"  code version: {git.get('branch')}@{git['commit'][:12]}{dirty}")
+    else:
+        print("  code version: (not recorded)")
     print(
         f"  captures included: {result.n_captures} (--include-captures)"
         if result.include_captures
@@ -441,7 +448,7 @@ def add_parsers(sub) -> None:
     p_bundle.add_argument(
         "--include-captures",
         action="store_true",
-        help="Include telemetry JSONL + run sidecars (D20 redaction: off by default)",
+        help="Include telemetry JSONL, run sidecars and gdb backtrace (D20 redaction: off by default)",
     )
     p_bundle.add_argument("--out", default=None, help="Output directory for the artifact (default: cwd)")
     p_bundle.add_argument("--no-zip", action="store_true", help="Emit a folder instead of a zip")
