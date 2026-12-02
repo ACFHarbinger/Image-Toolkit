@@ -2,8 +2,10 @@
 
 Every entry is fetched through ``policy.ensure_weight``, which checks the SHA-256.
 Hashes were computed once from the upstream release assets; the Hugging Face
-mirror of anime-6B has the same bytes. A backend without an entry here has no
-download path and stays greyed out until its file is cached by hand.
+mirror of anime-6B has the same bytes. AnimeSR publishes only on Google Drive, so
+its row pins a Hugging Face mirror at a fixed revision whose bytes match the
+official Drive file (1E_qsFqlIre-fMUSSLADQboBssNIWSqmm). A backend without an
+entry here has no download path and stays greyed out until its file is cached by hand.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from middleware.src.services.media.gif_upscale.policy import (
 logger = logging.getLogger(__name__)
 
 _RELEASES = "https://github.com/xinntao/Real-ESRGAN/releases/download"
+_ANIMESR_MIRROR = "https://huggingface.co/kadirnar/AnimeSR_v2/resolve/63fe75a3cdc43ed13cd483e653d64da8c213dac0"
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,12 @@ WEIGHTS: dict[str, WeightFile] = {
             f"{_RELEASES}/v0.2.5.0/realesr-animevideov3.pth",
             "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d",
             2504012,
+        ),
+        WeightFile(
+            "AnimeSR_v2.pth",
+            f"{_ANIMESR_MIRROR}/AnimeSR_v2.pth",
+            "d0f29c8966b53718828bd424bbdc306e7ff0cbf6350beadaf8b5b2500b108548",
+            5996559,
         ),
     )
 }

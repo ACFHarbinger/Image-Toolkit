@@ -72,7 +72,8 @@ LICENSES: dict[str, LicenseRecord] = {
             "Apache-2.0",
             "https://github.com/TencentARC/AnimeSR/blob/main/LICENSE",
             "ok",
-            "LICENSE header read 2026-10-30: Apache-2.0, with listed third-party Apache components.",
+            "LICENSE header read 2026-10-30: Apache-2.0, with listed third-party Apache components. "
+            "animesr-4x ports MSRSWVSR and loads AnimeSR_v2.pth.",
         ),
         LicenseRecord(
             "seedvr2",

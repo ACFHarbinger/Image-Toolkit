@@ -45,9 +45,13 @@ def _no_lease(monkeypatch) -> None:
     monkeypatch.setattr("middleware.src.comfy_matrix.gpu_lease.release", lambda *_a, **_k: None)
 
 
-def test_table_pins_every_realesrgan_row() -> None:
+def test_table_pins_every_row() -> None:
     for entry in WEIGHTS.values():
-        assert entry.url.startswith("https://github.com/xinntao/Real-ESRGAN/releases/download/")
+        if entry.filename.startswith("AnimeSR"):
+            # Official copy is on Google Drive only; the mirror is pinned to a commit.
+            assert re.match(r"https://huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/", entry.url)
+        else:
+            assert entry.url.startswith("https://github.com/xinntao/Real-ESRGAN/releases/download/")
         assert entry.url.endswith("/" + entry.filename)
         assert re.fullmatch(r"[0-9a-f]{64}", entry.sha256)
         assert entry.size > 1_000_000
@@ -57,6 +61,7 @@ def test_table_pins_every_realesrgan_row() -> None:
         ("realesrgan-general-x4v3", "realesr-general-x4v3.pth"),
         ("realesrgan-animevideov3", _VIDEO),
         ("realesrgan-anime-6b", "RealESRGAN_x4plus_anime_6B.pth"),
+        ("animesr-4x", "AnimeSR_v2.pth"),
     ):
         assert get_algorithm(algorithm_id).spec.weights_sha256 == WEIGHTS[filename].sha256
 
