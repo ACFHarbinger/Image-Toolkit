@@ -18,6 +18,7 @@ from middleware.src.services.media.gif_upscale.classical._support import (
     prepare_frames,
     source_grid,
 )
+from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
 
 _ALLOWED = frozenset({2.0})
@@ -105,7 +106,7 @@ register_algorithm(
         supports_downscale=False,
         needs_gpu=False,
         vram_mb_estimate=0,
-        license="MIT",
+        license=REPO_LICENSE,
         weights_sha256=None,
         available=lambda: (True, ""),
     ),

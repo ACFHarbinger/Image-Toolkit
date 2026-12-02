@@ -7,6 +7,7 @@ from collections.abc import Callable
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, AlgorithmSpec
+from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
 
 # Inverse of the sRGB knot 0.04045. The rounded constant 0.0031308 does not round-trip.
@@ -30,7 +31,7 @@ def register_downscaler(algorithm_id: str, upscale: Callable) -> None:
             supports_downscale=True,
             needs_gpu=False,
             vram_mb_estimate=0,
-            license="MIT",
+            license=REPO_LICENSE,
             weights_sha256=None,
             available=_available,
         ),
@@ -75,7 +76,9 @@ def srgb_to_linear(encoded: np.ndarray) -> np.ndarray:
 
 def linear_to_srgb(linear: np.ndarray) -> np.ndarray:
     linear = np.asarray(linear, dtype=np.float64)
-    return np.where(linear <= _LINEAR_KNOT, linear * 12.92, 1.055 * np.power(np.maximum(linear, 0.0), 1.0 / 2.4) - 0.055)
+    return np.where(
+        linear <= _LINEAR_KNOT, linear * 12.92, 1.055 * np.power(np.maximum(linear, 0.0), 1.0 / 2.4) - 0.055
+    )
 
 
 def encoded_area(frame: np.ndarray, out_h: int, out_w: int) -> np.ndarray:

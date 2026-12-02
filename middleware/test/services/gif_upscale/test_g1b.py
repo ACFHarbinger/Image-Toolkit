@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
+from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
 
 _IDS = ("fsr1-easu", "nedi", "guided-detail")
@@ -33,7 +34,7 @@ def test_g1b_algorithms_register_with_the_classical_contract() -> None:
         assert row["kind"] == "classical"
         assert row["needs_gpu"] is False
         assert row["vram_mb_estimate"] == 0
-        assert row["license"] == "MIT"
+        assert row["license"] == REPO_LICENSE
         assert row["weights_sha256"] is None
         assert row["available"] is True
         assert row["reason"] == ""

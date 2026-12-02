@@ -21,6 +21,7 @@ except ImportError:  # balanced/fast fall back to the mask; exact never needs th
     cv2 = None
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, AlgorithmSpec, Frames
+from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
 
 Kernel = Callable[[np.ndarray], np.ndarray]
@@ -49,7 +50,7 @@ def register_classical(algorithm_id: str, upscale: Callable[[Frames, float, dict
             supports_downscale=True,
             needs_gpu=False,
             vram_mb_estimate=0,
-            license="MIT",
+            license=REPO_LICENSE,
             weights_sha256=None,
             available=lambda: (True, ""),
         ),
@@ -631,7 +632,9 @@ def _ewa(image: np.ndarray, dst_w: int, dst_h: int, algorithm_id: str) -> np.nda
     chunk = _ewa_chunk(dst_w, y_off.size, x_off.size)
     for start in range(0, dst_h, chunk):
         stop = min(dst_h, start + chunk)
-        out[start:stop] = _ewa_rows(image, src_x, src_y[start:stop], x_off, y_off, blur_x, blur_y, support, algorithm_id)
+        out[start:stop] = _ewa_rows(
+            image, src_x, src_y[start:stop], x_off, y_off, blur_x, blur_y, support, algorithm_id
+        )
     return out
 
 

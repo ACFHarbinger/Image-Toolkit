@@ -98,10 +98,14 @@ def test_shared_palette_does_not_shimmer_identical_frames(tmp_path) -> None:
             gradient.putpixel((x, y), (x * 4, 0, 255 - x * 4))
     shifted = gradient.copy()
     shifted.putpixel((63, 7), (0, 0, 0))
-    gradient.save(source, format="GIF", save_all=True, append_images=[shifted], duration=[50, 50], loop=0, optimize=False)
+    gradient.save(
+        source, format="GIF", save_all=True, append_images=[shifted], duration=[50, 50], loop=0, optimize=False
+    )
     gradient.close()
     shifted.close()
-    assert resample({"input_path": str(source), "output_path": str(output), "factor": 1, "algorithm": "nearest"})["success"]
+    assert resample({"input_path": str(source), "output_path": str(output), "factor": 1, "algorithm": "nearest"})[
+        "success"
+    ]
     clip = decode_gif(str(output))
     assert len(clip.frames) == 2
     # The shared palette keeps the untouched columns stable across frames.
@@ -196,9 +200,7 @@ def test_unknown_algorithm_on_a_still_is_an_error(tmp_path) -> None:
     source = tmp_path / "still.png"
     output = tmp_path / "still-out.png"
     Image.new("RGB", (4, 4), (1, 2, 3)).save(source)
-    result = resample(
-        {"input_path": str(source), "output_path": str(output), "factor": 2, "algorithm": "anime4k-nope"}
-    )
+    result = resample({"input_path": str(source), "output_path": str(output), "factor": 2, "algorithm": "anime4k-nope"})
     assert result["success"] is False
     assert "Unknown resample algorithm" in result["message"]
     assert not output.exists()
@@ -216,7 +218,9 @@ def test_gifski_keeps_a_shared_delay_and_falls_back_when_delays_differ(tmp_path,
         Path(args[args.index("-o") + 1]).write_bytes(b"GIF89a")
         return None
 
-    monkeypatch.setattr("middleware.src.services.media.gif_upscale.encode.shutil.which", lambda _name: "/usr/bin/gifski")
+    monkeypatch.setattr(
+        "middleware.src.services.media.gif_upscale.encode.shutil.which", lambda _name: "/usr/bin/gifski"
+    )
     monkeypatch.setattr("middleware.src.services.media.gif_upscale.encode.subprocess.run", _run)
     uniform = tmp_path / "uniform.gif"
     assert encode_gif(str(uniform), frames, [40, 40], 0, encoder="gifski") == "gifski"
@@ -233,9 +237,7 @@ def test_unknown_algorithm_is_an_error_and_does_not_write(tmp_path) -> None:
     source = tmp_path / "clip.gif"
     output = tmp_path / "out.gif"
     _animated(source)
-    result = resample(
-        {"input_path": str(source), "output_path": str(output), "factor": 2, "algorithm": "not-a-scaler"}
-    )
+    result = resample({"input_path": str(source), "output_path": str(output), "factor": 2, "algorithm": "not-a-scaler"})
     assert result["success"] is False
     assert "Unknown resample algorithm" in result["message"]
     assert not output.exists()
@@ -322,7 +324,9 @@ def test_weights_policy_and_offline_cache(tmp_path, monkeypatch) -> None:
         destination.write_bytes(b"nope")
 
     with pytest.raises(WeightUnavailable):
-        ensure_weight("model.pth", digest, "https://example.invalid/model.pth", "offline", cache=tmp_path / "cache", fetch=fetch)
+        ensure_weight(
+            "model.pth", digest, "https://example.invalid/model.pth", "offline", cache=tmp_path / "cache", fetch=fetch
+        )
     assert calls == []
 
     def good_fetch(url: str, destination) -> None:
@@ -330,11 +334,18 @@ def test_weights_policy_and_offline_cache(tmp_path, monkeypatch) -> None:
         destination.write_bytes(b"weights")
 
     cached = ensure_weight(
-        "model.pth", digest, "https://example.invalid/model.pth", "on_demand", cache=tmp_path / "cache", fetch=good_fetch
+        "model.pth",
+        digest,
+        "https://example.invalid/model.pth",
+        "on_demand",
+        cache=tmp_path / "cache",
+        fetch=good_fetch,
     )
     assert cached.read_bytes() == b"weights"
     assert calls == ["https://example.invalid/model.pth"]
-    ensure_weight("model.pth", digest, "https://example.invalid/model.pth", "offline", cache=tmp_path / "cache", fetch=fetch)
+    ensure_weight(
+        "model.pth", digest, "https://example.invalid/model.pth", "offline", cache=tmp_path / "cache", fetch=fetch
+    )
     assert calls == ["https://example.invalid/model.pth"]
 
 
@@ -346,7 +357,11 @@ def test_license_record_does_not_block_private_use_backends() -> None:
     assert gifski.spdx == "AGPL-3.0-only"
     assert shipping_allowed(apisr) is True
     assert shipping_allowed(gifski) is True
-    assert get_algorithm("lanczos").spec.license == "MIT"
+    assert get_algorithm("lanczos").spec.license == "MIT-CMU"
+    assert LICENSES["pillow"].spdx == "MIT-CMU"
+    assert LICENSES["classical"].spdx.startswith("AGPL-3.0-only")
+    assert get_algorithm("lanczos3-dering").spec.license == LICENSES["classical"].spdx
+    assert get_algorithm("area").spec.license == LICENSES["classical"].spdx
 
 
 def _many_frame_gif(path, frames: int, size=(16, 8)) -> None:
@@ -382,7 +397,9 @@ def test_cancel_stops_the_gif_scale_loop_and_leaves_no_output(tmp_path):
     _many_frame_gif(source, 20)
     progress, calls = _cancel_after("scale", 3)
     with pytest.raises(ResampleCancelled):
-        resample_gif(str(source), str(out), {"mode": "factor", "factor": 2, "algorithm": "nearest", "progress": progress})
+        resample_gif(
+            str(source), str(out), {"mode": "factor", "factor": 2, "algorithm": "nearest", "progress": progress}
+        )
     assert calls["count"] == 3
     assert not out.exists()
 
@@ -399,7 +416,9 @@ def test_cancel_stops_the_streaming_path_and_removes_the_partial_file(tmp_path, 
     # The stream loop reports scale_encode: each frame is scaled and written together.
     progress, calls = _cancel_after("scale_encode", 4)
     with pytest.raises(ResampleCancelled):
-        resample_gif(str(source), str(out), {"mode": "factor", "factor": 2, "algorithm": "nearest", "progress": progress})
+        resample_gif(
+            str(source), str(out), {"mode": "factor", "factor": 2, "algorithm": "nearest", "progress": progress}
+        )
     assert calls["count"] == 4
     assert not out.exists()
 
@@ -416,5 +435,7 @@ def test_cancel_during_palette_sampling_does_not_touch_an_existing_output(tmp_pa
     out.write_bytes(b"keep me")
     progress, _calls = _cancel_after("decode", 3)
     with pytest.raises(ResampleCancelled):
-        resample_gif(str(source), str(out), {"mode": "factor", "factor": 2, "algorithm": "nearest", "progress": progress})
+        resample_gif(
+            str(source), str(out), {"mode": "factor", "factor": 2, "algorithm": "nearest", "progress": progress}
+        )
     assert out.read_bytes() == b"keep me"

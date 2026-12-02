@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, AlgorithmSpec
+from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
 
 # hq2x declares a neighbor different above these YUV gaps on a 0..255 scale.
@@ -94,12 +95,13 @@ def _target_size(
         return target_w, target_h
     supported = ", ".join(str(item) for item in sorted(allowed))
     raise AlgorithmError(
-        f"{algorithm_id} supports scales {supported}, not {scale} "
-        f"({target_w}x{target_h} from {width}x{height})."
+        f"{algorithm_id} supports scales {supported}, not {scale} ({target_w}x{target_h} from {width}x{height})."
     )
 
 
-def _map_frames(frames: list[np.ndarray], scale: float, opts: dict, allowed: frozenset[float], algorithm_id: str, expand):
+def _map_frames(
+    frames: list[np.ndarray], scale: float, opts: dict, allowed: frozenset[float], algorithm_id: str, expand
+):
     scaled: list[np.ndarray] = []
     for frame in frames:
         image = _as_frame(frame)
@@ -124,7 +126,7 @@ def _register(algorithm_id: str, allowed: frozenset[float], upscale) -> None:
             supports_downscale=False,
             needs_gpu=False,
             vram_mb_estimate=0,
-            license="MIT",
+            license=REPO_LICENSE,
             weights_sha256=None,
             available=_available,
         ),

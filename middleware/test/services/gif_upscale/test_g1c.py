@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
 from middleware.src.services.media.gif_upscale.classical.pixel import looks_like_pixel_art
+from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
 
 _RED = (1.0, 0.0, 0.0, 1.0)
@@ -47,7 +48,7 @@ def test_pixel_specs(algorithm_id: str, scales: frozenset[float]) -> None:
     assert spec.kind == "classical"
     assert spec.content == "pixel"
     assert spec.family == "pixel"
-    assert spec.license == "MIT"
+    assert spec.license == REPO_LICENSE
     assert spec.needs_gpu is False
     assert spec.vram_mb_estimate == 0
     assert spec.weights_sha256 is None

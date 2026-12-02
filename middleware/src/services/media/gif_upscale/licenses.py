@@ -9,6 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# In-repo code follows the repo LICENSE: AGPL-3.0 with a separate commercial license.
+REPO_LICENSE = "AGPL-3.0-only OR LicenseRef-Image-Toolkit-Commercial"
+# The Pillow resampling kernels run Pillow's own code (MIT-CMU, an HPND variant).
+PILLOW_LICENSE = "MIT-CMU"
+
 
 @dataclass(frozen=True)
 class LicenseRecord:
@@ -106,10 +111,17 @@ LICENSES: dict[str, LicenseRecord] = {
         ),
         LicenseRecord(
             "classical",
-            "MIT",
-            "middleware/src/services/media/gif_upscale/classical",
+            REPO_LICENSE,
+            "LICENSE",
             "ok",
-            "Local implementations of published resampling and pixel-art scalers. No weights.",
+            "In-repo resampling, pixel-art, and downscale code. No weights. Anime4K keeps its MIT record.",
+        ),
+        LicenseRecord(
+            "pillow",
+            PILLOW_LICENSE,
+            "https://github.com/python-pillow/Pillow/blob/main/LICENSE",
+            "ok",
+            "nearest, bilinear, bicubic, and lanczos call Pillow's resampler. Package metadata reads MIT-CMU.",
         ),
     )
 }
