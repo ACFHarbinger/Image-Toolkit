@@ -47,6 +47,8 @@ def _no_lease(monkeypatch) -> None:
 
 def test_table_pins_every_realesrgan_row() -> None:
     for entry in WEIGHTS.values():
+        if entry.filename.startswith("up"):  # Real-CUGAN, pinned in test_realcugan.py
+            continue
         assert entry.url.startswith("https://github.com/xinntao/Real-ESRGAN/releases/download/")
         assert entry.url.endswith("/" + entry.filename)
         assert re.fullmatch(r"[0-9a-f]{64}", entry.sha256)
