@@ -29,7 +29,7 @@ import numpy as np
 
 from middleware.src.core.gpu_lease_arbiter import GpuLeaseArbiter, cuda_device_table
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, ResampleCancelled
-from middleware.src.services.media.gif_upscale.classical._resize import _LANCZOS_DERING
+from middleware.src.services.media.gif_upscale.classical._resize import _LANCZOS_DERING, NOTE_KEYS
 from middleware.src.services.media.gif_upscale.gpu_batch import acquire_gpu_session, resolve_gif_arbiter
 
 _HOLD_BATCHES = 8
@@ -248,6 +248,15 @@ def _adopt_single(session: Any, opts: dict[str, Any]) -> None:
         update()
 
 
+def _adopt_notes(call_opts: dict[str, Any], opts: dict[str, Any]) -> None:
+    # The session wrote its dering notes on this per-device copy; pipeline._notes reads the caller's opts.
+    for key in NOTE_KEYS:
+        if key in call_opts:
+            opts[key] = call_opts[key]
+        else:
+            opts.pop(key, None)
+
+
 def _remember_skips(opts: dict[str, Any], refusals: list[str]) -> None:
     if not refusals:
         return
@@ -273,12 +282,13 @@ def _lease_each(
     refusals: list[str] = []
     try:
         for index in indexes:
+            call_opts = _opts_for_device(opts, index)
             session, reason = acquire_gpu_session(
                 src_h=src_h,
                 src_w=src_w,
                 dst_h=dst_h,
                 dst_w=dst_w,
-                opts=_opts_for_device(opts, index),
+                opts=call_opts,
                 algorithm_id=algorithm_id,
                 arbiter=arbiter,
                 owner=f"{base}_d{index}",
@@ -287,6 +297,7 @@ def _lease_each(
                 refusals.append(reason or f"cuda:{index} refused")
                 continue
             sessions.append(session)
+            _adopt_notes(call_opts, opts)
     except Exception:
         for session in sessions:
             _safe_close(session)
@@ -840,8 +851,7 @@ class _FrameScheduler:
 
     def _result(self) -> dict[str, Any]:
         labels = {
-            "cpu" if index < 0 else self._labels.get(index, f"cuda:{index}")
-            for _start, index in self._batch_devices
+            "cpu" if index < 0 else self._labels.get(index, f"cuda:{index}") for _start, index in self._batch_devices
         }
         devices = tuple(sorted(labels, key=_label_sort_key))
         self._publish_path(devices)

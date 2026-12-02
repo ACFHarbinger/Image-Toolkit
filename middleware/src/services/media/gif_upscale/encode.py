@@ -251,11 +251,13 @@ def encode_gif(
     palette_mode: str = "mediancut",
     progress: Callable[[str, int, int], None] | None = None,
     timings: dict[str, float] | None = None,
+    notes: list[str] | None = None,
 ) -> str:
     """Write an animated GIF. Returns the encoder that actually ran.
 
     ``palette_mode`` is the temporal writer's shared-palette method. ``timings`` gains
-    palette, index and lzw seconds; a gifski run is all lzw.
+    palette, index and lzw seconds; a gifski run is all lzw. ``notes`` gains one line
+    when the requested encoder did not run, and why, so the fallback is never silent.
     """
     if not frames:
         raise ValueError("GIF has no frames.")
@@ -278,29 +280,50 @@ def encode_gif(
             timings=timings,
         )
 
+    def fell_back(ran: str, why: str) -> None:
+        # No '=' or commas: the finish line lists these as note=... entries.
+        if notes is not None:
+            notes.append(f"encoder {chosen} fell back to {ran}: {why}")
+
     if chosen == "gifski":
         if _timed_gifski(path, frames, durations, loop, timings):
             return "gifski"
         write(palette_mode)
+        fell_back("the temporal writer", _GIFSKI_UNEVEN)
         return "temporal"
     if chosen == "libimagequant":
         write("libimagequant")
         return "libimagequant"
     if chosen not in {"temporal", "auto"}:
         raise AlgorithmError(f"Unknown GIF encoder {encoder!r}.")
-    if chosen == "auto" and shutil.which("gifski"):
-        try:
-            if _timed_gifski(path, frames, durations, loop, timings):
-                return "gifski"
-        except (OSError, subprocess.CalledProcessError):
-            pass
-        try:
-            write("libimagequant")
-            return "libimagequant"
-        except AlgorithmError:
-            pass
+    if chosen == "auto":
+        ran, why = _encode_auto(lambda: _timed_gifski(path, frames, durations, loop, timings), write)
+        if why:
+            fell_back("libimagequant" if ran == "libimagequant" else "the temporal writer", why)
+        if ran != "temporal":
+            return ran
     write(palette_mode)
     return "temporal"
+
+
+_GIFSKI_UNEVEN = "the frame delays do not fit one gifski fps"
+
+
+def _encode_auto(gifski: Callable[[], bool], write: Callable[[str], None]) -> tuple[str, str]:
+    """gifski, then libimagequant. Returns the encoder that wrote, or temporal for the caller, and why gifski did not."""
+    if not shutil.which("gifski"):
+        return "temporal", "gifski is not installed"
+    try:
+        if gifski():
+            return "gifski", ""
+        why = _GIFSKI_UNEVEN
+    except (OSError, subprocess.CalledProcessError):
+        why = "gifski failed"
+    try:
+        write("libimagequant")
+    except AlgorithmError:
+        return "temporal", f"{why}; libimagequant is not available"
+    return "libimagequant", why
 
 
 def _add_seconds(timings: dict[str, float] | None, stage: str, started: float) -> None:

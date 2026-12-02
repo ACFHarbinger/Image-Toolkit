@@ -392,6 +392,9 @@ def _dering_strength(opts: dict) -> float:
 
 _WINDOW_UNFIT = "the 6x6 clamp window does not fit this size"
 
+# Keys note_dering writes; pipeline._notes reads them and gpu_schedule copies them off per-device opts.
+NOTE_KEYS = ("_dering_note", "_alias_note")
+
 
 def note_dering(opts: dict, quality: str, downscale: bool, unfit: str | None) -> None:
     """Name a dering_strength below 1 that did not apply, and downscale aliasing (#1167).

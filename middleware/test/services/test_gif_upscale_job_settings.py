@@ -223,6 +223,56 @@ def test_gifski_fallback_keeps_the_palette_mode(tmp_path, monkeypatch) -> None:
         encode.encode_gif(str(tmp_path / "bad.gif"), frames, [40, 40], 0, palette_mode="kmeans")
 
 
+def test_stored_gifski_fallback_is_named_in_the_finish_message(tmp_path, monkeypatch) -> None:
+    """#1125: uneven delays used to drop gifski with only palette=mediancut to show for it."""
+    source = tmp_path / "varied.gif"
+    images = [Image.new("RGB", (4, 2), color) for color in ((255, 0, 0), (0, 0, 255))]
+    images[0].save(source, format="GIF", save_all=True, append_images=images[1:], duration=[40, 80], loop=0)
+    _use_store(monkeypatch, Store(encoder="gifski"))
+    calls = _fake_gifski(monkeypatch)
+    result = resample_gif(str(source), str(tmp_path / "out.gif"), {"algorithm": "nearest", "factor": 2})
+    assert result["success"] is True, result["message"]
+    assert calls == []
+    note = "encoder gifski fell back to the temporal writer: the frame delays do not fit one gifski fps"
+    assert result["notes"] == [note]
+    assert f"note={note}" in result["message"]
+
+
+def test_auto_encoder_names_each_fallback(tmp_path, monkeypatch) -> None:
+    frames = [np.zeros((2, 2, 4), dtype=np.uint8), np.full((2, 2, 4), 255, dtype=np.uint8)]
+    methods = _spy_palette(monkeypatch)
+
+    def encode_auto(name: str, durations: list[int]) -> tuple[str, list[str]]:
+        notes: list[str] = []
+        ran = encode.encode_gif(str(tmp_path / name), frames, durations, 0, encoder="auto", notes=notes)
+        return ran, notes
+
+    monkeypatch.setattr(encode.shutil, "which", lambda _name: None)
+    assert encode_auto("none.gif", [40, 40]) == (
+        "temporal",
+        ["encoder auto fell back to the temporal writer: gifski is not installed"],
+    )
+    _fake_gifski(monkeypatch)
+    assert encode_auto("even.gif", [40, 40]) == ("gifski", [])
+    uneven = "the frame delays do not fit one gifski fps"
+    assert encode_auto("uneven.gif", [40, 80]) == (
+        "libimagequant",
+        [f"encoder auto fell back to libimagequant: {uneven}"],
+    )
+    assert methods == ["mediancut", "libimagequant"]
+
+    def no_libimagequant(frames, colors, method):
+        if method == "libimagequant":
+            raise AlgorithmError("libimagequant is not available in this Pillow build.")
+        return np.linspace(0, 255, colors * 3, dtype=np.float32).reshape(colors, 3)
+
+    monkeypatch.setattr(encode, "_shared_palette", no_libimagequant)
+    assert encode_auto("plain.gif", [40, 80]) == (
+        "temporal",
+        [f"encoder auto fell back to the temporal writer: {uneven}; libimagequant is not available"],
+    )
+
+
 def test_streamed_clip_says_the_encoder_setting_was_not_used(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(encode, "STREAM_RGBA_BYTES", 1)
     source = tmp_path / "clip.gif"

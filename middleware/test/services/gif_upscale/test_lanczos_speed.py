@@ -276,3 +276,34 @@ def test_finish_messages_carry_the_dering_notes(tmp_path) -> None:
 
     up = resample_gif(str(source), str(tmp_path / "up.gif"), {**params, "factor": 2})
     assert up["notes"] == [] and "note=" not in up["message"]
+
+
+def test_gpu_leases_keep_the_dering_notes_on_the_callers_opts(monkeypatch) -> None:
+    """A pinned device under an arbiter, and two devices, lease on per-device copies of opts."""
+    from types import SimpleNamespace
+
+    from middleware.src.core.gpu_lease_arbiter import GpuLeaseArbiter
+    from middleware.src.services.media.gif_upscale import gpu_schedule
+
+    def fake_acquire(**kwargs):
+        # Stands in for GpuResampleSession.__init__, which notes on the dict it receives.
+        _resize.note_dering(kwargs["opts"], "exact", True, None)
+        device = kwargs["opts"]["params"]["device"]
+        return SimpleNamespace(device_index=int(device.split(":")[1]), device_name=device), None
+
+    monkeypatch.setattr(gpu_schedule, "acquire_gpu_session", fake_acquire)
+    devices = (
+        {"index": 0, "total_gb": 24.0, "free_gb": 10.0},
+        {"index": 1, "total_gb": 24.0, "free_gb": 8.0},
+    )
+    expected = {
+        "_dering_note": "dering strength 0.5 not used: exact keeps the full clamp",
+        "_alias_note": "dering on a downscale can alias",
+    }
+    for params in ({"dering_strength": 0.5}, {"dering_strength": 0.5, "device": "cuda:1"}):
+        opts = {"params": params}
+        sessions, reason = gpu_schedule.acquire_gpu_sessions(
+            src_h=8, src_w=8, dst_h=4, dst_w=4, opts=opts, arbiter=GpuLeaseArbiter(devices=devices)
+        )
+        assert reason is None and sessions
+        assert {key: opts.get(key) for key in expected} == expected, params

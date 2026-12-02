@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, ResampleCancelled
+from middleware.src.services.media.gif_upscale.classical._resize import NOTE_KEYS
 from middleware.src.services.media.gif_upscale.encode import PALETTE_MODES, open_animation_writer
 from middleware.src.services.media.gif_upscale.io import GifClip, decode_gif, iter_gif_frames
 from middleware.src.services.media.gif_upscale.job_settings import with_job_settings
@@ -45,6 +46,7 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
             opts["_gpu_fallback"] = params["_gpu_fallback"]
         _tick(timings, "scale", started)
         _report(progress, "encode", 0, 1)
+        encoder_notes: list[str] = []
         try:
             writer = open_animation_writer(
                 "gif",
@@ -56,6 +58,7 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
                 palette_mode=palette_mode,
                 progress=progress,
                 timings=timings,
+                notes=encoder_notes,
             )
             for frame, duration in zip(scaled, clip.durations, strict=True):
                 writer.add_frame(frame, duration)
@@ -74,7 +77,7 @@ def resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> d
         timings,
         _path_record(opts, algorithm_id, _palette_label(encoder, palette_mode)),
         opts.get("_gpu_fallback"),
-        _notes(opts),
+        encoder_notes + _notes(opts),
     )
 
 
@@ -626,12 +629,8 @@ def _palette_label(encoder: str, palette_mode: str) -> str:
     return encoder if encoder in ("gifski", "libimagequant") else palette_mode
 
 
-# Set by the scalers (classical/_resize.py, gpu_batch.py) on the clip's opts.
-_NOTE_KEYS = ("_dering_note", "_alias_note")
-
-
 def _notes(opts: dict[str, Any], params: dict[str, Any] | None = None, *, streamed: bool = False) -> list[str]:
-    notes = [opts[key] for key in _NOTE_KEYS if isinstance(opts.get(key), str) and opts[key]]
+    notes = [opts[key] for key in NOTE_KEYS if isinstance(opts.get(key), str) and opts[key]]
     encoder = str((params or {}).get("encoder") or "temporal").strip().lower()
     if streamed and encoder != "temporal":
         # The stream writer indexes one frame at a time; gifski and auto need the whole clip.
