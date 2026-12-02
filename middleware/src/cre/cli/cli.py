@@ -80,8 +80,9 @@ def sync(input_path: str, batch_size: Optional[int], as_json: bool) -> None:
     """
     Incrementally upsert items from a JSON file.
 
-    Items are matched by UUID — existing items are updated in-place,
-    new items are added.  Items not in the file are left untouched.
+    Items are matched by id: existing items are updated in place, new
+    items are added, items not in the file are left untouched. Only items
+    whose embedded text changed are re-embedded.
     """
     from middleware.src.cre.core.config import get_settings
 
@@ -89,15 +90,26 @@ def sync(input_path: str, batch_size: Optional[int], as_json: bool) -> None:
     out = human_console(as_json)
     items, skipped = validate_input(Path(input_path), out, as_json)
     try:
-        n, total = embed_and_upsert(items, cfg, batch_size, out)
+        res = embed_and_upsert(items, cfg, batch_size, out)
     except Exception as e:
         logging.getLogger(__name__).debug("sync failed", exc_info=True)
         fail(ExitCode.STORE_ERROR, f"sync failed: {e}", as_json)
 
     if as_json:
-        emit_json({"synced": n, "skipped": len(skipped), "total": total})
+        emit_json(
+            {
+                "synced": res.upserted,
+                "embedded": res.embedded,
+                "unchanged": res.unchanged,
+                "skipped": len(skipped),
+                "total": res.total,
+            }
+        )
     else:
-        out.print(f"[bold green]✓[/bold green] Synced {n} items. Store: {total} total.")
+        out.print(
+            f"[bold green]✓[/bold green] Synced {res.upserted} items "
+            f"({res.embedded} embedded, {res.unchanged} unchanged). Store: {res.total} total."
+        )
 
 
 # ---- Phase 9 — delete ------------------------------------------------

@@ -5,19 +5,23 @@ Usage:
     recommend ingest --input data/items.json [--batch-size N] [--reset] [--json]
 
 Validates each item against the MediaItem schema, embeds in batches with
-BGE-M3, and upserts to the SQLite store with a rich progress bar.
+BGE-M3, and upserts to the SQLite store with a rich progress bar. Items whose
+content hash (model + embedded texts) matches the stored row keep their
+vectors and only get their metadata rewritten.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 import click
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import (
     BarColumn,
     Progress,
@@ -36,25 +40,69 @@ logger = logging.getLogger(__name__)
 console = Console()
 
 
-def load_and_validate(path: Path, out: Optional[Console] = None) -> tuple[list[MediaItem], list[dict]]:
-    """Parse JSON, validate with Pydantic.  Returns (valid_items, skipped_raw)."""
-    out = out or console
-    with open(path, "r", encoding="utf-8") as f:
-        raw = json.load(f)
-    if not isinstance(raw, list):
-        raise ValueError("input must be a JSON array of items")
+_PREVIEW_CHARS = 60
 
-    valid: list[MediaItem] = []
+
+def describe_validation_error(index: int, raw: object, err: ValidationError) -> list[str]:
+    """One header line for a skipped record, then one line per failing field."""
+    item_id = raw.get("id", "?") if isinstance(raw, dict) else "?"
+    lines = [f"Skipping item {index} (id={item_id}): {err.error_count()} validation error(s)"]
+    for e in err.errors():
+        loc = ".".join(str(p) for p in e["loc"]) or "<record>"
+        preview = repr(e.get("input"))
+        if len(preview) > _PREVIEW_CHARS:
+            preview = preview[: _PREVIEW_CHARS - 1] + "…"
+        lines.append(f"    {loc}: {e['msg']} (got {preview})")
+    return lines
+
+
+def load_and_validate(path: Path, out: Optional[Console] = None) -> tuple[list[MediaItem], list[dict]]:
+    """Parse JSON, validate with Pydantic.  Returns (valid_items, skipped_raw).
+
+    Records are keyed by ``id`` (the dedup key); when one id appears twice the
+    last record wins and a warning names both indexes.
+
+    Raises ValueError for malformed JSON (with line and column) or a top
+    level that is not an array, OSError when the file cannot be read.
+    """
+    out = out or console
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"invalid JSON at line {e.lineno}, column {e.colno}: {e.msg}") from None
+    if not isinstance(raw, list):
+        raise ValueError(f"input must be a JSON array of items, got {type(raw).__name__}")
+
+    by_id: dict[str, tuple[int, MediaItem]] = {}
     skipped: list[dict] = []
     for i, item in enumerate(raw):
         try:
-            valid.append(MediaItem.model_validate(item))
+            valid = MediaItem.model_validate(item)
         except ValidationError as e:
-            item_id = item.get("id", "?") if isinstance(item, dict) else "?"
-            out.print(f"[yellow]⚠  Skipping item {i} (id={item_id}): {e.error_count()} validation error(s)[/yellow]")
+            lines = describe_validation_error(i, item, e)
+            out.print(f"[yellow]⚠  {escape(lines[0])}[/yellow]")
+            for line in lines[1:]:
+                out.print(escape(line), soft_wrap=True)
             skipped.append(item)
+            continue
+        if valid.id in by_id:
+            first = by_id.pop(valid.id)[0]
+            out.print(
+                f"[yellow]⚠  Duplicate id {escape(valid.id)} at items {first} and {i}; keeping item {i}[/yellow]",
+                soft_wrap=True,
+            )
+        by_id[valid.id] = (i, valid)
 
-    return valid, skipped
+    return [v for _, v in by_id.values()], skipped
+
+
+@dataclass
+class UpsertSummary:
+    upserted: int  # rows written: embedded plus metadata-only refreshes
+    embedded: int
+    unchanged: int  # content hash matched; vectors kept, metadata rewritten
+    total: int  # rows in the store afterwards
 
 
 def embed_and_upsert(
@@ -63,8 +111,8 @@ def embed_and_upsert(
     batch_size: Optional[int],
     out: Console,
     reset: bool = False,
-) -> tuple[int, int]:
-    """Embed *items* and upsert them; returns (upserted, store_total)."""
+) -> UpsertSummary:
+    """Embed the items whose content hash changed, refresh the rest in place."""
     store = SQLiteStore(cfg)
     if reset:
         conn = store._get_conn()
@@ -73,29 +121,41 @@ def embed_and_upsert(
         out.print("[yellow]⚠  Dropped existing items table.[/yellow]")
     store.create_collection()
 
-    embedder = Embedder(
-        model_name=cfg.embed_model,
-        max_length=cfg.embed_max_length,
-        sparse_max_length=cfg.sparse_max_length,
+    stale, unchanged = store.split_by_hash(items)
+    if unchanged:
+        out.print(f"[dim]{len(unchanged)} item(s) unchanged since the last ingest; keeping their vectors.[/dim]")
+        store.update_metadata(unchanged)
+
+    embedded = []
+    if stale:
+        embedder = Embedder(
+            model_name=cfg.embed_model,
+            max_length=cfg.embed_max_length,
+            sparse_max_length=cfg.sparse_max_length,
+        )
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TextColumn("{task.completed}/{task.total}"),
+            TimeElapsedColumn(),
+            console=out,
+        ) as progress:
+            task = progress.add_task("Embedding…", total=len(stale))
+
+            def _cb(current: int, total: int) -> None:
+                progress.update(task, completed=current)
+
+            embedded = embedder.embed_batch(stale, batch_size=batch_size or cfg.batch_size, progress_callback=_cb)
+
+        with out.status(f"Upserting {len(embedded)} items to SQLite…"):
+            store.upsert(embedded, batch_size=cfg.upsert_batch_size)
+    return UpsertSummary(
+        upserted=len(embedded) + len(unchanged),
+        embedded=len(embedded),
+        unchanged=len(unchanged),
+        total=store.collection_info()["points_count"],
     )
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        TextColumn("{task.completed}/{task.total}"),
-        TimeElapsedColumn(),
-        console=out,
-    ) as progress:
-        task = progress.add_task("Embedding…", total=len(items))
-
-        def _cb(current: int, total: int) -> None:
-            progress.update(task, completed=current)
-
-        embedded = embedder.embed_batch(items, batch_size=batch_size or cfg.batch_size, progress_callback=_cb)
-
-    with out.status(f"Upserting {len(embedded)} items to SQLite…"):
-        n = store.upsert(embedded, batch_size=cfg.upsert_batch_size)
-    return n, store.collection_info()["points_count"]
 
 
 def validate_input(path: Path, out: Console, as_json: bool) -> tuple[list[MediaItem], list[dict]]:
@@ -146,15 +206,26 @@ def ingest(input_path: str, batch_size: Optional[int], reset: bool, as_json: boo
 
     items, skipped = validate_input(path, out, as_json)
     try:
-        n, total = embed_and_upsert(items, cfg, batch_size, out, reset=reset)
+        res = embed_and_upsert(items, cfg, batch_size, out, reset=reset)
     except Exception as e:
         logger.debug("ingest failed", exc_info=True)
         fail(ExitCode.STORE_ERROR, f"ingest failed: {e}", as_json)
 
     if as_json:
-        emit_json({"ingested": n, "skipped": len(skipped), "total": total})
+        emit_json(
+            {
+                "ingested": res.upserted,
+                "embedded": res.embedded,
+                "unchanged": res.unchanged,
+                "skipped": len(skipped),
+                "total": res.total,
+            }
+        )
     else:
-        out.print(f"[bold green]✓ Done.[/bold green] Upserted {n} items.  Store now has {total} total items.")
+        out.print(
+            f"[bold green]✓ Done.[/bold green] Upserted {res.upserted} items "
+            f"({res.embedded} embedded, {res.unchanged} unchanged).  Store now has {res.total} total items."
+        )
 
 
 if __name__ == "__main__":
