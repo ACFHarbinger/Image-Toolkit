@@ -500,6 +500,7 @@ COMMANDS = {
     "wallpaper": cmd_wallpaper,
     "export": track_a.cmd_export,
     "diff": track_a.cmd_diff,
+    "rss": track_a.cmd_rss,
     "resolve-offset": track_a.cmd_resolve_offset,
     "prune": track_a.cmd_prune,
     "repro": track_a.cmd_repro,

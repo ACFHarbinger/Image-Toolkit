@@ -56,7 +56,10 @@ class TestMcpTools:
         resp = _rpc(
             server,
             "tools/call",
-            {"name": "append_investigation_note", "arguments": {"investigation": "bug-a", "text": "hi", "author": "grok"}},
+            {
+                "name": "append_investigation_note",
+                "arguments": {"investigation": "bug-a", "text": "hi", "author": "grok"},
+            },
         )
         assert resp["result"]["isError"] is False
         notes = store.open_investigation("bug-a").notes()
