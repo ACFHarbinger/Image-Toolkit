@@ -415,6 +415,10 @@ krita-reinstall: helper::_print_header
 gui-manager: helper::_print_header
     just gui::gui-manager
 
+# Launch the standalone Qt Hybrid Image Editor (pass --image PATH to open one)
+hie-gui *ARGS: helper::_print_header
+    just gui::hie-gui {{ARGS}}
+
 # Launch just the ASP stitch tab in its own PySide6 window
 asp-gui: helper::_print_header
     just gui::asp-gui

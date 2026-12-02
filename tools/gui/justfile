@@ -15,6 +15,11 @@ gui-manager:
     @echo "🛠️ Starting Image-Toolkit with Manager integration..."
     source .venv/bin/activate && python middleware/main.py gui --enable-manager
 
+# Standalone Qt Hybrid Image Editor. `-m` from the repo root puts `gui` on
+# sys.path, which the editable install does not (it maps only `src`).
+hie-gui *ARGS:
+    source .venv/bin/activate && python -m gui.src.legacy.hie_gui.main {{ARGS}}
+
 # --- ASP & CSG (absorbed into main Tauri application, #1039) ---
 
 # Standalone ASP GUI (absorbed into Image-Toolkit; use npm run dev)

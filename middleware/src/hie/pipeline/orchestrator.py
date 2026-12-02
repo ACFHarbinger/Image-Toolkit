@@ -66,13 +66,18 @@ class ProposalPipeline:
             raise PipelineUnavailable(f"model is not registered: {name}")
         return PipelineProposal("model", name, adapter.propose(input_ref, **options))
 
-    def policy_proposal(
-        self, name: str, observation: dict[str, Any]
-    ) -> PipelineProposal:
+    def policy_proposal(self, name: str, observation: dict[str, Any]) -> PipelineProposal:
         policy = self._policies.get(name)
         if policy is None:
             raise PipelineUnavailable(f"policy is not registered: {name}")
         return PipelineProposal("policy", name, policy.propose(observation))
+
+    def policy_feedback(self, name: str, proposal_id: str, reward: float) -> None:
+        """Forward a user verdict on a policy proposal to the registered policy."""
+        policy = self._policies.get(name)
+        if policy is None:
+            raise PipelineUnavailable(f"policy is not registered: {name}")
+        policy.feedback(proposal_id, reward)
 
     def capabilities(self) -> dict[str, list[str]]:
         return {
