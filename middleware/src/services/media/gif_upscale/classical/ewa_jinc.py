@@ -1,4 +1,4 @@
-"""Elliptical weighted average with a 3-lobe jinc window on premultiplied alpha."""
+"""Elliptical weighted average with mpv's ewa_lanczos kernel (jinc windowed by jinc) on premultiplied alpha."""
 
 from __future__ import annotations
 

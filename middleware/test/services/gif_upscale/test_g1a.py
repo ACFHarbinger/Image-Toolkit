@@ -5,10 +5,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
+from middleware.src.services.media.gif_upscale.classical._resize import EWA_JINC_RADIUS, ewa_jinc_weight, jinc
+from middleware.src.services.media.gif_upscale.io import decode_gif
 from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
 from middleware.src.services.media.subtabs import resample
 from PIL import Image
+from scipy.special import j1
 
 _IDS = ("lanczos3-dering", "catmull-rom", "bicubic-sharper", "ewa-jinc")
 
@@ -132,6 +135,43 @@ def test_ewa_checker_downscale_moves_toward_gray() -> None:
     assert float(channel.max()) < 0.95
 
 
+def _scipy_jinc(x: float) -> float:
+    return 1.0 if x == 0.0 else 2.0 * float(j1(np.pi * x)) / (np.pi * x)
+
+
+def test_jinc_crosses_zero_at_the_bessel_zeros() -> None:
+    # j1 zeros / pi. A sinc would cross at 1, 2 and 3.
+    zeros = (1.2196698912665045, 2.2331305943815286, 3.2383154841662362)
+    assert np.allclose(jinc(np.array(zeros)), 0.0, atol=1e-9)
+    signs = np.sign(jinc(np.array([0.0, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5])))
+    assert signs.tolist() == [1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0]
+    assert float(jinc(np.array([1.0]))[0]) == pytest.approx(_scipy_jinc(1.0), abs=1e-12)
+    assert abs(EWA_JINC_RADIUS - zeros[2]) < 1e-12
+
+
+def test_ewa_weight_is_jinc_windowed_by_a_stretched_jinc() -> None:
+    radii = np.array([0.0, 0.5, 1.0, np.sqrt(2.0), 2.0, 3.0, EWA_JINC_RADIUS, 3.5])
+    stretch = 1.2196698912665045 / EWA_JINC_RADIUS
+    expected = [_scipy_jinc(r) * _scipy_jinc(r * stretch) if r < EWA_JINC_RADIUS else 0.0 for r in radii]
+    assert np.allclose(ewa_jinc_weight(radii), expected, atol=1e-12)
+
+
+def test_ewa_spreads_an_impulse_by_the_radial_jinc_weights() -> None:
+    size = 11
+    center = size // 2
+    frame = np.full((size, size, 4), 0.5, dtype=np.float32)
+    frame[..., 3] = 1.0
+    frame[center, center, :3] = 0.75
+    # Scale 1 samples on pixel centers, and every disk below is fully inside the frame.
+    channel = _run("ewa-jinc", [frame], 1.0, (size, size))[0][..., 0].astype(np.float64) - 0.5
+    peak = channel[center, center]
+    assert peak > 0.0
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (0, 2), (1, 2)):
+        r = float(np.hypot(dy, dx))
+        expected = _scipy_jinc(r) * _scipy_jinc(r * 1.2196698912665045 / EWA_JINC_RADIUS)
+        assert channel[center + dy, center + dx] / peak == pytest.approx(expected, abs=2e-4)
+
+
 @pytest.mark.parametrize("algorithm_id", _IDS)
 def test_bad_input_raises_instead_of_falling_back(algorithm_id: str) -> None:
     frame = np.zeros((2, 2, 4), dtype=np.float32)
@@ -152,13 +192,14 @@ def test_bad_input_raises_instead_of_falling_back(algorithm_id: str) -> None:
 
 
 def test_pipeline_writes_each_algorithm_into_tmp_path(tmp_path) -> None:
-    source = tmp_path / "step.gif"
-    image = Image.new("RGBA", (4, 4), (0, 0, 0, 255))
-    for x in range(2, 4):
-        for y in range(4):
-            image.putpixel((x, y), (255, 255, 255, 255))
-    image.save(source, format="GIF", duration=30, loop=1)
-    image.close()
+    source = tmp_path / "ramp.gif"
+    rgb = np.zeros((5, 6, 3), dtype=np.uint8)
+    rgb[..., 0] = np.linspace(0, 200, 6, dtype=np.uint8)[None, :]
+    rgb[..., 1] = np.linspace(30, 120, 5, dtype=np.uint8)[:, None]
+    rgb[:, 3:, 2] = 255
+    Image.fromarray(rgb, "RGB").save(source, format="GIF", duration=30, loop=1)
+    frames = [frame.astype(np.float32) / 255.0 for frame in decode_gif(str(source)).frames]
+    lanczos = _run("lanczos", frames, 2.0, (12, 10))[0]
     for algorithm_id in _IDS:
         output = tmp_path / f"{algorithm_id}.gif"
         result = resample(
@@ -168,11 +209,20 @@ def test_pipeline_writes_each_algorithm_into_tmp_path(tmp_path) -> None:
                 "mode": "factor",
                 "factor": 2,
                 "algorithm": algorithm_id,
+                "dither": "none",
+                # The comparison is against the CPU backend; lanczos3-dering would take a GPU when one is free.
+                "device": "cpu",
             }
         )
         assert result["success"] is True, result["message"]
-        assert (result["width"], result["height"]) == (8, 8)
-        assert output.is_file()
+        assert (result["width"], result["height"]) == (12, 10)
         with Image.open(output) as gif:
-            assert gif.size == (8, 8)
+            assert gif.size == (12, 10)
             assert gif.n_frames == 1
+            written = np.asarray(gif.convert("RGBA"), dtype=np.int16)
+        direct = _run(algorithm_id, frames, 2.0, (12, 10))[0]
+        expected = np.rint(np.clip(direct, 0.0, 1.0) * 255.0).astype(np.int16)
+        # 120 output pixels fit the 256-color palette, so undithered output is exact.
+        assert int(np.abs(written - expected).max()) <= 1, algorithm_id
+        # Plain Lanczos differs by more than that, so a silent fallback would fail above.
+        assert float(np.abs(direct - lanczos).max()) * 255.0 > 2.0, algorithm_id
