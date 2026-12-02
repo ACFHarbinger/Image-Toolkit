@@ -193,3 +193,78 @@ def test_stream_path_smooths_frames_in_display_order(tmp_path, monkeypatch, work
     assert len(seen) == 7  # the off path never builds a filter
     out, off = _gif_frames(tmp_path / "s.gif"), _gif_frames(tmp_path / "p.gif")
     assert any(not np.array_equal(a, b) for a, b in zip(out[1:], off[1:], strict=True))
+
+
+class _DoublingSession:
+    """A fake leased card: 2x nearest scale, every pixel indexed to 0."""
+
+    device_index = 0
+    device_name = "cuda:0"
+    batch_size = 4
+
+    def __init__(self) -> None:
+        self.closed = 0
+
+    def scale_batch_uint8(self, frames):
+        return [np.asarray(frame, dtype=np.uint8).repeat(_SCALE, 0).repeat(_SCALE, 1) for frame in frames]
+
+    def index_batch_uint8(self, frames):
+        return np.zeros((len(frames), *np.asarray(frames[0]).shape[:2]), dtype=np.uint8)
+
+    def prepare_palette(self, palette, transparent: bool, dither: str, quality: str) -> None:
+        del palette, transparent, dither, quality
+
+    def release_cached_memory(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+def _lease(monkeypatch) -> _DoublingSession:
+    from middleware.src.services.media.gif_upscale import gpu_schedule
+
+    session = _DoublingSession()
+    monkeypatch.setattr(gpu_schedule, "acquire_gpu_sessions", lambda **_kwargs: ([session], None))
+    return session
+
+
+def test_in_memory_gpu_path_smooths_between_scale_and_index(tmp_path, monkeypatch) -> None:
+    from middleware.src.services.media.gif_upscale import gpu_schedule
+
+    session = _lease(monkeypatch)
+    calls: list[str] = []
+    schedule = gpu_schedule.schedule_gif_frames
+
+    def spy_schedule(*args, **kwargs):
+        calls.append(kwargs["op"])
+        return schedule(*args, **kwargs)
+
+    def spy_flicker(src, out, mode):
+        calls.append(f"flicker:{mode}")
+        return reduce_flicker(src, out, mode)
+
+    monkeypatch.setattr(gpu_schedule, "schedule_gif_frames", spy_schedule)
+    monkeypatch.setattr(pipeline, "reduce_flicker", spy_flicker)
+    source = tmp_path / "pan.gif"
+    _write_panning_gif(source)
+    params = _params(algorithm="lanczos3-dering", encoder="temporal", temporal="flow")
+    result = pipeline.resample_gif(str(source), str(tmp_path / "gpu.gif"), params)
+    assert result["success"], result
+    assert result["path"]["temporal"] == "flow"
+    assert calls == ["scale", "flicker:flow", "index"]
+    assert session.closed == 1
+
+
+def test_stream_gpu_lease_is_released_for_the_cpu_temporal_pass(tmp_path, monkeypatch) -> None:
+    session = _lease(monkeypatch)
+    monkeypatch.setattr(pipeline, "_needs_stream", lambda *_args: True)
+    source = tmp_path / "pan.gif"
+    _write_panning_gif(source)
+    params = _params(algorithm="lanczos3-dering", temporal="flow")
+    result = pipeline.resample_gif(str(source), str(tmp_path / "s.gif"), params)
+    assert result["success"], result
+    assert result["path"]["temporal"] == "flow"
+    assert result["path"]["device"] == "cpu"
+    assert "temporal pass streams on CPU; GPU lease released" in result["message"]
+    assert session.closed == 1

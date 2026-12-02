@@ -31,6 +31,10 @@ _MID_LOW, _MID_HIGH = 4, 40
 _ANIME_FLAT = 0.5
 _ANIME_FLAT_WITH_FEW_MIDS = 0.3
 _ANIME_MAX_MIDS = 0.25
+# Native 1x sprites have no block structure, so looks_like_pixel_art misses them. A small
+# palette with hard edges catches them; a dithered photo has few colors but mostly mid steps.
+_PIXEL_MAX_COLORS = 32
+_PIXEL_MAX_MIDS = 0.25
 
 _DOWN_SMOOTH = ("linear-light", "ssim-downscale", "area")
 _PIXEL_UP = ("xbrz", "hqx", "scale3x", "scale2x", "integer-nearest", "nearest")
@@ -87,10 +91,12 @@ def _uint8(frame: np.ndarray) -> np.ndarray:
 
 
 def content_stats(frame: np.ndarray) -> dict[str, float]:
-    """Flat-step and mid-step ratios over neighbor pairs where both pixels are visible."""
+    """Flat-step and mid-step ratios over neighbor pairs where both pixels are visible, and the visible color count."""
     image = _uint8(frame)
     rgb = image[:, :, :3].astype(np.int16)
     visible = image[:, :, 3] >= 128 if image.shape[2] == 4 else np.ones(image.shape[:2], dtype=bool)
+    packed = (image[:, :, 0].astype(np.int32) << 16) | (image[:, :, 1].astype(np.int32) << 8) | image[:, :, 2]
+    colors = float(np.unique(packed[visible]).size)
     steps = []
     if rgb.shape[1] > 1:
         step = np.abs(np.diff(rgb, axis=1)).max(axis=2)
@@ -100,21 +106,29 @@ def content_stats(frame: np.ndarray) -> dict[str, float]:
         steps.append(step[visible[1:, :] & visible[:-1, :]])
     flat = np.concatenate(steps) if steps else np.empty(0, dtype=np.int16)
     if flat.size == 0:
-        return {"flat": 1.0, "mid": 0.0}
+        return {"flat": 1.0, "mid": 0.0, "colors": colors}
     return {
         "flat": float(np.mean(flat <= _FLAT_STEP)),
         "mid": float(np.mean((flat >= _MID_LOW) & (flat <= _MID_HIGH))),
+        "colors": colors,
     }
 
 
 def classify(frames: Sequence[np.ndarray]) -> str:
-    """'pixel' | 'anime' | 'photo'. Pixel needs a block-constant majority of the sampled frames."""
+    """'pixel' | 'anime' | 'photo'.
+
+    Pixel is a block-constant majority of the sampled frames (integer-scaled art) or a
+    small hard-edged palette (native 1x sprites).
+    """
     sampled = _sample(frames)
     if sum(looks_like_pixel_art(frame) for frame in sampled) * 2 >= len(sampled):
         return "pixel"
     stats = [content_stats(frame) for frame in sampled]
     flat = float(np.median([item["flat"] for item in stats]))
     mid = float(np.median([item["mid"] for item in stats]))
+    colors = float(np.median([item["colors"] for item in stats]))
+    if colors <= _PIXEL_MAX_COLORS and mid <= _PIXEL_MAX_MIDS:
+        return "pixel"
     if flat >= _ANIME_FLAT or (flat >= _ANIME_FLAT_WITH_FEW_MIDS and mid <= _ANIME_MAX_MIDS):
         return "anime"
     return "photo"

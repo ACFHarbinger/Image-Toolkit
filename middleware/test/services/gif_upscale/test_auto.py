@@ -20,12 +20,31 @@ def _pixel_frame(seed: int = 0) -> np.ndarray:
 
 
 def _flat_frame(offset: int = 0) -> np.ndarray:
-    image = Image.new("RGB", (63, 45), (240, 220, 200))
+    """Cel shading with anti-aliased outlines. Hard-edged few-color art is the native pixel case."""
+    k = 4
+    image = Image.new("RGB", (63 * k, 45 * k), (240, 220, 200))
     draw = ImageDraw.Draw(image)
-    draw.ellipse((5 + offset, 5, 30 + offset, 37), fill=(250, 180, 60), outline=(20, 20, 20))
-    draw.rectangle((35, 12 + offset, 57, 40), fill=(90, 140, 230), outline=(20, 20, 20))
-    draw.polygon([(10, 40), (25, 30), (40, 43)], fill=(120, 200, 110), outline=(20, 20, 20))
-    return np.asarray(image.convert("RGBA")).copy()
+    line = {"outline": (20, 20, 20), "width": k}
+    draw.ellipse(((5 + offset) * k, 5 * k, (30 + offset) * k, 37 * k), fill=(250, 180, 60), **line)
+    draw.rectangle((35 * k, (12 + offset) * k, 57 * k, 40 * k), fill=(90, 140, 230), **line)
+    draw.polygon([(10 * k, 40 * k), (25 * k, 30 * k), (40 * k, 43 * k)], fill=(120, 200, 110), outline=(20, 20, 20))
+    return np.asarray(image.resize((63, 45), Image.LANCZOS).convert("RGBA")).copy()
+
+
+def _native_sprite(offset: int = 0) -> np.ndarray:
+    """A 1x sprite: flat fills, a hard outline, transparent background."""
+    image = Image.new("RGBA", (24, 24), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((3 + offset, 3, 20, 20), fill=(220, 60, 60, 255), outline=(30, 20, 20, 255))
+    draw.rectangle((8, 8 + offset, 12, 12), fill=(250, 200, 200, 255))
+    return np.asarray(image).copy()
+
+
+def _random_palette_sprite(seed: int = 0) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    palette = rng.integers(0, 256, size=(8, 3)).astype(np.uint8)
+    rgb = palette[rng.integers(0, 8, size=(24, 24))]
+    return np.dstack([rgb, np.full((24, 24), 255, dtype=np.uint8)])
 
 
 def _photo_frame(seed: int = 0) -> np.ndarray:
@@ -44,6 +63,23 @@ def test_classify_pixel_anime_and_photo() -> None:
     assert auto.classify([_photo_frame(i) for i in range(3)]) == "photo"
     # float 0..1 frames, as the pipeline holds them, classify the same way
     assert auto.classify([_flat_frame().astype(np.float32) / 255.0]) == "anime"
+
+
+def test_native_1x_sprites_classify_as_pixel() -> None:
+    assert auto.classify([_native_sprite(i) for i in range(3)]) == "pixel"
+    assert auto.classify([_random_palette_sprite(i) for i in range(3)]) == "pixel"
+
+
+def test_dithered_few_color_photo_stays_photo() -> None:
+    dithered = Image.fromarray(_photo_frame()[:, :, :3]).quantize(32, dither=Image.Dither.FLOYDSTEINBERG)
+    assert auto.classify([np.asarray(dithered.convert("RGBA")).copy()]) == "photo"
+
+
+@pytest.mark.parametrize("gpu", [False, True])
+def test_native_sprite_upscale_picks_a_pixel_scaler(gpu: bool) -> None:
+    pick = auto.recommend([_native_sprite()], 48, 48, gpu=gpu)
+    assert pick.content == "pixel"
+    assert pick.algorithm_id == "xbrz"
 
 
 def test_classify_ignores_transparent_pixels() -> None:
