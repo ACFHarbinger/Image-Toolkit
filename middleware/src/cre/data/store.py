@@ -109,9 +109,7 @@ class SQLiteStore:
         Returns True when the table was created, False when it already existed.
         """
         conn = self._get_conn()
-        cur = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='items'"
-        )
+        cur = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='items'")
         existed = cur.fetchone() is not None
         conn.execute(_CREATE_TABLE)
         conn.commit()
@@ -184,10 +182,12 @@ class SQLiteStore:
 
         return upserted
 
-    def delete(self, item_id: str) -> None:
+    def delete(self, item_id: str) -> int:
+        """Delete *item_id*; returns the number of rows removed (0 or 1)."""
         conn = self._get_conn()
-        conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        cur = conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
         conn.commit()
+        return cur.rowcount
 
     # ------------------------------------------------------------------
     # Read helpers used by retriever and pipeline
@@ -249,15 +249,35 @@ class SQLiteStore:
 
 
 _ALL_COLS = (
-    "id", "title", "type", "watch_status", "rating", "year_released",
-    "num_episodes_or_pages", "genres", "tags", "associated_entities",
-    "local_file_location", "web_link", "dense_vector", "sparse_indices",
+    "id",
+    "title",
+    "type",
+    "watch_status",
+    "rating",
+    "year_released",
+    "num_episodes_or_pages",
+    "genres",
+    "tags",
+    "associated_entities",
+    "local_file_location",
+    "web_link",
+    "dense_vector",
+    "sparse_indices",
     "sparse_values",
 )
 _META_COLS = (
-    "id", "title", "type", "watch_status", "rating", "year_released",
-    "num_episodes_or_pages", "genres", "tags", "associated_entities",
-    "local_file_location", "web_link",
+    "id",
+    "title",
+    "type",
+    "watch_status",
+    "rating",
+    "year_released",
+    "num_episodes_or_pages",
+    "genres",
+    "tags",
+    "associated_entities",
+    "local_file_location",
+    "web_link",
 )
 
 
@@ -343,10 +363,7 @@ class EncryptedSQLiteStore:
     def upsert(self, items: list[EmbeddedItem], batch_size: int = 64) -> int:
         upserted = 0
         placeholders = ", ".join("?" * len(_ALL_COLS))
-        sql = (
-            f"INSERT OR REPLACE INTO {self._table} ({', '.join(_ALL_COLS)}) "
-            f"VALUES ({placeholders})"
-        )
+        sql = f"INSERT OR REPLACE INTO {self._table} ({', '.join(_ALL_COLS)}) VALUES ({placeholders})"
 
         for start in range(0, len(items), batch_size):
             batch = items[start : start + batch_size]
@@ -379,8 +396,10 @@ class EncryptedSQLiteStore:
 
         return upserted
 
-    def delete(self, item_id: str) -> None:
-        self._db.execute(f"DELETE FROM {self._table} WHERE id = ?", (item_id,))
+    def delete(self, item_id: str) -> int:
+        """Delete *item_id*; returns the number of rows removed (0 or 1)."""
+        # Database.execute returns the affected row count.
+        return int(self._db.execute(f"DELETE FROM {self._table} WHERE id = ?", (item_id,)) or 0)
 
     # ------------------------------------------------------------------
     # Read helpers used by retriever and pipeline

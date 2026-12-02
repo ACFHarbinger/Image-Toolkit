@@ -1,32 +1,46 @@
 """
-CLI entry point for the Recommendation Engine.
+CLI entry point for the Recommendation Engine (console script `recommend`).
 
 Commands
 --------
-recommend ingest  --input FILE [--batch-size N] [--reset]
-recommend export  --output FILE [--limit N]
-recommend query   TEXT [--top-k N] [--format table|json] [--rerank] [--no-explain]
-recommend info
+recommend ingest  --input FILE [--batch-size N] [--reset] [--json]
+recommend sync    --input FILE [--batch-size N] [--json]
+recommend export  --output FILE [--limit N] [--json]
+recommend delete  ITEM_ID [--yes] [--json]
+recommend info    [--json]
+recommend query   TEXT [--top-k N] [--format table|json | --json] [--rerank]
+                  [--no-explain] [--no-history]
+
+Exit codes (every command)
+--------------------------
+0  success
+1  nothing found: query returned no results, or delete's id is not in the store
+2  bad input: usage error, unreadable input file, or no valid items in it
+3  store, model or pipeline failure
+
+With --json, stdout carries exactly one JSON document (the result, or
+{"error": ..., "exit_code": n} on failure); progress goes to stderr.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
+from typing import Optional
 
 import click
 from rich.console import Console
 
+from middleware.src.cre.cli.exit_codes import ExitCode, emit_json, fail, human_console, json_option
 from middleware.src.cre.data.export import export
-from middleware.src.cre.data.ingest import ingest
+from middleware.src.cre.data.ingest import embed_and_upsert, ingest, validate_input
 
 console = Console()
 
 
 @click.group()
-@click.option(
-    "-v", "--verbose", is_flag=True, default=False, help="Enable DEBUG logging."
-)
+@click.option("-v", "--verbose", is_flag=True, default=False, help="Enable DEBUG logging (stderr).")
 def cli(verbose: bool) -> None:
     """Personal media recommendation engine — local-first, BGE-M3 + SQLite."""
     level = logging.DEBUG if verbose else logging.WARNING
@@ -54,76 +68,36 @@ cli.add_command(export)
     type=click.Path(exists=True),
     help="JSON file with items to add or update.",
 )
-@click.option("--batch-size", "-b", default=32, show_default=True)
-def sync(input_path: str, batch_size: int) -> None:
+@click.option(
+    "--batch-size",
+    "-b",
+    default=None,
+    type=click.IntRange(min=1),
+    help="Embedding batch size; reduce if OOM.  [default: BATCH_SIZE]",
+)
+@json_option
+def sync(input_path: str, batch_size: Optional[int], as_json: bool) -> None:
     """
     Incrementally upsert items from a JSON file.
 
     Items are matched by UUID — existing items are updated in-place,
     new items are added.  Items not in the file are left untouched.
     """
-    import json
-    from pathlib import Path
-
-    from pydantic import ValidationError
-    from rich.progress import (
-        BarColumn,
-        Progress,
-        SpinnerColumn,
-        TextColumn,
-        TimeElapsedColumn,
-    )
-
     from middleware.src.cre.core.config import get_settings
-    from middleware.src.cre.core.schema import MediaItem
-    from middleware.src.cre.data.embedder import Embedder
-    from middleware.src.cre.data.store import SQLiteStore
 
     cfg = get_settings()
-    path = Path(input_path)
+    out = human_console(as_json)
+    items, skipped = validate_input(Path(input_path), out, as_json)
+    try:
+        n, total = embed_and_upsert(items, cfg, batch_size, out)
+    except Exception as e:
+        logging.getLogger(__name__).debug("sync failed", exc_info=True)
+        fail(ExitCode.STORE_ERROR, f"sync failed: {e}", as_json)
 
-    with console.status("Validating input…"):
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        items, skipped = [], []
-        for i, rec in enumerate(raw):
-            try:
-                items.append(MediaItem.model_validate(rec))
-            except ValidationError:
-                skipped.append(i)
-
-    console.print(f"[green]✓[/green] {len(items)} valid, {len(skipped)} skipped.")
-
-    if not items:
-        console.print("[yellow]Nothing to sync.[/yellow]")
-        return
-
-    embedder = Embedder(cfg.embed_model)
-    store = SQLiteStore(cfg)
-    store.create_collection()  # idempotent
-
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("{task.description}"),
-        BarColumn(),
-        TextColumn("{task.completed}/{task.total}"),
-        TimeElapsedColumn(),
-    ) as prog:
-        task = prog.add_task("Embedding…", total=len(items))
-
-        def _cb(cur, tot):
-            prog.update(task, completed=cur)
-
-        embedded = embedder.embed_batch(
-            items, batch_size=batch_size, progress_callback=_cb
-        )
-
-    with console.status(f"Upserting {len(embedded)} items…"):
-        n = store.upsert(embedded)
-
-    info = store.collection_info()
-    console.print(
-        f"[bold green]✓[/bold green] Synced {n} items. Store: {info['points_count']} total."
-    )
+    if as_json:
+        emit_json({"synced": n, "skipped": len(skipped), "total": total})
+    else:
+        out.print(f"[bold green]✓[/bold green] Synced {n} items. Store: {total} total.")
 
 
 # ---- Phase 9 — delete ------------------------------------------------
@@ -131,45 +105,63 @@ def sync(input_path: str, batch_size: int) -> None:
 
 @cli.command()
 @click.argument("item_id")
-@click.option(
-    "--yes", "-y", is_flag=True, default=False, help="Skip confirmation prompt."
-)
-def delete(item_id: str, yes: bool) -> None:
-    """Remove a single item from the store by UUID."""
+@click.option("--yes", "-y", is_flag=True, default=False, help="Skip confirmation prompt.")
+@json_option
+def delete(item_id: str, yes: bool, as_json: bool) -> None:
+    """Remove a single item from the store by UUID (exit 1 when it is not there)."""
     from middleware.src.cre.core.config import get_settings
     from middleware.src.cre.data.store import SQLiteStore
 
     if not yes:
-        click.confirm(f"Delete item {item_id!r} from the store?", abort=True)
+        click.confirm(f"Delete item {item_id!r} from the store?", abort=True, err=True)
 
-    cfg = get_settings()
-    store = SQLiteStore(cfg)
-    store.delete(item_id)
-    console.print(f"[green]✓[/green] Deleted {item_id!r}.")
+    try:
+        removed = SQLiteStore(get_settings()).delete(item_id)
+    except Exception as e:
+        fail(ExitCode.STORE_ERROR, f"delete failed: {e}", as_json)
+
+    if as_json:
+        emit_json({"id": item_id, "deleted": removed > 0})
+    elif removed:
+        console.print(f"[green]✓[/green] Deleted {item_id!r}.")
+    else:
+        Console(stderr=True).print(f"[yellow]No item {item_id!r} in the store.[/yellow]")
+    if not removed:
+        sys.exit(ExitCode.EMPTY)
 
 
 # ---- Phase 6 — info --------------------------------------------------
 
 
 @cli.command()
-def info() -> None:
+@json_option
+def info(as_json: bool) -> None:
     """Show store statistics and configuration."""
     from middleware.src.cre.core.config import get_settings
     from middleware.src.cre.data.store import SQLiteStore
 
     cfg = get_settings()
-    store = SQLiteStore(cfg)
     try:
-        data = store.collection_info()
-        console.print(f"[bold]Storage     :[/bold] {data['storage']}")
-        console.print(f"[bold]Items       :[/bold] {data['points_count']}")
-        console.print(f"[bold]Embed model :[/bold] {cfg.embed_model}")
-        console.print(f"[bold]Claude model:[/bold] {cfg.claude_model}")
-        console.print(f"[bold]Fusion      :[/bold] {cfg.fusion_method.upper()}")
-        console.print(f"[bold]λ recency   :[/bold] {cfg.lambda_recency}")
+        data = SQLiteStore(cfg).collection_info()
     except Exception as e:
-        console.print(f"[red]Error:[/red] {e}")
-        sys.exit(1)
+        fail(ExitCode.STORE_ERROR, str(e), as_json)
+
+    if as_json:
+        emit_json(
+            {
+                "storage": data["storage"],
+                "items": data["points_count"],
+                "settings": cfg.model_dump(exclude={"anthropic_api_key"}),
+                "anthropic_api_key_set": bool(cfg.anthropic_api_key),
+            }
+        )
+        return
+    console.print(f"[bold]Storage     :[/bold] {data['storage']}")
+    console.print(f"[bold]Items       :[/bold] {data['points_count']}")
+    console.print(f"[bold]Embed model :[/bold] {cfg.embed_model}")
+    console.print(f"[bold]Claude model:[/bold] {cfg.claude_model}")
+    console.print(f"[bold]Fusion      :[/bold] {cfg.fusion_method.upper()} (k={cfg.rrf_k})")
+    console.print(f"[bold]λ recency   :[/bold] {cfg.lambda_recency}")
 
 
 # ---- Phase 6 — query -------------------------------------------------
@@ -181,7 +173,7 @@ def info() -> None:
     "--top-k",
     "-k",
     default=None,
-    type=int,
+    type=click.IntRange(min=1),
     help="Number of results to return (default: DEFAULT_TOP_K from config).",
 )
 @click.option(
@@ -192,6 +184,7 @@ def info() -> None:
     show_default=True,
     help="Output format.",
 )
+@json_option
 @click.option(
     "--rerank",
     is_flag=True,
@@ -212,38 +205,45 @@ def info() -> None:
 )
 def query(
     query_text: str,
-    top_k: int | None,
+    top_k: Optional[int],
     fmt: str,
+    as_json: bool,
     rerank: bool,
     no_explain: bool,
     no_history: bool,
 ) -> None:
-    """Run the full recommendation pipeline for QUERY_TEXT."""
+    """Run the full recommendation pipeline for QUERY_TEXT (exit 1 when nothing matches)."""
     from middleware.src.cre.cli.output import print_table, to_json
     from middleware.src.cre.core.config import get_settings
     from middleware.src.cre.search.pipeline import RecommendationPipeline
 
-    cfg = get_settings()
+    as_json = as_json or fmt == "json"
+    if not query_text.strip():
+        fail(ExitCode.BAD_INPUT, "QUERY_TEXT is empty", as_json)
 
-    with console.status("[cyan]Running recommendation pipeline…[/cyan]"):
-        pipeline = RecommendationPipeline(
-            top_k=top_k,
-            use_reranker=rerank,
-            explain=not no_explain,
-            use_history=not no_history,
-            settings=cfg,
-        )
-        results = pipeline.run(query_text)
+    try:
+        with human_console(as_json).status("[cyan]Running recommendation pipeline…[/cyan]"):
+            pipeline = RecommendationPipeline(
+                top_k=top_k,
+                use_reranker=rerank,
+                explain=not no_explain,
+                use_history=not no_history,
+                settings=get_settings(),
+            )
+            results = pipeline.run(query_text)
+    except Exception as e:
+        logging.getLogger(__name__).debug("query failed", exc_info=True)
+        fail(ExitCode.STORE_ERROR, f"query failed: {e}", as_json)
 
-    if not results:
-        console.print("[yellow]No results found for this query.[/yellow]")
-        return
-
-    if fmt == "json":
-        print(to_json(results))
-    else:
+    if as_json:
+        click.echo(to_json(results))
+    elif results:
         console.rule(f"[bold cyan]Results for: {query_text!r}[/bold cyan]")
         print_table(results)
+    else:
+        console.print("[yellow]No results found for this query.[/yellow]")
+    if not results:
+        sys.exit(ExitCode.EMPTY)
 
 
 if __name__ == "__main__":

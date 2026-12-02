@@ -107,9 +107,6 @@ from .logging import (
     LEVEL_COLORS as LEVEL_COLORS,
 )
 from .paths import (
-    RECOMMENDATION_ENGINE_DIR as RECOMMENDATION_ENGINE_DIR,
-)
-from .paths import (
     ROOT_DIR as ROOT_DIR,
 )
 from .paths import (

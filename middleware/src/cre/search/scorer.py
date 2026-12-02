@@ -27,6 +27,7 @@ from middleware.src.cre.core.config import Settings, get_settings
 from middleware.src.cre.core.schema import (
     ComponentScores,
     HistoryProfile,
+    MediaItem,
     ParsedQuery,
     RankedResult,
     ScoredCandidate,
@@ -40,7 +41,7 @@ _CURRENT_YEAR = datetime.date.today().year
 class Scorer:
     """Transform raw retrieval scores into a final Recommendation Value."""
 
-    def __init__(self, settings: Optional[Settings] = None):
+    def __init__(self, settings: Optional[Settings] = None) -> None:
         self._cfg = settings or get_settings()
 
     def score(
@@ -92,6 +93,7 @@ class Scorer:
                 rating_boost=round(rb, 4),
                 recency_decay=round(rd, 4),
                 length_decay=round(ld, 4),
+                history_boost=round(hb, 4),
             ),
             rank=0,
         )
@@ -125,7 +127,7 @@ class Scorer:
 
     def _history_boost(
         self,
-        item,
+        item: MediaItem,
         profile: Optional[HistoryProfile],
     ) -> float:
         """

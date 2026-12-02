@@ -55,7 +55,11 @@ class RecommendationPipeline:
         self._use_history = use_history
 
         # Shared embedder instance to avoid double model loading
-        self._embedder = Embedder(self._cfg.embed_model)
+        self._embedder = Embedder(
+            self._cfg.embed_model,
+            max_length=self._cfg.embed_max_length,
+            sparse_max_length=self._cfg.sparse_max_length,
+        )
 
         self._store = SQLiteStore(self._cfg)
         self._parser = QueryParser(self._cfg)
@@ -83,9 +87,13 @@ class RecommendationPipeline:
         )
 
         # Stage 2 — Retrieve
-        fetch_k = self._top_k * 4 if self._use_reranker else self._top_k * 2
+        cfg = self._cfg
+        mult = cfg.rerank_fetch_multiplier if self._use_reranker else cfg.fetch_multiplier
+        pool = self._top_k * cfg.pool_multiplier
         candidates = self._retriever.retrieve(
-            parsed, top_k=min(fetch_k, 200), sql_filter=sql_filter
+            parsed,
+            top_k=min(self._top_k * mult, cfg.candidate_cap),
+            sql_filter=sql_filter,
         )
         logger.info("Retrieved %d candidates.", len(candidates))
 
@@ -94,13 +102,13 @@ class RecommendationPipeline:
             candidates = self._reranker.rerank(
                 query=parsed.semantic_query or query,
                 candidates=candidates,
-                top_n=self._top_k * 2,
+                top_n=pool,
             )
             logger.info("Reranked to %d candidates.", len(candidates))
 
         # Stage 4 — Score (with optional watch-history boost)
         history = self._build_history_profile() if self._use_history else None
-        ranked = self._scorer.score(candidates[: self._top_k * 2], parsed, history)
+        ranked = self._scorer.score(candidates[:pool], parsed, history)
         ranked = ranked[: self._top_k]
         logger.info(
             "Scored %d results; top recommendation_value=%.4f",
@@ -114,9 +122,7 @@ class RecommendationPipeline:
         else:
             from middleware.src.cre.core.schema import ExplainedResult as ER
 
-            results = [
-                ER(**r.model_dump(), reasons=[], matched_tags=[]) for r in ranked
-            ]
+            results = [ER(**r.model_dump(), reasons=[], matched_tags=[]) for r in ranked]
 
         elapsed = time.perf_counter() - t_start
         logger.info("Pipeline completed in %.2fs", elapsed)
@@ -139,7 +145,7 @@ class RecommendationPipeline:
             rows = self._store.fetch_filtered(
                 "watch_status IN (?, ?) AND rating >= ?",
                 ["watched", "reading", min_rating],
-                limit=500,
+                limit=self._cfg.history_limit,
             )
             profile = HistoryProfile.from_payloads(rows)
             logger.debug(
