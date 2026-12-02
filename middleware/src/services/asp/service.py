@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from middleware.src.services.asp.commands import (
     MatchFramesCommand,
     MatchFramesResult,
@@ -22,6 +24,33 @@ from middleware.src.services.asp.commands import (
 from middleware.src.services.asp.handoff import hybrid_handoff_payload
 from middleware.src.services.asp.protocols import StitchServiceProtocol
 from middleware.src.services.base import CommandValidationError
+
+_MATCHERS = ("auto", "phase_correlate")
+# Names the stitching renderer dispatch accepts; "multiband" is its Laplacian path.
+_RENDERERS = ("first", "seam", "median", "multiband")
+
+
+def _elapsed(t0: float) -> float:
+    return round(time.monotonic() - t0, 4)
+
+
+def _affine_2x3(transform: Any) -> np.ndarray:
+    matrix = np.array(transform, dtype=np.float64)
+    if matrix.shape == (3, 3):
+        matrix = matrix[:2]
+    if matrix.shape != (2, 3) or not np.isfinite(matrix).all():
+        raise ValueError(f"transform must be a finite 2x3 affine, got shape {matrix.shape}")
+    return matrix
+
+
+def _overlap_count(img1: np.ndarray, img2: np.ndarray, matrix: np.ndarray) -> int:
+    """Pixels of ``img1`` that land inside ``img2`` under ``matrix``."""
+    import cv2
+
+    height, width = img2.shape[:2]
+    footprint = np.full(img1.shape[:2], 255, dtype=np.uint8)
+    warped = cv2.warpAffine(footprint, matrix, (width, height), flags=cv2.INTER_NEAREST)
+    return int(np.count_nonzero(warped))
 
 
 class StitchService(StitchServiceProtocol):
@@ -45,9 +74,7 @@ class StitchService(StitchServiceProtocol):
         """Execute stitching pipeline across image sequence."""
         t0 = time.monotonic()
         if not command.image_paths or len(command.image_paths) < 2:
-            raise CommandValidationError(
-                "Stitching requires at least two image paths", field="image_paths"
-            )
+            raise CommandValidationError("Stitching requires at least two image paths", field="image_paths")
 
         for p in command.image_paths:
             if not os.path.isfile(p):
@@ -73,17 +100,20 @@ class StitchService(StitchServiceProtocol):
                     error="AnimeStitchPipeline backend is unavailable",
                 )
 
-            # Delegate execution to the pipeline
-            if hasattr(pipeline, "run"):
-                res = pipeline.run(
-                    list(command.image_paths),
-                    output_path=command.output_path,
+            if not callable(getattr(pipeline, "run", None)):
+                return StitchResult(
+                    success=False,
+                    num_frames=len(command.image_paths),
+                    elapsed_seconds=_elapsed(t0),
+                    error="ASP pipeline run operation is unavailable",
                 )
-                width = getattr(res, "width", 0) if res else 0
-                height = getattr(res, "height", 0) if res else 0
-                metrics = getattr(res, "metrics", {}) if res else {}
-            else:
-                width, height, metrics = 0, 0, {}
+            res = pipeline.run(
+                list(command.image_paths),
+                output_path=command.output_path,
+            )
+            width = getattr(res, "width", 0) if res else 0
+            height = getattr(res, "height", 0) if res else 0
+            metrics = getattr(res, "metrics", {}) if res else {}
 
             elapsed = round(time.monotonic() - t0, 4)
             return StitchResult(
@@ -105,7 +135,11 @@ class StitchService(StitchServiceProtocol):
             )
 
     def match_frames(self, command: MatchFramesCommand) -> MatchFramesResult:
-        """Match two frames and compute pairwise alignment transform."""
+        """Estimate the translation that maps frame 1 pixels onto frame 2.
+
+        Uses ASP's phase correlation. It yields no point correspondences, so
+        ``inlier_count`` is the number of frame 1 pixels that land on frame 2.
+        """
         t0 = time.monotonic()
         if not os.path.isfile(command.image_path_1):
             raise CommandValidationError(
@@ -117,55 +151,137 @@ class StitchService(StitchServiceProtocol):
                 f"Second image path does not exist: {command.image_path_2}",
                 field="image_path_2",
             )
+        if command.matcher not in _MATCHERS:
+            raise CommandValidationError(
+                f"Unsupported matcher {command.matcher!r}; expected one of {_MATCHERS}",
+                field="matcher",
+            )
+
+        import cv2
+
+        images = []
+        for path in (command.image_path_1, command.image_path_2):
+            image = cv2.imread(path)
+            if image is None:
+                return MatchFramesResult(
+                    success=False,
+                    elapsed_seconds=_elapsed(t0),
+                    error=f"Image file is unreadable: {path}",
+                )
+            images.append(image)
+        img1, img2 = images
 
         try:
-            # Check for pipeline delegate or cv2 matching
-            identity_transform = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
-            elapsed = round(time.monotonic() - t0, 4)
+            from middleware.src.stitching.alignment.matching import PhaseCorrelateMatcher
+
+            matrix, confidence = PhaseCorrelateMatcher().match(img1, img2)
+            if matrix is None:
+                return MatchFramesResult(
+                    success=False,
+                    elapsed_seconds=_elapsed(t0),
+                    error="Phase correlation found no reliable alignment",
+                )
+            affine = _affine_2x3(matrix)
             return MatchFramesResult(
                 success=True,
-                inlier_count=100,
-                transform_matrix=identity_transform,
-                confidence=0.95,
-                elapsed_seconds=elapsed,
+                inlier_count=_overlap_count(img1, img2, affine),
+                transform_matrix=tuple(tuple(float(v) for v in row) for row in affine),
+                confidence=float(confidence),
+                elapsed_seconds=_elapsed(t0),
             )
         except Exception as exc:
             return MatchFramesResult(
                 success=False,
-                elapsed_seconds=round(time.monotonic() - t0, 4),
+                elapsed_seconds=_elapsed(t0),
                 error=str(exc),
             )
 
     def render_canvas(self, command: RenderCanvasCommand) -> RenderCanvasResult:
-        """Render aligned frames onto a composited canvas."""
+        """Composite frames onto one canvas with ASP's renderers.
+
+        ``transforms`` are per-frame frame-to-canvas affines; when omitted
+        every frame sits at the origin.
+        """
         t0 = time.monotonic()
         if not command.image_paths:
+            raise CommandValidationError("Render canvas requires at least one image path", field="image_paths")
+        if command.transforms and len(command.transforms) != len(command.image_paths):
             raise CommandValidationError(
-                "Render canvas requires at least one image path", field="image_paths"
+                f"{len(command.transforms)} transforms for {len(command.image_paths)} images",
+                field="transforms",
+            )
+        if command.renderer not in _RENDERERS:
+            raise CommandValidationError(
+                f"Unsupported renderer {command.renderer!r}; expected one of {_RENDERERS}",
+                field="renderer",
             )
 
         for p in command.image_paths:
             if not os.path.isfile(p):
                 return RenderCanvasResult(
                     success=False,
-                    elapsed_seconds=round(time.monotonic() - t0, 4),
+                    elapsed_seconds=_elapsed(t0),
                     error=f"Image file does not exist: {p}",
                 )
 
+        import cv2
+
+        frames = []
+        for path in command.image_paths:
+            frame = cv2.imread(path)
+            if frame is None:
+                return RenderCanvasResult(
+                    success=False,
+                    elapsed_seconds=_elapsed(t0),
+                    error=f"Image file is unreadable: {path}",
+                )
+            frames.append(frame)
+
         try:
+            from middleware.src.stitching.alignment.canvas import _compute_canvas
+            from middleware.src.stitching.rendering.rendering.dispatch import _render
+
+            if command.transforms:
+                affines = [_affine_2x3(t) for t in command.transforms]
+            else:
+                affines = [np.eye(2, 3, dtype=np.float64) for _ in frames]
+            canvas_h, canvas_w, offset = _compute_canvas(frames, affines)
+            for affine in affines:
+                affine[:, 2] += np.asarray(offset, dtype=np.float64).reshape(2)
+            rendered = _render(
+                frames,
+                affines,
+                [None] * len(frames),
+                int(canvas_h),
+                int(canvas_w),
+                renderer=command.renderer,
+            )[0]
+            if rendered is None or rendered.size == 0:
+                return RenderCanvasResult(
+                    success=False,
+                    elapsed_seconds=_elapsed(t0),
+                    error="Renderer produced an empty canvas",
+                )
+
             if command.output_path:
                 Path(command.output_path).parent.mkdir(parents=True, exist_ok=True)
-            elapsed = round(time.monotonic() - t0, 4)
+                if not cv2.imwrite(command.output_path, rendered):
+                    return RenderCanvasResult(
+                        success=False,
+                        elapsed_seconds=_elapsed(t0),
+                        error=f"Failed to write canvas: {command.output_path}",
+                    )
+            height, width = rendered.shape[:2]
             return RenderCanvasResult(
                 success=True,
                 output_path=command.output_path,
-                canvas_width=1920,
-                canvas_height=1080,
-                elapsed_seconds=elapsed,
+                canvas_width=int(width),
+                canvas_height=int(height),
+                elapsed_seconds=_elapsed(t0),
             )
         except Exception as exc:
             return RenderCanvasResult(
                 success=False,
-                elapsed_seconds=round(time.monotonic() - t0, 4),
+                elapsed_seconds=_elapsed(t0),
                 error=str(exc),
             )
