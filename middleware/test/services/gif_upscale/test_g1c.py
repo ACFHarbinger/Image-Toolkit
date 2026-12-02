@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
 from middleware.src.services.media.gif_upscale.classical.pixel import looks_like_pixel_art
-from middleware.src.services.media.gif_upscale.licenses import LICENSES
+from middleware.src.services.media.gif_upscale.licenses import LICENSES, REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
 
 _RED = (1.0, 0.0, 0.0, 1.0)
@@ -37,12 +37,12 @@ def _nearest(frame: np.ndarray, factor: int) -> np.ndarray:
 @pytest.mark.parametrize(
     ("algorithm_id", "scales", "spdx"),
     [
-        ("scale2x", frozenset({2.0}), "MIT"),
-        ("scale3x", frozenset({3.0}), "MIT"),
-        ("epx", frozenset({2.0}), "MIT"),
+        ("scale2x", frozenset({2.0}), REPO_LICENSE),
+        ("scale3x", frozenset({3.0}), REPO_LICENSE),
+        ("epx", frozenset({2.0}), REPO_LICENSE),
         ("xbrz", frozenset({2.0, 3.0, 4.0, 5.0, 6.0}), "GPL-3.0-only"),
         ("hqx", frozenset({2.0, 3.0, 4.0}), "LGPL-2.1-or-later"),
-        ("integer-nearest", frozenset(), "MIT"),
+        ("integer-nearest", frozenset(), REPO_LICENSE),
     ],
 )
 def test_pixel_specs(algorithm_id: str, scales: frozenset[float], spdx: str) -> None:

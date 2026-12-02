@@ -6,6 +6,7 @@ import numpy as np
 from PIL import Image
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmSpec
+from middleware.src.services.media.gif_upscale.licenses import PILLOW_LICENSE
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
 
 _FILTERS = {
@@ -64,7 +65,7 @@ def _register(algorithm_id: str, resample: Image.Resampling) -> None:
             supports_downscale=True,
             needs_gpu=False,
             vram_mb_estimate=0,
-            license="MIT",
+            license=PILLOW_LICENSE,
             weights_sha256=None,
             available=lambda: (True, ""),
         ),

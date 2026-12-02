@@ -1,4 +1,4 @@
-"""Realistic Real-ESRGAN rows stay offline and do not download or run the 23-block net."""
+"""Real-ESRGAN SRVGG/RRDB rows: availability per policy, no real download, no 23-block run."""
 
 from __future__ import annotations
 
@@ -11,18 +11,26 @@ from middleware.src.services.media.gif_upscale.neural.realesrgan_photo import (
     SRVGGNetCompact,
 )
 from middleware.src.services.media.gif_upscale.registry import list_algorithms
+from middleware.src.services.media.gif_upscale.weights import WEIGHTS
 
-_IDS = ("realesrgan-x4plus", "realesrgan-x2plus", "realesrgan-general-x4v3")
+_IDS = ("realesrgan-x4plus", "realesrgan-x2plus", "realesrgan-general-x4v3", "realesrgan-animevideov3")
 _FILES = {
     "realesrgan-x4plus": "RealESRGAN_x4plus.pth",
     "realesrgan-x2plus": "RealESRGAN_x2plus.pth",
     "realesrgan-general-x4v3": "realesr-general-x4v3.pth",
+    "realesrgan-animevideov3": "realesr-animevideov3.pth",
 }
 
 
-def _offline_cache(monkeypatch, cache) -> None:
-    monkeypatch.setenv("IMAGE_TOOLKIT_GIF_UPSCALE_WEIGHTS_POLICY", "offline")
+def _isolate(monkeypatch, cache, policy: str) -> None:
+    """Point both the GIF cache and the Hugging Face hub at tmp, whatever this machine has cached."""
+    monkeypatch.setenv("IMAGE_TOOLKIT_GIF_UPSCALE_WEIGHTS_POLICY", policy)
     monkeypatch.setenv("IMAGE_TOOLKIT_GIF_UPSCALE_CACHE", str(cache))
+    monkeypatch.setattr("middleware.src.services.media.gif_upscale.weights.hub_root", lambda: cache / "no-hub")
+
+
+def _offline_cache(monkeypatch, cache) -> None:
+    _isolate(monkeypatch, cache, "offline")
 
 
 def test_photo_ids_are_listed_and_unavailable_without_files(tmp_path, monkeypatch) -> None:
@@ -32,6 +40,7 @@ def test_photo_ids_are_listed_and_unavailable_without_files(tmp_path, monkeypatc
         "realesrgan-x4plus": ([4.0], 2500),
         "realesrgan-x2plus": ([2.0], 2500),
         "realesrgan-general-x4v3": ([4.0], 800),
+        "realesrgan-animevideov3": ([4.0], 600),
     }
     for algorithm_id, (scales, vram) in expected.items():
         row = rows[algorithm_id]
@@ -40,25 +49,33 @@ def test_photo_ids_are_listed_and_unavailable_without_files(tmp_path, monkeypatc
         assert algorithm_id in reason
         assert _FILES[algorithm_id] in reason
         assert "offline" in reason
-        assert row["content"] == "realistic"
+        assert row["content"] == ("anime" if algorithm_id == "realesrgan-animevideov3" else "realistic")
         assert row["kind"] == "neural"
         assert row["family"] == "realesrgan"
         assert row["containers"] == ["gif", "still"]
         assert row["supports_downscale"] is False
         assert row["needs_gpu"] is True
         assert row["license"] == "BSD-3-Clause"
-        assert row["weights_sha256"] is None
+        assert row["weights_sha256"] == WEIGHTS[_FILES[algorithm_id]].sha256
         assert row["supports_scale"] == scales
         assert row["vram_mb_estimate"] == vram
 
 
-def test_on_demand_missing_file_is_not_cached_and_not_fetched(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("IMAGE_TOOLKIT_GIF_UPSCALE_WEIGHTS_POLICY", "on_demand")
-    monkeypatch.setenv("IMAGE_TOOLKIT_GIF_UPSCALE_CACHE", str(tmp_path))
+def test_on_demand_missing_file_is_available_and_listing_does_not_fetch(tmp_path, monkeypatch) -> None:
+    _isolate(monkeypatch, tmp_path, "on_demand")
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("listing downloaded a weight")
+
+    monkeypatch.setattr("middleware.src.services.media.gif_upscale.policy._download", boom)
     rows = {row["id"]: row for row in list_algorithms()}
     for algorithm_id in _IDS:
-        assert rows[algorithm_id]["available"] is False
-        assert "weights are not cached" in rows[algorithm_id]["reason"]
+        row = rows[algorithm_id]
+        assert row["available"] is True
+        assert row["reason"] == ""
+        assert _FILES[algorithm_id] in row["note"]
+        assert "downloads on first use" in row["note"]
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_tiny_networks_scale_an_8px_frame() -> None:
@@ -105,10 +122,12 @@ def test_cached_state_dict_marks_the_row_available(tmp_path, monkeypatch) -> Non
     torch.save(RRDBNet(num_block=1).state_dict(), tmp_path / _FILES["realesrgan-x4plus"])
     torch.save(RRDBNetX2(num_block=1).state_dict(), tmp_path / _FILES["realesrgan-x2plus"])
     torch.save(SRVGGNetCompact(num_conv=2).state_dict(), tmp_path / _FILES["realesrgan-general-x4v3"])
+    torch.save(SRVGGNetCompact(num_conv=2).state_dict(), tmp_path / _FILES["realesrgan-animevideov3"])
     rows = {row["id"]: row for row in list_algorithms()}
     for algorithm_id in _IDS:
         assert rows[algorithm_id]["available"] is True
         assert rows[algorithm_id]["reason"] == ""
+        assert rows[algorithm_id]["note"] == ""
 
 
 def test_import_does_not_call_huggingface(monkeypatch, tmp_path) -> None:

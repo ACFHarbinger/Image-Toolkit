@@ -10,6 +10,7 @@ from middleware.src.services.media.gif_upscale import encode, pipeline
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
 from middleware.src.services.media.gif_upscale.encode import _encode_lzw_subblocks
 from middleware.src.services.media.gif_upscale.io import decode_gif
+from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.parallel_decode import scan_gif
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
 from middleware.src.services.media.subtabs import resample
@@ -33,7 +34,7 @@ def test_downscalers_register_with_downscale_metadata() -> None:
         assert row["supports_downscale"] is True
         assert row["needs_gpu"] is False
         assert row["vram_mb_estimate"] == 0
-        assert row["license"] == "MIT"
+        assert row["license"] == REPO_LICENSE
         assert row["weights_sha256"] is None
         assert row["available"] is True
         assert row["reason"] == ""

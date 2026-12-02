@@ -14,6 +14,7 @@ import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, AlgorithmSpec
 from middleware.src.services.media.gif_upscale.classical import _hqx, _xbrz
+from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
 
 
@@ -110,7 +111,7 @@ def _map_frames(
     return scaled
 
 
-def _register(algorithm_id: str, allowed: frozenset[float], upscale, spdx: str = "MIT") -> None:
+def _register(algorithm_id: str, allowed: frozenset[float], upscale, spdx: str = REPO_LICENSE) -> None:
     register_algorithm(
         AlgorithmSpec(
             id=algorithm_id,
@@ -129,7 +130,7 @@ def _register(algorithm_id: str, allowed: frozenset[float], upscale, spdx: str =
     )
 
 
-def _bind(algorithm_id: str, allowed: frozenset[float], expand, spdx: str = "MIT") -> None:
+def _bind(algorithm_id: str, allowed: frozenset[float], expand, spdx: str = REPO_LICENSE) -> None:
     """``expand(image, factor)`` scales one frame; ``factor`` is already checked against ``allowed``."""
 
     def upscale(frames: list[np.ndarray], scale: float, opts: dict) -> list[np.ndarray]:

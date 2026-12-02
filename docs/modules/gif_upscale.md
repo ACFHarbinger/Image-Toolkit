@@ -16,11 +16,11 @@ Weights use the device setting `gif_upscale.weights_policy`:
 
 | Value | Behavior |
 |---|---|
-| `on_demand` | Default. Download a weight when that backend runs, then keep it in the user cache. |
-| `prefetch_all` | Download every registered weight up front. |
+| `on_demand` | Default. A backend with a pinned file is listed as available and downloads it the first time it runs, then keeps it in the user cache. |
+| `prefetch_all` | The first algorithm listing starts a background thread that downloads every pinned file. Failures are logged; the run still works on demand. |
 | `offline` | Use only files already in the cache. Never open a network connection. |
 
-Every download is checked against the registry SHA-256. The cache is `~/.cache/image-toolkit/gif-upscale/` (override with `IMAGE_TOOLKIT_GIF_UPSCALE_CACHE`). Weight files are not committed.
+Pinned files live in `weights.py` (filename, URL, SHA-256, size) and are fetched through `policy.ensure_weight`, which checks the SHA-256 and refuses a mismatch. A download times out after 30 s without data, and the Sampler's Cancel stops it between 1 MB chunks or while it waits on a prefetch of the same file. Today that table holds the five Real-ESRGAN files (x4plus, x2plus, general-x4v3, animevideov3, anime-6B) from the xinntao/Real-ESRGAN GitHub releases. A Hugging Face hub copy is used read-only when its hash matches. Every other neural backend has no pinned download yet: it is available only once its file is in the cache, whatever the policy. The cache is `~/.cache/image-toolkit/gif-upscale/` (override with `IMAGE_TOOLKIT_GIF_UPSCALE_CACHE`). Weight files are not committed.
 
 | Backend | SPDX | Redistribution | Source checked 2026-10-30 |
 |---|---|---|---|
@@ -35,7 +35,8 @@ Every download is checked against the registry SHA-256. The cache is `~/.cache/i
 | DOVE | Apache-2.0 | ok | zhengchen1999/DOVE repository license |
 | gifski | AGPL-3.0-only | private-use | ImageOptim/gifski |
 | libimagequant | GPL-3.0-or-later | private-use | ImageOptim/libimagequant `COPYRIGHT` |
-| Classical scalers | MIT | ok | code in this repository |
+| Classical scalers, pixel-art, downscalers | AGPL-3.0-only OR LicenseRef-Image-Toolkit-Commercial | ok | repo `LICENSE` (in-repo code) |
+| Pillow kernels (nearest, bilinear, bicubic, lanczos) | MIT-CMU | ok | Pillow `LICENSE`, package metadata |
 
 ## Public Surface
 

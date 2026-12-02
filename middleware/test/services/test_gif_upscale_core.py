@@ -421,7 +421,11 @@ def test_license_record_does_not_block_private_use_backends() -> None:
     assert gifski.spdx == "AGPL-3.0-only"
     assert shipping_allowed(apisr) is True
     assert shipping_allowed(gifski) is True
-    assert get_algorithm("lanczos").spec.license == "MIT"
+    assert get_algorithm("lanczos").spec.license == "MIT-CMU"
+    assert LICENSES["pillow"].spdx == "MIT-CMU"
+    assert LICENSES["classical"].spdx.startswith("AGPL-3.0-only")
+    assert get_algorithm("lanczos3-dering").spec.license == LICENSES["classical"].spdx
+    assert get_algorithm("area").spec.license == LICENSES["classical"].spdx
 
 
 def _many_frame_gif(path, frames: int, size=(16, 8)) -> None:

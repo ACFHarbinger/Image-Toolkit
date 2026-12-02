@@ -19,6 +19,7 @@ from middleware.src.services.media.gif_upscale.classical._support import (
     prepare_frames,
     source_grid,
 )
+from middleware.src.services.media.gif_upscale.licenses import REPO_LICENSE
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
 
 _RADIUS = 1
@@ -96,7 +97,7 @@ register_algorithm(
         supports_downscale=True,
         needs_gpu=False,
         vram_mb_estimate=0,
-        license="MIT",
+        license=REPO_LICENSE,
         weights_sha256=None,
         available=lambda: (True, ""),
     ),

@@ -59,7 +59,14 @@ def get_algorithm(algorithm_id: str) -> RegisteredAlgorithm:
 
 
 def list_algorithms() -> list[dict[str, Any]]:
+    """Rows for the Sampler. ``note`` carries an available row's caveat, e.g. a pending download.
+
+    Under ``prefetch_all`` the first call starts the weight download on a daemon thread.
+    """
     load_backends()
+    from middleware.src.services.media.gif_upscale.weights import start_prefetch
+
+    start_prefetch()
     rows: list[dict[str, Any]] = []
     for registered in _ALGORITHMS.values():
         spec = registered.spec
@@ -81,6 +88,7 @@ def list_algorithms() -> list[dict[str, Any]]:
                 "weights_sha256": spec.weights_sha256,
                 "available": bool(available),
                 "reason": "" if available else (reason or f"{spec.id} is unavailable."),
+                "note": (reason or "") if available else "",
                 "containers": list(spec.containers),
             }
         )
