@@ -33,6 +33,7 @@ _RELEASES = "https://github.com/xinntao/Real-ESRGAN/releases/download"
 _ANIME4K = "https://raw.githubusercontent.com/bloc97/Anime4K/4029bf701ecaa15f163cdc49cffe5501c1acf410/glsl"
 _CUGAN = "https://raw.githubusercontent.com/wuzerun-888/Real-CUGAN/a5814b68a484b140d127ff2d400479a292f27859/weights_v3"
 _WAIFU2X = "https://raw.githubusercontent.com/nagadomi/waifu2x/cc385f97a9debfe611316aabfd5d8bb30ba2dbeb/models"
+_ANIMESR_MIRROR = "https://huggingface.co/kadirnar/AnimeSR_v2/resolve/63fe75a3cdc43ed13cd483e653d64da8c213dac0"
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,12 @@ WEIGHTS: dict[str, WeightFile] = {
             "scale2.0x_model.json",
             "8e5e66b0826607d29c038d5b8399b71fe9cc23950eb5ec57be5ab1f865f1ca31",
             10625676,
+        ),
+        WeightFile(
+            "AnimeSR_v2.pth",
+            f"{_ANIMESR_MIRROR}/AnimeSR_v2.pth",
+            "d0f29c8966b53718828bd424bbdc306e7ff0cbf6350beadaf8b5b2500b108548",
+            5996559,
         ),
     )
 }

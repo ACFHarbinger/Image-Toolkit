@@ -64,6 +64,7 @@ def test_table_pins_every_realesrgan_row() -> None:
         ("realesrgan-general-x4v3", "realesr-general-x4v3.pth"),
         ("realesrgan-animevideov3", _VIDEO),
         ("realesrgan-anime-6b", "RealESRGAN_x4plus_anime_6B.pth"),
+        ("animesr-4x", "AnimeSR_v2.pth"),
     ):
         assert get_algorithm(algorithm_id).spec.weights_sha256 == WEIGHTS[filename].sha256
 
