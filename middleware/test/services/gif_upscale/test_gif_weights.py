@@ -40,6 +40,11 @@ def _pin(monkeypatch, filename: str, payload: bytes) -> None:
     monkeypatch.setitem(WEIGHTS, filename, entry)
 
 
+def _name(url: str) -> str:
+    """The cache name for a pinned URL; waifu2x cache names differ from the upstream basename."""
+    return next(entry.filename for entry in WEIGHTS.values() if entry.url == url)
+
+
 def _no_lease(monkeypatch) -> None:
     monkeypatch.setattr("middleware.src.comfy_matrix.try_admit", lambda *_a, **_k: None)
     monkeypatch.setattr("middleware.src.comfy_matrix.gpu_lease.release", lambda *_a, **_k: None)
@@ -47,6 +52,8 @@ def _no_lease(monkeypatch) -> None:
 
 def test_table_pins_every_realesrgan_row() -> None:
     for entry in WEIGHTS.values():
+        if entry.filename.startswith("waifu2x_"):  # pinned in test_waifu2x
+            continue
         assert entry.url.startswith("https://github.com/xinntao/Real-ESRGAN/releases/download/")
         assert entry.url.endswith("/" + entry.filename)
         assert re.fullmatch(r"[0-9a-f]{64}", entry.sha256)
@@ -153,7 +160,7 @@ def test_prefetch_weights_runs_only_under_prefetch_all(tmp_path, monkeypatch) ->
 
     def fetch(url: str, destination: Path) -> None:
         fetched.append(url)
-        destination.write_bytes(Path(url).name.encode())
+        destination.write_bytes(_name(url).encode())
 
     assert weights.prefetch_weights(fetch) == {}
     assert fetched == []
@@ -167,7 +174,7 @@ def test_prefetch_reports_failures_without_stopping(tmp_path, monkeypatch) -> No
         _pin(monkeypatch, filename, filename.encode())
 
     def fetch(url: str, destination: Path) -> None:
-        name = Path(url).name
+        name = _name(url)
         destination.write_bytes(b"bad" if name == _VIDEO else name.encode())
 
     failures = weights.prefetch_weights(fetch)
@@ -184,7 +191,7 @@ def test_list_algorithms_starts_prefetch_once_under_prefetch_all(tmp_path, monke
 
     def fake_download(url: str, destination: Path, _progress=None) -> None:
         fetched.append(url)
-        destination.write_bytes(Path(url).name.encode())
+        destination.write_bytes(_name(url).encode())
 
     monkeypatch.setattr("middleware.src.services.media.gif_upscale.policy._download", fake_download)
     list_algorithms()
