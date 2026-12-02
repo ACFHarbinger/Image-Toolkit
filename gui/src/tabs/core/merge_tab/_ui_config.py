@@ -283,7 +283,7 @@ class _UIConfigMixin:
         # Advanced ASP Configuration Button
         self.btn_advanced_asp_config = QPushButton("Advanced Configuration…")
         self.btn_advanced_asp_config.setToolTip(
-            "Open the full 73-parameter ASP configuration matrix with presets and validation."
+            "Open the full ASP configuration matrix with presets and validation."
         )
         self.btn_advanced_asp_config.clicked.connect(self._open_advanced_asp_config)
         ai_layout.addWidget(self.btn_advanced_asp_config)
@@ -292,7 +292,7 @@ class _UIConfigMixin:
         config_layout.addRow(self.ai_options_group)
 
     def _open_advanced_asp_config(self) -> None:
-        """Opens the AspAdvancedConfigDialog to inspect/edit all 73 ASP parameters."""
+        """Opens the AspAdvancedConfigDialog to inspect/edit every ASP parameter."""
         try:
             from ....components.dialogs.asp_advanced_config_dialog import AspAdvancedConfigDialog
 

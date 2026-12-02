@@ -21,6 +21,11 @@ class TestAspAdvancedConfigDialog:
         for key in PRIMARY_CURATED_KEYS:
             assert key in schema
 
+    def test_schema_is_the_live_pipeline_schema(self):
+        from middleware.src.stitching.core.config import _CONFIG_SCHEMA
+
+        assert get_active_schema() == dict(_CONFIG_SCHEMA)
+
     def test_dialog_creation_and_widget_mapping(self, q_app):
         dlg = AspAdvancedConfigDialog()
         # Every rendered widget must map to a real schema entry...

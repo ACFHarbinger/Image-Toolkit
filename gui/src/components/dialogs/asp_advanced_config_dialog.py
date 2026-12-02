@@ -58,98 +58,15 @@ PRIMARY_CURATED_KEYS = [
     "ASP_SP_SOFT_PX",
 ]
 
-# Fallback schema if submodule ASP config is not directly importable
-_FALLBACK_SCHEMA: dict[str, tuple] = {
-    # Frame selection
-    "ASP_HOLD_THRESHOLD": (float, 0.0, 1.0, "MAD hold-detection threshold [0, 1]"),
-    "ASP_HOLD_DHASH_THRESH": (int, 0, 64, "dHash Hamming floor for hold detection (0=off)"),
-    "ASP_DHASH_EXACT_DROP": (int, 0, 1, "Drop exact dHash duplicates before selection"),
-    "ASP_HIGH_HOLD_RESPONSE": (float, 0.0, 1.0, "phaseCorrelate response floor for hold merge"),
-    "ASP_HOLD_AVERAGE": (int, 0, 1, "Overmix-style ECC sub-pixel averaging within hold blocks"),
-    "ASP_HOLD_BG_SUB": (int, 0, 1, "EXPERIMENTAL, default-off: unaligned-median background plate for hold detection; not validated under camera pan (M4 owns keep/delete)"),
-    "ASP_BLUR_REJECT_THRESH": (float, 0.0, None, "Laplacian-variance floor for blurry-frame rejection (0=off)"),
-    "ASP_CONTRAST_THRESH": (float, 0.0, None, "Pixel-std floor for low-contrast frame rejection (0=off)"),
-    "ASP_NEAR_DUP_LUMA": (float, 0.0, 255.0, "Near-dup luma dedup ceiling (0=off)"),
-    "ASP_TEMPORAL_VAR_THRESH": (float, 0.0, 1.0, "Static-frame temporal variance floor (0=off)"),
-    "ASP_OTSU_BG_CORR": (int, 0, 1, "Per-pair Otsu bg mask for phase correlation"),
-    "ASP_TWO_CHANNEL_SELECT": (int, 0, 1, "BiRefNet two-channel camera/animation selection (experimental)"),
-    "ASP_POSE_WINDOW_PX": (int, 0, None, "DINOv2 pose-consistent selection window (0=off, experimental)"),
-    "ASP_PHASE_AWARE_SELECT": (int, 0, 1, "§2.4 Pass-2 bias toward same-phase candidates"),
-    "ASP_PHASE_CROSS_PENALTY": (float, 0.0, 1.0, "§2.4 tie-break penalty applied to cross-phase candidate"),
-    # Video ingestion
-    "ASP_VIDEO_MAX_FRAMES": (int, 1, None, "Max frames decoded from a video input"),
-    "ASP_VIDEO_PROXY_SCALE": (float, 0.05, 1.0, "Proxy decode scale for selection pass"),
-    "ASP_VIDEO_TELECINE_MAD": (float, 0.0, None, "Telecine duplicate MAD threshold"),
-    "ASP_VIDEO_KEYFRAMES_ONLY": (int, 0, 1, "Decode only keyframes in proxy pass"),
-    # Masking
-    "ASP_USE_SAM2": (int, 0, 1, "Use SAM-2 video predictor instead of BiRefNet"),
-    # Matching / alignment
-    "ASP_MATCH_SPREAD_CEIL": (float, 0.0, None, "Max MAD of per-match displacements (0=off)"),
-    "ASP_LOFTR_BG_RATIO_MIN": (float, 0.0, 1.0, "Min fraction of LoFTR matches on background (0=off)"),
-    "ASP_SIMILARITY_MODE": (int, 0, 1, "4-DOF similarity constraint for per-pair affines"),
-    "ASP_ALIGN_GATE_DX": (float, 0.0, None, "75th-pct |dx| gate for vertical-scroll alignment"),
-    "ASP_BA_F_SCALE": (float, 0.0, None, "Cauchy loss f_scale (px) in bundle adjustment"),
-    "ASP_GNC_OUTER": (int, 1, 32, "GNC outer continuation iterations in BA"),
-    "ASP_DY_CV_MAX": (float, 0.0, None, "dy_cv gate: SCANS fallback above this step-CV (0=off)"),
-    # Foreground registration
-    "ASP_FG_REGISTER": (int, 0, 1, "Enable Stage 8.5 foreground pose registration"),
-    "ASP_FLOW_ENGINE": (str, None, None, "Dense flow engine: searaft | dis"),
-    "ASP_ARAP_PUSH": (int, 0, 1, "ARAP Push phase before Regularise"),
-    "ASP_FG_MAX_RESIDUAL": (float, 0.0, None, "Max animation residual (px) to warp; above → single-pose"),
-    # Rendering
-    "ASP_FG_EXCLUDE_MEDIAN": (int, 0, 1, "Foreground-excluded temporal median (A5)"),
-    "ASP_BG_AVERAGE": (int, 0, 1, "Overmix-style mean/median blend for confirmed-bg samples"),
-    "ASP_BG_AVERAGE_FULL_AT": (int, 3, None, "Sample count for full mean weight"),
-    "ASP_MASKED_MEDIAN": (int, 0, 1, "Leave always-fg pixels black instead of ghost-averaging"),
-    "ASP_ADAPTIVE_RENDER_GAIN": (int, 0, 1, "Adaptive gain clamp in sequential render normalisation"),
-    "ASP_GAIN_DRIFT_MAX": (float, 0.0, None, "Max cumulative gain fold-change before reset (0=off)"),
-    "ASP_GPU_MEDIAN": (int, 0, 1, "GPU temporal median via base (UMat)"),
-    "ASP_COV_MIN_MULTI_PCT": (float, 0.0, 1.0, "Min multi-frame canvas coverage before SCANS fallback"),
-    # Compositing
-    "ASP_PHASE_COMPOSITE": (int, 0, 1, "Phase-consistent compositing: escalate to single-pose at boundaries"),
-    "ASP_COHERENCE_V2": (int, 0, 1, "M3 default-off §9.2 Stage 2 compositor candidate: one pose per foreground overlap region; not wired into the live seam loop"),
-    "ASP_GRAPHCUT_SEAM": (int, 0, 1, "GraphCut global multi-image seam"),
-    "ASP_GC_FEATHER_PX": (int, 0, None, "Feather width at GraphCut ownership boundaries"),
-    "ASP_BLOCKS_GAIN_COMP": (int, 0, 1, "32×32 blocks BGR gain compensation in blend zones"),
-    "ASP_BLOCKS_LUM_COMP": (int, 0, 1, "LAB-L blocks gain compensation in blend zones"),
-    "ASP_GLOBAL_GAIN_COMP": (int, 0, 1, "Pre-seam sequential global gain equalization"),
-    "ASP_JOINT_GAIN_SOLVE": (int, 0, 1, "Brown-Lowe joint gain solve"),
-    "ASP_JOINT_GAIN_SIGMA_N": (float, 0.01, None, "Joint gain solve noise sigma"),
-    "ASP_JOINT_GAIN_SIGMA_G": (float, 0.001, None, "Joint gain solve gain-prior sigma"),
-    "ASP_JOINT_GAIN_ROBUST": (int, 0, 1, "Reject isolated overlap ratios before joint solve"),
-    "ASP_SP_SOFT_PX": (int, 0, None, "Single-pose soft-edge half-width (px)"),
-    "ASP_BG_NORM_MIN_PX": (int, 0, None, "Min bg pixels for normalisation gain estimate"),
-    "ASP_POST_SEAM_WARN_THRESH": (float, 0.0, None, "Post-composite seam lum-step warning threshold"),
-    # C++ acceleration
-    "ASP_BATCH_GPU": (int, 0, 1, "GPU dispatch for C++ base kernels"),
-    # Bundle adjustment
-    "ASP_ST_INLIER_THRESHOLD": (float, 0.0, None, "Max allowed disagreement (px) vs spanning-tree reference"),
-    # Affine validation
-    "ASP_ROT_TIGHT": (float, 0.0, None, "Tight rotation threshold (high variance)"),
-    "ASP_ROT_LOOSE": (float, 0.0, None, "Loose rotation threshold (near-identical rotation)"),
-    "ASP_SC_TIGHT": (float, 0.0, None, "Tight scale threshold (high variance)"),
-    "ASP_SC_LOOSE": (float, 0.0, None, "Loose scale threshold (near-identical scale)"),
-    "ASP_MONO_TAU_MIN": (float, 0.0, 1.0, "Min |Kendall tau| for translation monotonicity"),
-    "ASP_ROT_SCALE_CONSISTENCY_THRESH": (float, 0.0, None, "Consistency threshold for adaptive tight/loose"),
-    # Frame selection: hold / pose refinement
-    "ASP_MAX_SKIPPABLE_HOLD_SIZE": (int, 1, None, "Max hold-block size (frames) for animation hold"),
-    "ASP_POSE_REFINE_LOOK_RANGE": (int, 0, None, "Pass-2 pose refinement search window (+-N slots)"),
-    "ASP_POSE_REFINE_MIN_GAIN": (float, 0.0, 1.0, "Min similarity improvement to swap candidates"),
-    "ASP_POSE_REFINE_MIN_ADV_FRAC": (float, 0.0, None, "Min frame-advance fraction constraint"),
-    "ASP_POSE_REFINE_MAX_ADV_FRAC": (float, 0.0, None, "Max frame-advance fraction constraint"),
-    "ASP_POSE_REFINE_SAME_HOLD_PENALTY": (float, 0.0, 1.0, "Penalty for staying in same hold block"),
-    "ASP_POSE_PATH_SELECT": (int, 0, 1, "Experimental dynamic-programming pose path selection"),
-    "ASP_POSE_PATH_SAFE": (int, 0, 1, "Reject experimental pose paths with structural-risk diagnostics"),
-}
-
-
 def get_active_schema() -> dict[str, tuple]:
-    """Retrieves the live schema from submodules.ASP if available, otherwise fallback."""
-    try:
-        from submodules.ASP.backend.src.core.config import _CONFIG_SCHEMA
-        return dict(_CONFIG_SCHEMA)
-    except Exception:
-        return dict(_FALLBACK_SCHEMA)
+    """The live ASP schema (``middleware.src.stitching.core.config``).
+
+    No fallback copy: a stale duplicate here silently hid 25 flags after the
+    submodule path it imported from was removed.
+    """
+    from middleware.src.stitching.core.config import _CONFIG_SCHEMA
+
+    return dict(_CONFIG_SCHEMA)
 
 
 CATEGORY_MAPPING = {
