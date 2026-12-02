@@ -198,12 +198,28 @@ def test_rrdb_tiled_matches_untiled(network, scale) -> None:
     torch.manual_seed(0)
     model = network(num_feat=8, num_block=1, num_grow_ch=4)
     spec = dataclasses.replace(_SPECS[f"apisr-rrdb-{scale}x"], tile=1000)
-    frame = _frame(41, 37, seed=1)
+    # Larger than tile + 2*pad, so inner tiles start past the frame edge.
+    frame = _frame(121, 101, seed=1)
     whole = apisr.infer(model, [frame], spec)[0]
     # One RRDB reaches ~17 source px (34 for 2x, whose body runs at half size).
     tiled = apisr.infer(model, [frame], dataclasses.replace(spec, tile=16, pad=40))[0]
-    assert tiled.shape == whole.shape == (41 * scale, 37 * scale, 4)
+    assert tiled.shape == whole.shape == (121 * scale, 101 * scale, 4)
     np.testing.assert_allclose(tiled, whole, atol=1e-5)
+
+
+@pytest.mark.parametrize("size", [(1, 1), (1, 3), (3, 1), (2, 3), (3, 5)])
+def test_tiny_frames_scale(monkeypatch, size) -> None:
+    height, width = size
+    models = {
+        "apisr-rrdb-2x": RRDBNetX2(num_feat=8, num_block=1, num_grow_ch=4),
+        "apisr-rrdb-4x": RRDBNet(num_feat=8, num_block=1, num_grow_ch=4),
+        "apisr-grl-4x": _tiny_grl(monkeypatch),
+    }
+    for algorithm_id, model in models.items():
+        scale = _SPECS[algorithm_id].scale
+        out = apisr.infer(model, [_frame(height, width)], _SPECS[algorithm_id])[0]
+        assert out.shape == (height * scale, width * scale, 4), algorithm_id
+        assert np.isfinite(out).all()
 
 
 def test_grl_tiles_cover_the_frame(monkeypatch) -> None:
@@ -243,8 +259,16 @@ def test_official_checkpoint_strict_loads(algorithm_id) -> None:
         pytest.skip(f"{spec.filename} is not cached")
     if hashlib.sha256(path.read_bytes()).hexdigest() != WEIGHTS[spec.filename].sha256:
         pytest.skip(f"cached {spec.filename} does not match the pin")
-    model = spec.load(apisr._read(path, spec), spec)
-    if spec.load is apisr.load_rrdb:
+    state = apisr._read(path, spec)
+    model = spec.load(state, spec)
+    if spec.load is apisr.load_grl:
+        # The saved tables and masks pin window, stripe and anchor settings.
+        rebuilt = dict(model.named_buffers())
+        saved = [key for key in state if key.startswith(("table_", "index_", "mask_"))]
+        assert len(saved) == 13
+        for key in saved:
+            assert torch.equal(rebuilt[key].to(state[key].dtype), state[key]), key
+    else:
         assert len(model.body) == 6
         with torch.no_grad():
             assert model(torch.rand(1, 3, 6, 5)).shape == (1, 3, 6 * spec.scale, 5 * spec.scale)
