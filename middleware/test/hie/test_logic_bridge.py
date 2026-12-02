@@ -12,14 +12,19 @@ import pytest
 from middleware.src.hie.jobs.exact_dp import Correspondence, SeamPixel
 from middleware.src.hie.logic_bridge.solvers import (
     HAVE_NATIVE_HIE,
+    HAVE_NATIVE_SOLVER_CONTROLS,
     native_de_solve,
     native_pso_solve,
     native_solve_alignment_gnc,
     native_solve_seam,
     native_solve_seam_np,
+    validate_native_seed,
 )
 
 requires_native = pytest.mark.skipif(not HAVE_NATIVE_HIE, reason="compiled base.hie extension not available")
+requires_native_controls = pytest.mark.skipif(
+    not HAVE_NATIVE_SOLVER_CONTROLS, reason="compiled backend.hie missing or built without seeded/cancellable solvers"
+)
 HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 requires_native_and_numpy = pytest.mark.skipif(
     not (HAVE_NATIVE_HIE and HAVE_NUMPY), reason="requires both compiled base.hie and numpy"
@@ -134,3 +139,42 @@ def test_native_functions_raise_when_unavailable(monkeypatch):
         native_solve_alignment_gnc([Correspondence(0.0, 0.0, 1.0, 1.0)])
     with pytest.raises(RuntimeError):
         native_solve_seam_np([[0.0]])
+
+
+@pytest.mark.parametrize("seed", [-1, True, 2**63, 1.5])
+def test_validate_native_seed_rejects_values_the_native_config_cannot_hold(seed):
+    with pytest.raises(ValueError, match="seed"):
+        validate_native_seed(seed)
+
+
+def test_validate_native_seed_accepts_none_and_the_int64_range():
+    for seed in (None, 0, 2**63 - 1):
+        validate_native_seed(seed)
+
+
+def test_native_controls_ask_for_a_rebuild_on_a_stale_extension(monkeypatch):
+    monkeypatch.setattr("middleware.src.hie.logic_bridge.solvers.HAVE_NATIVE_HIE", True)
+    monkeypatch.setattr("middleware.src.hie.logic_bridge.solvers.HAVE_NATIVE_SOLVER_CONTROLS", False)
+    with pytest.raises(RuntimeError, match="rebuild"):
+        native_pso_solve(_sphere, [(-1.0, 1.0)], n_particles=4, max_iter=1, seed=1)
+    with pytest.raises(RuntimeError, match="rebuild"):
+        native_de_solve(_sphere, [(-1.0, 1.0)], population_size=4, max_iter=1, on_iteration=lambda *_: False)
+
+
+@requires_native_controls
+@pytest.mark.parametrize(
+    ("solve", "size_kwarg"), [(native_pso_solve, "n_particles"), (native_de_solve, "population_size")]
+)
+def test_native_on_iteration_reports_progress_and_can_stop_early(solve, size_kwarg):
+    seen = []
+
+    def on_iteration(iteration, best, params):
+        seen.append((iteration, best, list(params)))
+        return iteration == 2
+
+    best = solve(
+        _sphere, [(-10.0, 10.0), (-10.0, 10.0)], max_iter=100, seed=0, on_iteration=on_iteration, **{size_kwarg: 6}
+    )
+    assert [iteration for iteration, _, _ in seen] == [1, 2]
+    assert seen[0][1] >= seen[1][1]
+    assert seen[-1][2] == best
