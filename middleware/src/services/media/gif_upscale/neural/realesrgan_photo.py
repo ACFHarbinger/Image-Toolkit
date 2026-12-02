@@ -20,7 +20,7 @@ from middleware.src.services.media.gif_upscale.base import AlgorithmError, Algor
 from middleware.src.services.media.gif_upscale.neural.realesrgan import _nearest_alpha
 from middleware.src.services.media.gif_upscale.policy import WeightUnavailable, weights_policy
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
-from middleware.src.services.media.gif_upscale.weights import WEIGHTS, is_cached, resolve, sha_for
+from middleware.src.services.media.gif_upscale.weights import WEIGHTS, is_cached, job_progress, resolve, sha_for
 
 _TILE = 400
 _TILE_PAD = 10
@@ -223,7 +223,6 @@ def _infer(model: nn.Module, frames: list[np.ndarray], spec: _Model) -> list[np.
 
 
 def _upscale_photo(spec: _Model, frames: list[np.ndarray], scale: float, opts: dict) -> list[np.ndarray]:
-    del opts
     ok, reason = _availability(spec)
     if not ok:
         raise AlgorithmError(reason)
@@ -231,7 +230,7 @@ def _upscale_photo(spec: _Model, frames: list[np.ndarray], scale: float, opts: d
     if not frames:
         return []
     try:
-        path = resolve(spec.filename)
+        path = resolve(spec.filename, progress=job_progress(opts, len(frames)))
     except WeightUnavailable as exc:
         raise AlgorithmError(f"{spec.algorithm_id}: {exc}") from exc
     from middleware.src.comfy_matrix import gpu_lease, try_admit

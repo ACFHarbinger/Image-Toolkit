@@ -34,6 +34,13 @@ WEIGHTS_POLICY_DEFINITION = SettingDefinition(
 register_definitions([WEIGHTS_POLICY_DEFINITION])
 
 Fetch = Callable[[str, Path], None]
+# (bytes done, bytes total or 0). Raising from it aborts the download or the wait for one.
+Progress = Callable[[int, int], None]
+
+# Per socket operation, so a stalled server fails instead of holding the file lock forever.
+DOWNLOAD_TIMEOUT_S = 30.0
+_CHUNK = 1 << 20
+_LOCK_POLL_S = 0.25
 
 # Prefetch runs on a worker thread, so a backend can ask for the same file at once.
 _LOCKS: dict[Path, threading.Lock] = {}
@@ -79,13 +86,25 @@ def ensure_weight(
     *,
     cache: Path | None = None,
     fetch: Fetch | None = None,
+    progress: Progress | None = None,
 ) -> Path:
-    """Return a cached weight. Download only when the policy allows it."""
+    """Return a cached weight. Download only when the policy allows it.
+
+    ``progress`` is called while waiting for another thread's download of the same
+    file and between downloaded chunks; an exception from it cancels.
+    """
     policy = _normalize(policy)
     root = cache if cache is not None else cache_dir()
     destination = root / filename
-    with _lock_for(destination):
-        return _ensure_locked(destination, filename, sha256.lower(), url, policy, fetch)
+    lock = _lock_for(destination)
+    # Poll so a cancelled job is not stuck behind a prefetch of the same file.
+    while not lock.acquire(timeout=_LOCK_POLL_S):
+        if progress is not None:
+            progress(0, 0)
+    try:
+        return _ensure_locked(destination, filename, sha256.lower(), url, policy, fetch, progress)
+    finally:
+        lock.release()
 
 
 def _lock_for(path: Path) -> threading.Lock:
@@ -93,7 +112,15 @@ def _lock_for(path: Path) -> threading.Lock:
         return _LOCKS.setdefault(path.resolve(), threading.Lock())
 
 
-def _ensure_locked(destination: Path, filename: str, sha256: str, url: str, policy: str, fetch: Fetch | None) -> Path:
+def _ensure_locked(
+    destination: Path,
+    filename: str,
+    sha256: str,
+    url: str,
+    policy: str,
+    fetch: Fetch | None,
+    progress: Progress | None,
+) -> Path:
     if destination.is_file():
         actual = sha256_file(destination)
         if actual == sha256:
@@ -112,7 +139,13 @@ def _ensure_locked(destination: Path, filename: str, sha256: str, url: str, poli
     os.close(handle)
     temporary = Path(name)
     try:
-        (fetch or _download)(url, temporary)
+        if fetch is not None:
+            fetch(url, temporary)
+        else:
+            try:
+                _download(url, temporary, progress)
+            except OSError as exc:  # URLError and socket timeouts are OSErrors.
+                raise WeightUnavailable(f"Download of {filename} failed: {exc}") from exc
         actual = sha256_file(temporary)
         if actual != sha256:
             raise WeightUnavailable(f"Downloaded {filename} sha256 {actual} does not match {sha256}.")
@@ -130,7 +163,16 @@ def _normalize(raw: object) -> str:
     return value
 
 
-def _download(url: str, destination: Path) -> None:
+def _download(url: str, destination: Path, progress: Progress | None = None) -> None:
     import urllib.request
 
-    urllib.request.urlretrieve(url, destination)  # noqa: S310 — URL comes from the registry, not a request.
+    # URL comes from the pinned table, not a request.
+    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response:  # noqa: S310
+        total = int(response.headers.get("Content-Length") or 0)
+        done = 0
+        with destination.open("wb") as handle:
+            while chunk := response.read(_CHUNK):
+                handle.write(chunk)
+                done += len(chunk)
+                if progress is not None:
+                    progress(done, total)

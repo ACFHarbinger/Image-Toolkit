@@ -12,7 +12,7 @@ import numpy as np
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, AlgorithmSpec
 from middleware.src.services.media.gif_upscale.policy import WeightUnavailable, weights_policy
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
-from middleware.src.services.media.gif_upscale.weights import WEIGHTS, is_cached, resolve, sha_for
+from middleware.src.services.media.gif_upscale.weights import WEIGHTS, is_cached, job_progress, resolve, sha_for
 
 _ANIME_FILE = "RealESRGAN_x4plus_anime_6B.pth"
 _OWNER = "gif-upscale-realesrgan-anime-6b"
@@ -31,7 +31,7 @@ def _anime_available() -> tuple[bool, str]:
 
 
 def _upscale_anime(frames: list[np.ndarray], scale: float, opts: dict) -> list[np.ndarray]:
-    del scale, opts
+    del scale
     ok, reason = _anime_available()
     if not ok:
         raise AlgorithmError(reason)
@@ -39,7 +39,7 @@ def _upscale_anime(frames: list[np.ndarray], scale: float, opts: dict) -> list[n
     from middleware.src.models.wrappers.esrgan_wrapper import ESRGANWrapper
 
     try:
-        checkpoint = resolve(_ANIME_FILE)
+        checkpoint = resolve(_ANIME_FILE, progress=job_progress(opts, len(frames)))
     except WeightUnavailable as exc:
         raise AlgorithmError(f"realesrgan-anime-6b: {exc}") from exc
     refusal = try_admit(_OWNER, estimated_gb=1.5, kind="generate")

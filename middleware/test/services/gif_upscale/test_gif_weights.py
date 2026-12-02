@@ -15,7 +15,8 @@ import numpy as np
 import pytest
 import torch
 from middleware.src.models.wrappers.esrgan_wrapper import RRDBNet
-from middleware.src.services.media.gif_upscale import weights
+from middleware.src.services.media.gif_upscale import policy, weights
+from middleware.src.services.media.gif_upscale.base import ResampleCancelled
 from middleware.src.services.media.gif_upscale.neural import realesrgan_photo
 from middleware.src.services.media.gif_upscale.neural.realesrgan_photo import RRDBNetX2, SRVGGNetCompact
 from middleware.src.services.media.gif_upscale.policy import WeightUnavailable, ensure_weight
@@ -181,7 +182,7 @@ def test_list_algorithms_starts_prefetch_once_under_prefetch_all(tmp_path, monke
     monkeypatch.setattr(weights, "_prefetch_thread", None)
     fetched: list[str] = []
 
-    def fake_download(url: str, destination: Path) -> None:
+    def fake_download(url: str, destination: Path, _progress=None) -> None:
         fetched.append(url)
         destination.write_bytes(Path(url).name.encode())
 
@@ -222,7 +223,7 @@ def _video_state(tmp_path: Path, monkeypatch) -> None:
     _pin(monkeypatch, _VIDEO, blob.read_bytes())
     monkeypatch.setattr(
         "middleware.src.services.media.gif_upscale.policy._download",
-        lambda _url, destination: destination.write_bytes(blob.read_bytes()),
+        lambda _url, destination, _progress=None: destination.write_bytes(blob.read_bytes()),
     )
 
 
@@ -309,3 +310,106 @@ def test_real_pinned_file_strict_loads(filename) -> None:
     state = blob.get("params_ema", blob.get("params", blob))
     loaded = _REAL[filename]().load_state_dict(state, strict=True)
     assert loaded.missing_keys == [] and loaded.unexpected_keys == []
+
+
+class _Response:
+    def __init__(self, payload: bytes, chunk: int) -> None:
+        self._payload, self._chunk = payload, chunk
+        self.headers = {"Content-Length": str(len(payload))}
+
+    def read(self, _size: int) -> bytes:
+        head, self._payload = self._payload[: self._chunk], self._payload[self._chunk :]
+        return head
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+
+def _fake_urlopen(monkeypatch, payload: bytes, seen: dict) -> None:
+    def urlopen(url, timeout=None):
+        seen["timeout"] = timeout
+        return _Response(payload, 3)
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+
+
+def test_download_streams_with_a_timeout_and_reports_bytes(tmp_path, monkeypatch) -> None:
+    payload = b"0123456789"
+    seen: dict = {}
+    _fake_urlopen(monkeypatch, payload, seen)
+    ticks: list[tuple[int, int]] = []
+    digest = hashlib.sha256(payload).hexdigest()
+    path = ensure_weight(
+        "m.pth",
+        digest,
+        "https://example.invalid/m",
+        "on_demand",
+        cache=tmp_path,
+        progress=lambda d, t: ticks.append((d, t)),
+    )
+    assert path.read_bytes() == payload
+    assert seen["timeout"] == policy.DOWNLOAD_TIMEOUT_S > 0
+    assert ticks == [(3, 10), (6, 10), (9, 10), (10, 10)]
+
+
+def test_cancel_between_chunks_leaves_nothing_behind(tmp_path, monkeypatch) -> None:
+    _fake_urlopen(monkeypatch, b"0123456789", {})
+
+    def cancel(done: int, _total: int) -> None:
+        if done >= 6:
+            raise ResampleCancelled
+
+    with pytest.raises(ResampleCancelled):
+        ensure_weight("m.pth", "0" * 64, "https://example.invalid/m", "on_demand", cache=tmp_path, progress=cancel)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_stalled_download_is_a_weight_error_and_frees_the_lock(tmp_path, monkeypatch) -> None:
+    def stalled(url, timeout=None):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr("urllib.request.urlopen", stalled)
+    with pytest.raises(WeightUnavailable, match="timed out"):
+        ensure_weight("m.pth", "0" * 64, "https://example.invalid/m", "on_demand", cache=tmp_path)
+    assert list(tmp_path.iterdir()) == []
+    assert policy._lock_for(tmp_path / "m.pth").acquire(blocking=False)
+    policy._lock_for(tmp_path / "m.pth").release()
+
+
+def test_waiting_on_another_download_can_be_cancelled(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(policy, "_LOCK_POLL_S", 0.01)
+    lock = policy._lock_for(tmp_path / "m.pth")
+    lock.acquire()
+    try:
+        polls: list[int] = []
+
+        def cancel(_done: int, _total: int) -> None:
+            polls.append(1)
+            raise ResampleCancelled
+
+        with pytest.raises(ResampleCancelled):
+            ensure_weight("m.pth", "0" * 64, "https://example.invalid/m", "on_demand", cache=tmp_path, progress=cancel)
+        assert polls == [1]
+    finally:
+        lock.release()
+
+
+def test_on_demand_upscale_download_honours_the_job_cancel(tmp_path, monkeypatch) -> None:
+    cache = _isolate(monkeypatch, tmp_path, "on_demand")
+    _pin(monkeypatch, _VIDEO, b"never finishes")
+    _fake_urlopen(monkeypatch, b"never finishes", {})
+    _no_lease(monkeypatch)
+    stages: list[tuple[str, int, int]] = []
+
+    def progress(stage: str, done: int, total: int) -> None:
+        stages.append((stage, done, total))
+        raise ResampleCancelled
+
+    frame = np.zeros((3, 5, 4), np.float32)
+    with pytest.raises(ResampleCancelled):
+        get_algorithm("realesrgan-animevideov3").upscale([frame, frame], 4.0, {"params": {"progress": progress}})
+    assert stages == [("scale", 0, 2)]
+    assert not cache.exists() or list(cache.iterdir()) == []

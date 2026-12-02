@@ -15,6 +15,7 @@ from pathlib import Path
 
 from middleware.src.services.media.gif_upscale.policy import (
     Fetch,
+    Progress,
     WeightUnavailable,
     cache_dir,
     ensure_weight,
@@ -94,7 +95,13 @@ def is_cached(filename: str) -> bool:
     return root.is_dir() and any(root.glob(f"**/{filename}"))
 
 
-def resolve(filename: str, policy: str | None = None, *, fetch: Fetch | None = None) -> Path:
+def resolve(
+    filename: str,
+    policy: str | None = None,
+    *,
+    fetch: Fetch | None = None,
+    progress: Progress | None = None,
+) -> Path:
     """A verified local copy of ``filename``, downloading it when the policy allows.
 
     A Hugging Face hub copy is used read-only and only when its hash matches: it is
@@ -109,7 +116,19 @@ def resolve(filename: str, policy: str | None = None, *, fetch: Fetch | None = N
         hub_copy = _verified_hub_copy(entry)
         if hub_copy is not None:
             return hub_copy
-    return ensure_weight(filename, entry.sha256, entry.url, policy, fetch=fetch)
+    return ensure_weight(filename, entry.sha256, entry.url, policy, fetch=fetch, progress=progress)
+
+
+def job_progress(opts: dict | None, frame_count: int) -> Progress | None:
+    """Adapt the pipeline's ``progress(stage, done, total)`` so a download can be cancelled.
+
+    Reported as the start of the scale stage: the Sampler has no download stage, and
+    a byte count there would move its bar backwards afterwards.
+    """
+    callback = ((opts or {}).get("params") or {}).get("progress")
+    if not callable(callback):
+        return None
+    return lambda _done, _total: callback("scale", 0, frame_count)
 
 
 def prefetch_weights(fetch: Fetch | None = None, policy: str | None = None) -> dict[str, str]:
