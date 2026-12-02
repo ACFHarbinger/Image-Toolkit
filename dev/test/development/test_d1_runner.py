@@ -140,6 +140,21 @@ class TestCaptureChannels:
         assert record.session_path is None and record.manifest_path is None
         assert not list(tel.glob("*.run.json"))
 
+    def test_captured_output_reaches_the_record(self, tmp_path, monkeypatch):
+        from tool.host import runner
+
+        code = "import sys; print('out-line'); print('err-line', file=sys.stderr)"
+        record = run_workflow(
+            "test", [sys.executable, "-c", code], cwd=tmp_path, channels=_channels(), vram_probe=_NO_VRAM
+        )
+        data = record.to_dict()
+        assert data["stdout"].strip() == "out-line" and data["stderr"].strip() == "err-line"
+        assert "stdout_truncated" not in data
+
+        monkeypatch.setattr(runner, "OUTPUT_TAIL_CHARS", 4)
+        data = record.to_dict()
+        assert data["stdout"] == "ine\n" and data["stdout_truncated"] is True
+
     def test_telemetry_off_unsets_inherited_flag(self, tmp_path, monkeypatch):
         monkeypatch.setenv("IMAGE_TOOLKIT_TELEMETRY", "1")
         code = "import os; print(os.environ.get('IMAGE_TOOLKIT_TELEMETRY', 'unset'))"
@@ -276,6 +291,24 @@ class TestRunnerVerbs:
         assert kwargs["channels"]["runner.git"] is False
         assert kwargs["channels"]["runner.telemetry"] is False
         assert kwargs["channels"]["runner.process_tree"] is True
+
+    def test_verb_prints_captured_output(self, monkeypatch, tmp_path, capsys):
+        from tool.devtool import main
+        from tool.host import runner
+
+        monkeypatch.setattr("tool.host.workspace.save_last_workspace", lambda root: None)
+
+        def fake(verb, command, **kwargs):
+            rec = RunRecord(verb, command, str(kwargs["cwd"]), 1, 0.0, 1.0, channels=kwargs["channels"])
+            rec.stdout, rec.stderr = "FAILED test_x.py::test_y\n", "warning: boom"
+            return rec
+
+        monkeypatch.setattr(runner, "run_workflow", fake)
+        assert main(["--workspace", str(tmp_path / "ws"), "test"]) == 1
+        captured = capsys.readouterr()
+        assert "FAILED test_x.py::test_y" in captured.out and "warning: boom" in captured.err
+        assert main(["--workspace", str(tmp_path / "ws"), "test", "--json"]) == 1
+        assert json.loads(capsys.readouterr().out)["stdout"] == "FAILED test_x.py::test_y\n"
 
     def test_test_verb_rejects_options_and_outside_paths(self, monkeypatch, tmp_path):
         monkeypatch.setattr("tool.host.workspace.save_last_workspace", lambda root: None)

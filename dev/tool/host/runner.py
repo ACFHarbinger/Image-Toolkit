@@ -89,6 +89,11 @@ def env_snapshot(env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     return {key: src[key] for key in _ENV_ALLOWLIST if key in src}
 
 
+# run.json keeps only the tail of captured output: a full pytest log would
+# bloat every sidecar, and the failure summary is at the end.
+OUTPUT_TAIL_CHARS = 64 * 1024
+
+
 @dataclass
 class RunRecord:
     """One attributable workflow run."""
@@ -139,6 +144,12 @@ class RunRecord:
             data["system"] = self.system
         if self.process_tree is not None:
             data["process_tree"] = self.process_tree
+        if self.channels.get("runner.stdout_stderr", True):
+            for key, text in (("stdout", self.stdout), ("stderr", self.stderr)):
+                if text:
+                    data[key] = text[-OUTPUT_TAIL_CHARS:]
+                    if len(text) > OUTPUT_TAIL_CHARS:
+                        data[key + "_truncated"] = True
         if self.notes:
             data["notes"] = list(self.notes)
         return data

@@ -285,6 +285,11 @@ def _run_verb(args: Any, verb: str, command: List[str], *, capture_output: bool 
     if getattr(args, "json", False):
         print(json.dumps(record.to_dict(), indent=2))
     else:
+        # Captured output is echoed after the run so failures stay visible.
+        if record.stdout:
+            print(record.stdout, end="" if record.stdout.endswith("\n") else "\n")
+        if record.stderr:
+            print(record.stderr, end="" if record.stderr.endswith("\n") else "\n", file=sys.stderr)
         status = "timed out" if record.timed_out else f"exit={record.exit_code}"
         print(f"{verb} {status} session={record.session_path or 'none'}")
         print(f"  command: {' '.join(record.command)}")
