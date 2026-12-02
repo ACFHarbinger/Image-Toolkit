@@ -277,6 +277,7 @@ class TestRoMaWrapperContract(ModelWrapperContractMixin):
 
             reload(_mod)
             assert _mod._ROMA_OK is False
+        reload(_mod)  # with the real deps back, so later tests see the live module
 
 
 class TestALIKEDWrapperContract(ModelWrapperContractMixin):
@@ -333,6 +334,7 @@ class TestALIKEDWrapperContract(ModelWrapperContractMixin):
 
             reload(_mod)
             assert _mod._KORNIA_OK is False
+        reload(_mod)  # with the real deps back, so later tests see the live module
 
 
 class TestEfficientLoFTRWrapperContract(ModelWrapperContractMixin):
@@ -381,6 +383,7 @@ class TestEfficientLoFTRWrapperContract(ModelWrapperContractMixin):
 
             reload(_mod)
             assert _mod._TRANSFORMERS_OK is False
+        reload(_mod)  # with the real deps back, so later tests see the live module
 
 
 class TestJamMaWrapperContract(ModelWrapperContractMixin):
@@ -424,6 +427,7 @@ class TestJamMaWrapperContract(ModelWrapperContractMixin):
 
             reload(_mod)
             assert _mod._JAMMA_OK is False
+        reload(_mod)  # with the real deps back, so later tests see the live module
 
 
 class TestESRGANWrapperContract(ModelWrapperContractMixin):
