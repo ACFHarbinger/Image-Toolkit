@@ -27,6 +27,8 @@ SECRET_NAME_PATTERNS = (
     ".env.*",
 )
 SECRET_DIRS = (("assets", "secrets"), ("assets", "api"))
+# Placeholder dotenv files hold no values; the wholesale submodules/ copy may carry them.
+ENV_TEMPLATES = (".env.example", ".env.sample", ".env.template")
 
 
 class SecretMaterialError(RuntimeError):
@@ -44,9 +46,10 @@ def is_secret_path(rel_parts: tuple[str, ...]) -> bool:
     parts = tuple(p.lower() for p in rel_parts)
     if any(pair in SECRET_DIRS for pair in zip(parts, parts[1:], strict=False)):
         return True
-    if not any(fnmatch.fnmatchcase(parts[-1], pat) for pat in SECRET_NAME_PATTERNS):
+    name = parts[-1]
+    if name in ENV_TEMPLATES or not any(fnmatch.fnmatchcase(name, pat) for pat in SECRET_NAME_PATTERNS):
         return False
-    return not (parts[-1].endswith(".enc") and _is_tcl_encoding(parts))
+    return not (name.endswith(".enc") and _is_tcl_encoding(parts))
 
 
 def find_secret_paths(root: Path) -> list[Path]:

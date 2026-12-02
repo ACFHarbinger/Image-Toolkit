@@ -41,6 +41,7 @@ CLEAN_FILES = [
     "_internal/comfyui_frontend_package/static/assets/api-CKi7iT2K.js",
     "_internal/comfyui_frontend_package/static/assets/SecretsPanel-BDqRLOwu.js",
     "_internal/gui/src/secrets_dialog.py",
+    "_internal/submodules/ASP/.env.example",
 ]
 
 
