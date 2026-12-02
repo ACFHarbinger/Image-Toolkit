@@ -241,7 +241,7 @@ class TestBiRefNetWrapperContract(ModelWrapperContractMixin):
 class TestRoMaWrapperContract(ModelWrapperContractMixin):
     """Contract tests for RoMaWrapper (dense warp matcher)."""
 
-    import asp_backend.models.wrappers.roma_wrapper as _roma_mod
+    import middleware.src.stitching.models.wrappers.roma_wrapper as _roma_mod
 
     wrapper_class = _roma_mod.RoMaWrapper
     required_methods = [
@@ -258,14 +258,14 @@ class TestRoMaWrapperContract(ModelWrapperContractMixin):
         romatch_stub.roma_outdoor = MagicMock()
         mods = {"torch": torch_stub, "romatch": romatch_stub}
         with patch.dict(sys.modules, mods):
-            import asp_backend.models.wrappers.roma_wrapper as _mod
+            import middleware.src.stitching.models.wrappers.roma_wrapper as _mod
 
             with patch.object(_mod, "_ROMA_OK", True):
                 return _mod.RoMaWrapper(device=device)
 
     def test_availability_flag_is_bool(self):
         """_ROMA_OK must be a bool regardless of whether romatch is installed."""
-        import asp_backend.models.wrappers.roma_wrapper as _mod
+        import middleware.src.stitching.models.wrappers.roma_wrapper as _mod
 
         assert isinstance(_mod._ROMA_OK, bool)
 
@@ -274,7 +274,7 @@ class TestRoMaWrapperContract(ModelWrapperContractMixin):
         from importlib import reload
 
         with patch.dict(sys.modules, {"romatch": None}):
-            import asp_backend.models.wrappers.roma_wrapper as _mod
+            import middleware.src.stitching.models.wrappers.roma_wrapper as _mod
 
             reload(_mod)
             assert _mod._ROMA_OK is False
@@ -283,7 +283,7 @@ class TestRoMaWrapperContract(ModelWrapperContractMixin):
 class TestALIKEDWrapperContract(ModelWrapperContractMixin):
     """Contract tests for ALIKEDLightGlueWrapper (keypoint detector + matcher)."""
 
-    import asp_backend.models.wrappers.aliked_lg_wrapper as _aliked_mod
+    import middleware.src.stitching.models.wrappers.aliked_lg_wrapper as _aliked_mod
 
     wrapper_class = _aliked_mod.ALIKEDLightGlueWrapper
     required_methods = [
@@ -304,7 +304,7 @@ class TestALIKEDWrapperContract(ModelWrapperContractMixin):
             "kornia.feature": kornia_stub.feature,
         }
         with patch.dict(sys.modules, mods):
-            import asp_backend.models.wrappers.aliked_lg_wrapper as _mod
+            import middleware.src.stitching.models.wrappers.aliked_lg_wrapper as _mod
 
             with patch.object(_mod, "_KORNIA_OK", True):
                 return _mod.ALIKEDLightGlueWrapper(device=device)
@@ -317,7 +317,7 @@ class TestALIKEDWrapperContract(ModelWrapperContractMixin):
 
     def test_availability_flag_is_bool(self):
         """_KORNIA_OK must be a bool regardless of whether kornia is installed."""
-        import asp_backend.models.wrappers.aliked_lg_wrapper as _mod
+        import middleware.src.stitching.models.wrappers.aliked_lg_wrapper as _mod
 
         assert isinstance(_mod._KORNIA_OK, bool)
 
@@ -330,7 +330,7 @@ class TestALIKEDWrapperContract(ModelWrapperContractMixin):
             sys.modules,
             {"torch": torch_stub, "kornia": None, "kornia.feature": None},
         ):
-            import asp_backend.models.wrappers.aliked_lg_wrapper as _mod
+            import middleware.src.stitching.models.wrappers.aliked_lg_wrapper as _mod
 
             reload(_mod)
             assert _mod._KORNIA_OK is False
@@ -339,7 +339,7 @@ class TestALIKEDWrapperContract(ModelWrapperContractMixin):
 class TestEfficientLoFTRWrapperContract(ModelWrapperContractMixin):
     """Contract tests for EfficientLoFTRWrapper (HuggingFace EfficientLoFTR)."""
 
-    import asp_backend.models.wrappers.efficient_loftr_wrapper as _eloftr_mod
+    import middleware.src.stitching.models.wrappers.efficient_loftr_wrapper as _eloftr_mod
 
     wrapper_class = _eloftr_mod.EfficientLoFTRWrapper
     required_methods = [
@@ -362,14 +362,14 @@ class TestEfficientLoFTRWrapperContract(ModelWrapperContractMixin):
             "transformers.configuration_utils": transformers_stub.configuration_utils,
         }
         with patch.dict(sys.modules, mods):
-            import asp_backend.models.wrappers.efficient_loftr_wrapper as _mod
+            import middleware.src.stitching.models.wrappers.efficient_loftr_wrapper as _mod
 
             with patch.object(_mod, "_TRANSFORMERS_OK", True):
                 return _mod.EfficientLoFTRWrapper(device=device)
 
     def test_availability_flag_is_bool(self):
         """_TRANSFORMERS_OK must be a bool regardless of whether transformers is installed."""
-        import asp_backend.models.wrappers.efficient_loftr_wrapper as _mod
+        import middleware.src.stitching.models.wrappers.efficient_loftr_wrapper as _mod
 
         assert isinstance(_mod._TRANSFORMERS_OK, bool)
 
@@ -378,7 +378,7 @@ class TestEfficientLoFTRWrapperContract(ModelWrapperContractMixin):
         from importlib import reload
 
         with patch.dict(sys.modules, {"transformers": None}):
-            import asp_backend.models.wrappers.efficient_loftr_wrapper as _mod
+            import middleware.src.stitching.models.wrappers.efficient_loftr_wrapper as _mod
 
             reload(_mod)
             assert _mod._TRANSFORMERS_OK is False
@@ -387,7 +387,7 @@ class TestEfficientLoFTRWrapperContract(ModelWrapperContractMixin):
 class TestJamMaWrapperContract(ModelWrapperContractMixin):
     """Contract tests for JamMaWrapper (Mamba-based feature matcher)."""
 
-    import asp_backend.models.wrappers.jamma_wrapper as _jamma_mod
+    import middleware.src.stitching.models.wrappers.jamma_wrapper as _jamma_mod
 
     wrapper_class = _jamma_mod.JamMaWrapper
     required_methods = [
@@ -405,14 +405,14 @@ class TestJamMaWrapperContract(ModelWrapperContractMixin):
         mamba_stub = types.ModuleType("mamba_ssm")
         mods = {"torch": torch_stub, "mamba_ssm": mamba_stub}
         with patch.dict(sys.modules, mods):
-            import asp_backend.models.wrappers.jamma_wrapper as _mod
+            import middleware.src.stitching.models.wrappers.jamma_wrapper as _mod
 
             with patch.object(_mod, "_JAMMA_OK", True):
                 return _mod.JamMaWrapper(device=device)
 
     def test_availability_flag_is_bool(self):
         """_JAMMA_OK must be a bool regardless of whether mamba_ssm is installed."""
-        import asp_backend.models.wrappers.jamma_wrapper as _mod
+        import middleware.src.stitching.models.wrappers.jamma_wrapper as _mod
 
         assert isinstance(_mod._JAMMA_OK, bool)
 
@@ -421,7 +421,7 @@ class TestJamMaWrapperContract(ModelWrapperContractMixin):
         from importlib import reload
 
         with patch.dict(sys.modules, {"mamba_ssm": None}):
-            import asp_backend.models.wrappers.jamma_wrapper as _mod
+            import middleware.src.stitching.models.wrappers.jamma_wrapper as _mod
 
             reload(_mod)
             assert _mod._JAMMA_OK is False

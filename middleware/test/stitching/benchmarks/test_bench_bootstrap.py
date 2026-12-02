@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from middleware.benchmark.asp.bootstrap import (
     load_benchmark_aliases,
     repo_root,
@@ -70,10 +71,43 @@ def test_bench_module_exposes_missing_dataset_check():
         ["asp_test04", "asp_test08"],
         [],
     ) == ["asp_test04", "asp_test08"]
-    assert module.missing_requested_datasets(
-        ["asp_test04"],
-        ["/tmp/asp_test04"],
-    ) == []
+    assert (
+        module.missing_requested_datasets(
+            ["asp_test04"],
+            ["/tmp/asp_test04"],
+        )
+        == []
+    )
     # Alias load is idempotent once this process already imported stitching.
     assert load_benchmark_aliases() == stitching_src()
     assert Path(module.__file__).name == "bench_anime_stitch.py"
+
+
+@pytest.mark.parametrize("script", ["bench_anime_stitch.py", "run_hugin.py", "bench_coherence_v2_ab.py"])
+def test_benchmark_script_imports_by_path(script, monkeypatch):
+    # Import only: running any of these is a corpus benchmark.
+    path = repo_root() / "middleware" / "benchmark" / "asp" / script
+    name = f"_import_check_{path.stem}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)  # dataclasses resolve their module here
+    spec.loader.exec_module(module)
+
+
+def test_screen_coherence_v2_aliases_the_absorbed_package():
+    script = repo_root() / "middleware" / "benchmark" / "asp" / "screen_coherence_v2.py"
+    code = (
+        "import importlib.util, sys\n"
+        "from pathlib import Path\n"
+        f"spec = importlib.util.spec_from_file_location('screen', {str(script)!r})\n"
+        "mod = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(mod)\n"
+        "mod._load_asp_backend()\n"
+        "import asp_backend\n"
+        f"assert Path(asp_backend.__file__).resolve().parent == Path({str(stitching_src())!r}).resolve()\n"
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(repo_root()) + os.pathsep + env.get("PYTHONPATH", "")
+    proc = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True, env=env)
+    assert proc.returncode == 0, proc.stderr

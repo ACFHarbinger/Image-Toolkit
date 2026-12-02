@@ -1,51 +1,82 @@
-"""Shared pytest fixtures for backend/test/.
+"""Shared pytest fixtures for the absorbed ASP stitching tests.
 
-Registers this repo's own backend/src and gui/src packages under the same
-middleware.src.stitching / asp_gui aliases Image-Toolkit's own bootstrap uses (see
-Image-Toolkit's _submodule_bootstrap.py), so tests here and tests run via
-Image-Toolkit import identically regardless of which repo mounted them.
-
-Also registers backend/benchmark/evaluation under middleware.src.stitching_evaluation,
-for the same reason: this repo's and Image-Toolkit's top-level `backend`
-directories share a name and neither has a package-qualifying `__init__.py`
-distinguishing them from the other, so a raw `backend.benchmark.evaluation`
-absolute import resolves inconsistently (or not at all) depending on which
-repo's `backend` package Python's import system finds first -- see issue
-#3. The alias sidesteps that entirely, the same way middleware.src.stitching/asp_gui do.
+Stitching code, benchmarks and tests still import the pre-absorption names
+``asp_backend``, ``asp_backend_benchmark``, ``asp_backend_evaluation`` and
+``middleware.src.stitching_{benchmark,evaluation}``. They are served here as
+aliases of the real packages, so both spellings return the same module
+objects.
 """
 
 from __future__ import annotations
 
+import contextlib
+import importlib
+import importlib.abc
 import importlib.util
 import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+_ALIASES = {
+    "asp_backend": "middleware.src.stitching",
+    "asp_backend_benchmark": "middleware.benchmark.asp",
+    "asp_backend_evaluation": "middleware.benchmark.asp.evaluation",
+    "middleware.src.stitching_benchmark": "middleware.benchmark.asp",
+    "middleware.src.stitching_evaluation": "middleware.benchmark.asp.evaluation",
+    "asp_gui": "gui.src.legacy.asp_gui",
+}
 
 
-def _load_package(alias: str, src_dir: Path) -> None:
-    if alias in sys.modules or not src_dir.is_dir():
-        return
-    init_file = src_dir / "__init__.py"
-    if not init_file.is_file():
-        return
-    spec = importlib.util.spec_from_file_location(alias, init_file, submodule_search_locations=[str(src_dir)])
-    if spec is None or spec.loader is None:
-        return
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[alias] = module
-    spec.loader.exec_module(module)
+class _AliasLoader(importlib.abc.Loader):
+    def __init__(self, target: str) -> None:
+        self._target = target
+        self._target_spec = None
+
+    def create_module(self, spec):
+        module = importlib.import_module(self._target)
+        self._target_spec = module.__spec__
+        return module
+
+    def exec_module(self, module) -> None:
+        # The import system stamps the alias spec onto the module it got from
+        # create_module; restore the real one so importlib.reload() still
+        # re-executes the module instead of resolving the alias again.
+        module.__spec__ = self._target_spec
 
 
-_load_package("middleware.src.stitching", _REPO_ROOT / "middleware" / "src" / "stitching")
-_load_package("asp_backend", _REPO_ROOT / "middleware" / "src" / "stitching")
-_load_package("middleware.src.stitching_benchmark", _REPO_ROOT / "middleware" / "benchmark" / "asp")
-_load_package("middleware.src.stitching_evaluation", _REPO_ROOT / "middleware" / "benchmark" / "asp" / "evaluation")
-_load_package("asp_backend_benchmark", _REPO_ROOT / "middleware" / "benchmark" / "asp")
-_load_package("asp_backend_evaluation", _REPO_ROOT / "middleware" / "benchmark" / "asp" / "evaluation")
+class _AliasFinder(importlib.abc.MetaPathFinder):
+    """Resolve ``<alias>.x`` to the already-imported ``<target>.x``.
+
+    Loading a package a second time under an alias (what this conftest used
+    to do) gave every module two copies, so a monkeypatch or singleton reset
+    applied to one spelling missed code that imported the other.
+    """
+
+    def find_spec(self, fullname, path=None, target=None):
+        for alias, real in _ALIASES.items():
+            if fullname != alias and not fullname.startswith(alias + "."):
+                continue
+            real_name = real + fullname[len(alias) :]
+            try:
+                real_spec = importlib.util.find_spec(real_name)
+            except ImportError:
+                return None
+            if real_spec is None:
+                return None
+            return importlib.util.spec_from_loader(
+                fullname,
+                _AliasLoader(real_name),
+                is_package=real_spec.submodule_search_locations is not None,
+            )
+        return None
+
+
+if not any(isinstance(f, _AliasFinder) for f in sys.meta_path):
+    sys.meta_path.insert(0, _AliasFinder())
+for _alias in _ALIASES:
+    if _alias != "asp_gui":  # Qt; imported only by the tests that need it
+        importlib.import_module(_alias)
 
 
 # ----------------------------------------------------------------------
@@ -76,10 +107,9 @@ def pytest_runtest_teardown(item: pytest.Item) -> None:
     gc.collect()
     libc_name = ctypes.util.find_library("c")
     if libc_name:
-        try:
+        # non-glibc / no malloc_trim: the gc.collect() still ran
+        with contextlib.suppress(OSError, AttributeError, ValueError):
             ctypes.CDLL(libc_name).malloc_trim(0)
-        except (OSError, AttributeError, ValueError):
-            pass  # non-glibc / no malloc_trim — the gc.collect() still ran
 
 
 # ----------------------------------------------------------------------
