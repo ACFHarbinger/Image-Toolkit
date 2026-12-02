@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Callable
 
@@ -32,6 +34,10 @@ WEIGHTS_POLICY_DEFINITION = SettingDefinition(
 register_definitions([WEIGHTS_POLICY_DEFINITION])
 
 Fetch = Callable[[str, Path], None]
+
+# Prefetch runs on a worker thread, so a backend can ask for the same file at once.
+_LOCKS: dict[Path, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
 
 
 class WeightUnavailable(Exception):
@@ -78,9 +84,19 @@ def ensure_weight(
     policy = _normalize(policy)
     root = cache if cache is not None else cache_dir()
     destination = root / filename
+    with _lock_for(destination):
+        return _ensure_locked(destination, filename, sha256.lower(), url, policy, fetch)
+
+
+def _lock_for(path: Path) -> threading.Lock:
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(path.resolve(), threading.Lock())
+
+
+def _ensure_locked(destination: Path, filename: str, sha256: str, url: str, policy: str, fetch: Fetch | None) -> Path:
     if destination.is_file():
         actual = sha256_file(destination)
-        if actual == sha256.lower():
+        if actual == sha256:
             return destination
         if policy == "offline":
             raise WeightUnavailable(
@@ -91,12 +107,14 @@ def ensure_weight(
         raise WeightUnavailable(f"Weight {filename} is not cached, and policy is offline.")
     if not url:
         raise WeightUnavailable(f"Weight {filename} has no download URL.")
-    root.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_suffix(destination.suffix + ".partial")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix=f".{filename}.", suffix=".partial", dir=destination.parent)
+    os.close(handle)
+    temporary = Path(name)
     try:
         (fetch or _download)(url, temporary)
         actual = sha256_file(temporary)
-        if actual != sha256.lower():
+        if actual != sha256:
             raise WeightUnavailable(f"Downloaded {filename} sha256 {actual} does not match {sha256}.")
         temporary.replace(destination)
     finally:
@@ -108,9 +126,7 @@ def ensure_weight(
 def _normalize(raw: object) -> str:
     value = str(raw).strip().lower()
     if value not in POLICIES:
-        raise ValueError(
-            f"{WEIGHTS_POLICY_KEY} must be one of {', '.join(POLICIES)}; got {raw!r}."
-        )
+        raise ValueError(f"{WEIGHTS_POLICY_KEY} must be one of {', '.join(POLICIES)}; got {raw!r}.")
     return value
 
 

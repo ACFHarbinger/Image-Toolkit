@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
+
 from middleware.src.services.media.gif_upscale.registry import list_algorithms
+from middleware.src.services.media.gif_upscale.weights import WEIGHTS
 from middleware.src.services.media.subtabs import resample
 from PIL import Image
 
 
 def test_family_is_listed_and_offline_anime_does_not_run(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMAGE_TOOLKIT_GIF_UPSCALE_WEIGHTS_POLICY", "offline")
-    monkeypatch.setattr(
-        "middleware.src.services.media.gif_upscale.neural.realesrgan._local_checkpoint",
-        lambda: None,
-    )
+    monkeypatch.setenv("IMAGE_TOOLKIT_GIF_UPSCALE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr("middleware.src.services.media.gif_upscale.weights.hub_root", lambda: tmp_path / "no-hub")
     rows = {row["id"]: row for row in list_algorithms()}
     assert rows["realesrgan-anime-6b"]["available"] is False
     assert "offline" in rows["realesrgan-anime-6b"]["reason"]
@@ -46,6 +48,10 @@ def test_offline_passes_the_gif_cache_file_and_skips_the_hub(tmp_path, monkeypat
     cache.mkdir()
     checkpoint = cache / "RealESRGAN_x4plus_anime_6B.pth"
     checkpoint.write_bytes(b"local-weights")
+    pinned = dataclasses.replace(
+        WEIGHTS["RealESRGAN_x4plus_anime_6B.pth"], sha256=hashlib.sha256(b"local-weights").hexdigest()
+    )
+    monkeypatch.setitem(WEIGHTS, "RealESRGAN_x4plus_anime_6B.pth", pinned)
     monkeypatch.setenv("IMAGE_TOOLKIT_GIF_UPSCALE_WEIGHTS_POLICY", "offline")
     monkeypatch.setenv("IMAGE_TOOLKIT_GIF_UPSCALE_CACHE", str(cache))
     seen: dict[str, object] = {}

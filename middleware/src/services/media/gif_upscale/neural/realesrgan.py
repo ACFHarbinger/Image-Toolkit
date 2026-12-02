@@ -1,38 +1,21 @@
 """Real-ESRGAN anime-6B through the existing RRDBNet wrapper.
 
-``realesrgan-animevideov3`` is listed but not loaded: that checkpoint is
-SRVGGNetCompact, not this wrapper's RRDBNet. The photo ids register in
-``realesrgan_photo``.
+The file comes from the pinned table in ``weights.py`` and is handed to the wrapper
+as a path, so the wrapper never reaches the Hugging Face Hub. The SRVGG ids,
+animevideov3 included, register in ``realesrgan_photo``.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, AlgorithmSpec
-from middleware.src.services.media.gif_upscale.policy import cache_dir, weights_policy
+from middleware.src.services.media.gif_upscale.policy import WeightUnavailable, weights_policy
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
+from middleware.src.services.media.gif_upscale.weights import WEIGHTS, is_cached, resolve, sha_for
 
 _ANIME_FILE = "RealESRGAN_x4plus_anime_6B.pth"
-_UNWIRED = (
-    ("realesrgan-animevideov3", "realesr-animevideov3 is an SRVGGNetCompact checkpoint, not the in-repo RRDBNet."),
-)
-
-
-def _local_checkpoint() -> str | None:
-    """A weight file already on disk. The GIF cache wins over the Hugging Face cache."""
-    cached = cache_dir() / _ANIME_FILE
-    if cached.is_file():
-        return str(cached)
-    hub = Path.home() / ".cache" / "huggingface" / "hub"
-    if not hub.is_dir():
-        return None
-    matches = sorted(hub.glob(f"**/{_ANIME_FILE}"))
-    if not matches:
-        return None
-    return str(matches[0])
+_OWNER = "gif-upscale-realesrgan-anime-6b"
 
 
 def _anime_available() -> tuple[bool, str]:
@@ -40,19 +23,11 @@ def _anime_available() -> tuple[bool, str]:
         policy = weights_policy()
     except ValueError as exc:
         return False, str(exc)
-    if policy == "offline" and _local_checkpoint() is None:
-        return False, (
-            "realesrgan-anime-6b weights are not cached and gif_upscale.weights_policy is offline."
-        )
-    return True, ""
-
-
-def _refuse(reason: str):
-    def upscale(frames: list[np.ndarray], scale: float, opts: dict) -> list[np.ndarray]:
-        del frames, scale, opts
-        raise AlgorithmError(reason)
-
-    return upscale
+    if is_cached(_ANIME_FILE):
+        return True, ""
+    if policy == "offline":
+        return False, ("realesrgan-anime-6b weights are not cached and gif_upscale.weights_policy is offline.")
+    return True, f"{_ANIME_FILE} ({WEIGHTS[_ANIME_FILE].size / 1e6:.0f} MB) downloads on first use."
 
 
 def _upscale_anime(frames: list[np.ndarray], scale: float, opts: dict) -> list[np.ndarray]:
@@ -63,23 +38,19 @@ def _upscale_anime(frames: list[np.ndarray], scale: float, opts: dict) -> list[n
     from middleware.src.comfy_matrix import gpu_lease, try_admit
     from middleware.src.models.wrappers.esrgan_wrapper import ESRGANWrapper
 
-    policy = weights_policy()
-    local = _local_checkpoint()
-    if policy == "offline" and local is None:
-        raise AlgorithmError(
-            "realesrgan-anime-6b weights are not cached and gif_upscale.weights_policy is offline."
-        )
-    refusal = try_admit("gif-upscale-realesrgan-anime-6b", estimated_gb=1.5, kind="generate")
+    try:
+        checkpoint = resolve(_ANIME_FILE)
+    except WeightUnavailable as exc:
+        raise AlgorithmError(f"realesrgan-anime-6b: {exc}") from exc
+    refusal = try_admit(_OWNER, estimated_gb=1.5, kind="generate")
     if refusal:
         raise AlgorithmError(refusal)
     try:
-        # A local file is loaded directly. Offline mode never calls the Hub, even when
-        # the only copy is the Hugging Face cache.
         wrapper = ESRGANWrapper(
             scale=4,
             num_block=6,
-            checkpoint_path=local,
-            local_files_only=policy == "offline",
+            checkpoint_path=str(checkpoint),
+            local_files_only=True,
         )
         output: list[np.ndarray] = []
         for frame in frames:
@@ -90,7 +61,7 @@ def _upscale_anime(frames: list[np.ndarray], scale: float, opts: dict) -> list[n
             output.append(np.dstack([color, alpha]))
         return output
     finally:
-        gpu_lease.release("gif-upscale-realesrgan-anime-6b")
+        gpu_lease.release(_OWNER)
 
 
 def _nearest_alpha(alpha: np.ndarray, height: int, width: int) -> np.ndarray:
@@ -118,26 +89,8 @@ register_algorithm(
         needs_gpu=True,
         vram_mb_estimate=1500,
         license="BSD-3-Clause",
-        weights_sha256=None,
+        weights_sha256=sha_for(_ANIME_FILE),
         available=_anime_available,
     ),
     _upscale_anime,
 )
-
-for _algorithm_id, _reason in _UNWIRED:
-    register_algorithm(
-        AlgorithmSpec(
-            id=_algorithm_id,
-            family="realesrgan",
-            content="realistic" if "anime" not in _algorithm_id else "anime",
-            kind="neural",
-            supports_scale=frozenset({4.0} if _algorithm_id != "realesrgan-x2plus" else {2.0}),
-            supports_downscale=False,
-            needs_gpu=True,
-            vram_mb_estimate=2000,
-            license="BSD-3-Clause",
-            weights_sha256=None,
-            available=lambda reason=_reason: (False, reason),
-        ),
-        _refuse(_reason),
-    )

@@ -1,7 +1,7 @@
-"""Realistic Real-ESRGAN checkpoints: x4plus, x2plus, and general-x4v3.
+"""Real-ESRGAN SRVGG/RRDB checkpoints: x4plus, x2plus, general-x4v3, and animevideov3.
 
-Weights are read from the GIF cache or the local Hugging Face hub cache.
-Nothing is downloaded: ``weights_sha256`` is unset, so a missing file stays missing.
+Weights come from the pinned table in ``weights.py``: the GIF cache, a hash-matching
+Hugging Face hub copy, or a SHA-256 checked download when the policy allows it.
 """
 
 from __future__ import annotations
@@ -18,8 +18,9 @@ import torch.nn.functional as F
 from middleware.src.models.wrappers.esrgan_wrapper import RRDB, RRDBNet
 from middleware.src.services.media.gif_upscale.base import AlgorithmError, AlgorithmSpec
 from middleware.src.services.media.gif_upscale.neural.realesrgan import _nearest_alpha
-from middleware.src.services.media.gif_upscale.policy import cache_dir, weights_policy
+from middleware.src.services.media.gif_upscale.policy import WeightUnavailable, weights_policy
 from middleware.src.services.media.gif_upscale.registry import register_algorithm
+from middleware.src.services.media.gif_upscale.weights import WEIGHTS, is_cached, resolve, sha_for
 
 _TILE = 400
 _TILE_PAD = 10
@@ -70,7 +71,7 @@ class RRDBNetX2(nn.Module):
 
 
 class SRVGGNetCompact(nn.Module):
-    """Published realesr-general-x4v3.
+    """Published realesr-general-x4v3 (32 convs) and realesr-animevideov3 (16 convs).
 
     The checkpoint is a conv/PReLU ``body`` plus a parameter-free PixelShuffle.
     There is no HR convolution; the nearest-upsampled input is added back.
@@ -113,39 +114,30 @@ class _Model:
     vram_mb: int
     detail: str
     build: Callable[[], nn.Module]
+    content: str = "realistic"
 
 
-def _local_weight(filename: str) -> Path | None:
-    """A weight file already on disk. The GIF cache wins over the Hugging Face cache."""
-    cached = cache_dir() / filename
-    if cached.is_file():
-        return cached
-    hub = Path.home() / ".cache" / "huggingface" / "hub"
-    if not hub.is_dir():
-        return None
-    matches = sorted(hub.glob(f"**/{filename}"))
-    if not matches:
-        return None
-    return matches[0]
-
-
-def _missing_reason(spec: _Model, policy: str) -> str:
-    if policy == "offline":
-        return (
-            f"{spec.algorithm_id} weights are not cached ({spec.filename}, {spec.detail}) "
-            "and gif_upscale.weights_policy is offline."
-        )
-    return f"{spec.algorithm_id} weights are not cached ({spec.filename})."
+def _offline_reason(spec: _Model) -> str:
+    return (
+        f"{spec.algorithm_id} weights are not cached ({spec.filename}, {spec.detail}) "
+        "and gif_upscale.weights_policy is offline."
+    )
 
 
 def _availability(spec: _Model) -> tuple[bool, str]:
+    """Under on_demand/prefetch_all a missing pinned file is available: it downloads on first use."""
     try:
         policy = weights_policy()
     except ValueError as exc:
         return False, str(exc)
-    if _local_weight(spec.filename) is not None:
+    if is_cached(spec.filename):
         return True, ""
-    return False, _missing_reason(spec, policy)
+    if policy == "offline":
+        return False, _offline_reason(spec)
+    entry = WEIGHTS.get(spec.filename)
+    if entry is None:
+        return False, f"{spec.algorithm_id} weights are not cached ({spec.filename}) and have no pinned download."
+    return True, f"{spec.filename} ({entry.size / 1e6:.0f} MB) downloads on first use."
 
 
 def _unwrap_state(blob: object, spec: _Model) -> dict:
@@ -238,9 +230,10 @@ def _upscale_photo(spec: _Model, frames: list[np.ndarray], scale: float, opts: d
     _check_scale(spec, scale)
     if not frames:
         return []
-    path = _local_weight(spec.filename)
-    if path is None:
-        raise AlgorithmError(_missing_reason(spec, weights_policy()))
+    try:
+        path = resolve(spec.filename)
+    except WeightUnavailable as exc:
+        raise AlgorithmError(f"{spec.algorithm_id}: {exc}") from exc
     from middleware.src.comfy_matrix import gpu_lease, try_admit
 
     owner = f"gif-upscale-{spec.algorithm_id}"
@@ -273,14 +266,14 @@ def _bind(spec: _Model) -> None:
         AlgorithmSpec(
             id=spec.algorithm_id,
             family="realesrgan",
-            content="realistic",
+            content=spec.content,
             kind="neural",
             supports_scale=frozenset({spec.scale}),
             supports_downscale=False,
             needs_gpu=True,
             vram_mb_estimate=spec.vram_mb,
             license="BSD-3-Clause",
-            weights_sha256=None,
+            weights_sha256=sha_for(spec.filename),
             containers=("gif", "still"),
             available=available,
         ),
@@ -312,6 +305,15 @@ _MODELS = (
         vram_mb=800,
         detail="SRVGGNetCompact",
         build=lambda: SRVGGNetCompact(num_feat=64, num_conv=32, upscale=4),
+    ),
+    _Model(
+        algorithm_id="realesrgan-animevideov3",
+        filename="realesr-animevideov3.pth",
+        scale=4.0,
+        vram_mb=600,
+        detail="16-conv SRVGGNetCompact",
+        build=lambda: SRVGGNetCompact(num_feat=64, num_conv=16, upscale=4),
+        content="anime",
     ),
 )
 
