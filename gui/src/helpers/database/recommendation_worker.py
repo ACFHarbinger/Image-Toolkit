@@ -25,7 +25,7 @@ class RecommendationWorker(BaseQThreadWorker):
 
     Workflow
     --------
-    1. Sync *entries* → SQLite store (only newly added entries are embedded).
+    1. Sync *entries* → SQLite store (only new or edited entries are embedded).
     2. Build a ParsedQuery from the structured *inputs* dict.
     3. Run HybridRetriever + Scorer to produce a ranked result list.
     4. Return ``List[Tuple[str, float]]`` (UUID, score); the base class emits
@@ -174,7 +174,7 @@ class RecommendationWorker(BaseQThreadWorker):
         from middleware.src.database.unified import session as unified_session
 
         if unified_session.is_open():
-            store = EncryptedSQLiteStore(unified_session.get_session())
+            store = EncryptedSQLiteStore(unified_session.get_session(), embed_model=settings.embed_model)
         else:
             logger.warning("Unified library session not open -- falling back to plaintext rec_engine.db for this run.")
             store = SQLiteStore(settings)
@@ -182,18 +182,25 @@ class RecommendationWorker(BaseQThreadWorker):
         return store
 
     def _collect_new_payloads(self, store) -> List[Dict[str, Any]]:
-        # LIMIT -1 is SQLite for "no limit". The default of 500 left every
-        # row past it out of the set, so those entries were re-embedded on
-        # every run.
-        existing_ids = {row["id"] for row in store.fetch_filtered(limit=-1)}
+        """Payloads to embed: entries not in the index, or whose embedded text
+        (review, title, tags, ...) changed since, by content hash."""
+        from middleware.src.cre.core.schema import MediaItem
+        from middleware.src.cre.data.store import content_hash
+
+        stored = store.content_hashes()
         name_map = self._entity_name_map()
 
         new_payloads: List[Dict[str, Any]] = []
         for entry in self._entries:
-            if entry.get("id") in existing_ids:
-                continue
             payload = self._entry_to_payload(entry, name_map)
-            if payload is not None:
+            if payload is None:
+                continue
+            try:
+                item = MediaItem.model_validate(payload)
+            except Exception as exc:
+                logger.debug("Skipping entry %s: %s", payload.get("id"), exc)
+                continue
+            if stored.get(item.id) != content_hash(item, store.embed_model):
                 new_payloads.append(payload)
         return new_payloads
 
