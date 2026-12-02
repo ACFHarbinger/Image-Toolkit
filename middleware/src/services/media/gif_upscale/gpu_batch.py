@@ -151,10 +151,7 @@ def _clear_cublas_workspace(torch: Any) -> None:
 def _lease_has_other_holder(arbiter: GpuLeaseArbiter, owner: str, device_index: int | None) -> bool:
     held = arbiter.snapshot().held_devices
     if held:
-        return any(
-            held_owner != owner or device_index is None or index != device_index
-            for index, held_owner in held
-        )
+        return any(held_owner != owner or device_index is None or index != device_index for index, held_owner in held)
     return arbiter.owner not in (None, owner)
 
 
@@ -242,9 +239,7 @@ def compute_gpu_batch_size(
     mid_pixels = max(1, int(src_h) * int(dst_w))
     # Source uint8 + premul float32 + 6x6 pool bounds + horizontal intermediate + dst float32/int64/uint8
     per_frame_bytes = (
-        src_pixels * (4 + 16 + 36)
-        + mid_pixels * 16
-        + dst_pixels * (16 + 16 + 16 + 8 + 1)
+        src_pixels * (4 + 16 + 36) + mid_pixels * 16 + dst_pixels * (16 + 16 + 16 + 8 + 1)
     ) * _SAFETY_FACTOR
     if _normalize_quality(quality) == "exact":
         per_frame_bytes += dst_pixels * 4
@@ -454,8 +449,12 @@ class GpuResampleSession:
         else:
             # Exact / downscale / non-window masked 6-tap neighborhood range on GPU
             src_rgb = premul_chw[:, :3]  # (B, 3, src_h, src_w)
-            vlo = torch.full((batch_len, 3, self.dst_h, self.src_w), float("inf"), dtype=torch.float32, device=self.device)
-            vhi = torch.full((batch_len, 3, self.dst_h, self.src_w), float("-inf"), dtype=torch.float32, device=self.device)
+            vlo = torch.full(
+                (batch_len, 3, self.dst_h, self.src_w), float("inf"), dtype=torch.float32, device=self.device
+            )
+            vhi = torch.full(
+                (batch_len, 3, self.dst_h, self.src_w), float("-inf"), dtype=torch.float32, device=self.device
+            )
             for tap in range(self.y_index_t.shape[0]):
                 valid_y = self.y_valid_t[tap]
                 if not bool(valid_y.any().item()):
@@ -464,8 +463,12 @@ class GpuResampleSession:
                 mask_y = valid_y[None, None, :, None]
                 vlo = torch.where(mask_y, torch.minimum(vlo, rows), vlo)
                 vhi = torch.where(mask_y, torch.maximum(vhi, rows), vhi)
-            lo_dst = torch.full((batch_len, 3, self.dst_h, self.dst_w), float("inf"), dtype=torch.float32, device=self.device)
-            hi_dst = torch.full((batch_len, 3, self.dst_h, self.dst_w), float("-inf"), dtype=torch.float32, device=self.device)
+            lo_dst = torch.full(
+                (batch_len, 3, self.dst_h, self.dst_w), float("inf"), dtype=torch.float32, device=self.device
+            )
+            hi_dst = torch.full(
+                (batch_len, 3, self.dst_h, self.dst_w), float("-inf"), dtype=torch.float32, device=self.device
+            )
             for tap in range(self.x_index_t.shape[0]):
                 valid_x = self.x_valid_t[tap]
                 if not bool(valid_x.any().item()):
@@ -506,7 +509,9 @@ class GpuResampleSession:
         torch = self._torch
         with torch.no_grad():
             rgb, alpha = self._scale_tensors(frames)
-            rgba_u8 = torch.clamp(torch.round(torch.cat([rgb, alpha[..., None]], dim=-1) * 255.0), 0.0, 255.0).to(torch.uint8)
+            rgba_u8 = torch.clamp(torch.round(torch.cat([rgb, alpha[..., None]], dim=-1) * 255.0), 0.0, 255.0).to(
+                torch.uint8
+            )
             arr = rgba_u8.cpu().numpy()
         return [arr[i] for i in range(arr.shape[0])]
 
@@ -678,7 +683,9 @@ def acquire_gpu_session(
         return None, reason
 
     leased_index = active_arbiter.device_for(job_owner)
-    device_index = int(leased_index) if leased_index is not None else (int(target_device) if target_device is not None else 0)
+    device_index = (
+        int(leased_index) if leased_index is not None else (int(target_device) if target_device is not None else 0)
+    )
     free_gb = active_arbiter.free_gb(device_index)
     if free_gb is None:
         try:

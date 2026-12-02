@@ -193,9 +193,7 @@ class SamplerWorker(BaseQThreadWorker):
         with self._progress_lock:
             self._summaries.append(text)
 
-    def _build_output_path(
-        self, input_path: str, idx: int, total: int, src_ext: str
-    ) -> Optional[str]:
+    def _build_output_path(self, input_path: str, idx: int, total: int, src_ext: str) -> Optional[str]:
         fmt_override = self.config.get("output_format")
         out_ext = fmt_override if fmt_override else src_ext
 
@@ -244,7 +242,11 @@ class SamplerWorker(BaseQThreadWorker):
         if not result.get("success"):
             raise RuntimeError(str(result.get("message") or "Resample failed."))
 
-        if self.config.get("delete_original") and os.path.exists(out_path) and os.path.abspath(in_path) != os.path.abspath(out_path):
+        if (
+            self.config.get("delete_original")
+            and os.path.exists(out_path)
+            and os.path.abspath(in_path) != os.path.abspath(out_path)
+        ):
             os.remove(in_path)
         self._remember_summary(result.get("message"))
         return True
@@ -264,7 +266,11 @@ class SamplerWorker(BaseQThreadWorker):
         if not result.get("success"):
             raise RuntimeError(str(result.get("message") or "GIF resample failed."))
 
-        if self.config.get("delete_original") and os.path.exists(out_path) and os.path.abspath(in_path) != os.path.abspath(out_path):
+        if (
+            self.config.get("delete_original")
+            and os.path.exists(out_path)
+            and os.path.abspath(in_path) != os.path.abspath(out_path)
+        ):
             os.remove(in_path)
         self._remember_summary(result.get("message"))
         return True
@@ -298,9 +304,7 @@ class SamplerWorker(BaseQThreadWorker):
             from gui.src.helpers.video.video_thumbnailer import media_backend_spawn_guard
 
             with media_backend_spawn_guard():
-                proc = subprocess.Popen(
-                    cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                )
+                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             with self._process_lock:
                 self._active_procs.add(proc)
             proc.wait(timeout=600)

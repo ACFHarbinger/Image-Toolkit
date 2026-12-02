@@ -631,7 +631,9 @@ def _ewa(image: np.ndarray, dst_w: int, dst_h: int, algorithm_id: str) -> np.nda
     chunk = _ewa_chunk(dst_w, y_off.size, x_off.size)
     for start in range(0, dst_h, chunk):
         stop = min(dst_h, start + chunk)
-        out[start:stop] = _ewa_rows(image, src_x, src_y[start:stop], x_off, y_off, blur_x, blur_y, support, algorithm_id)
+        out[start:stop] = _ewa_rows(
+            image, src_x, src_y[start:stop], x_off, y_off, blur_x, blur_y, support, algorithm_id
+        )
     return out
 
 
