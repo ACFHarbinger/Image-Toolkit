@@ -168,7 +168,8 @@ class TestJsonTableParity:
         from middleware.src.cre.cli import output
         from middleware.src.cre.search.scorer import Scorer
 
-        rec = Console(record=True, width=200)
+        # Rich falls back to 80 columns on TERM=dumb unless the height is fixed as well.
+        rec = Console(record=True, width=200, height=50)
         monkeypatch.setattr(output, "console", rec)
         ranked = Scorer(cfg).score(scored_candidates[:1])
         output.print_table([ExplainedResult(**r.model_dump()) for r in ranked])
@@ -197,7 +198,8 @@ class TestJsonTableParity:
         from middleware.src.cre.cli import output
         from middleware.src.cre.search.scorer import Scorer
 
-        rec = Console(record=True, width=200)
+        # Rich falls back to 80 columns on TERM=dumb unless the height is fixed as well.
+        rec = Console(record=True, width=200, height=50)
         monkeypatch.setattr(output, "console", rec)
         ranked = Scorer(cfg).score(scored_candidates[:1])
         output.print_table([ExplainedResult(**r.model_dump()) for r in ranked])
