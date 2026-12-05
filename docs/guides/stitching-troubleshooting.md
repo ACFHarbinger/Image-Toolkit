@@ -26,4 +26,4 @@ Most hooks run via `language: system` and expect the module's toolchain (e.g. `c
 
 ---
 
-Still stuck? Open an issue using the [bug report template](../.github/ISSUE_TEMPLATE/bug_report.yml).
+Still stuck? Open an issue using the [bug report template](../../.github/ISSUE_TEMPLATE/bug_report.md).

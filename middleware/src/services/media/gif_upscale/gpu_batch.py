@@ -41,7 +41,7 @@ from middleware.src.services.media.gif_upscale.classical._resize import (
     lanczos_kernel,
     note_dering,
 )
-from middleware.src.services.media.gif_upscale.encode import (
+from middleware.src.services.media.gif_upscale.palette_index import (
     _bayer_grid,
     _normalize_quality,
     build_palette_lut,

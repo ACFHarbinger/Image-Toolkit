@@ -1,7 +1,7 @@
 # Roadmap — Core & Infrastructure
 
 Configuration, caching, schema, and cross-cutting quality/tooling. Implementation in
-[`src/core/`](../../../src/core/) (`config.py`, `cache.py`, `schema.py`).
+[`middleware/src/cre/core/`](../../../middleware/src/cre/core/) (`config.py`, `cache.py`, `schema.py`).
 
 ## §1 — Config & schema
 
@@ -19,4 +19,4 @@ Configuration, caching, schema, and cross-cutting quality/tooling. Implementatio
 - [ ] Fix `[tool.ruff] src` / `[tool.mypy] overrides` left over from the Image-Toolkit template
       (they reference `backend/src`, not this repo's `src`).
 - [ ] Raise mypy strictness per-module as annotations land; `just lint` + `just test` green in CI.
-- [ ] Coverage target tracked in [`git/codecov.yaml`](../../git/codecov.yaml).
+- [ ] Coverage target tracked in [`git/codecov.yaml`](../../../git/codecov.yaml).

@@ -371,18 +371,15 @@ def apply_classic_shell_override() -> bool:
     """Force the classic tabbed Qt shell when IMAGE_TOOLKIT_CLASSIC_SHELL=1.
 
     ``just python`` sets that variable. The saved account preference
-    ``experimental/runtime_shell`` is left unchanged. The frozen flag reader
-    is already bound inside the runtime-shell controller, so the override
-    replaces that binding before MainWindow chooses a shell.
+    ``experimental/runtime_shell`` is left unchanged. The override is a flag
+    on the Qt-free windows facade: importing the runtime-shell module from
+    here would pull PySide6 into middleware.src.app.
     """
     if os.environ.get(_CLASSIC_SHELL_ENV) != "1":
         return False
-    from gui.src.windows.main import _runtime_shell
+    from gui.src.windows import force_classic_shell
 
-    def _classic_only(*_args: object, **_kwargs: object) -> bool:
-        return False
-
-    _runtime_shell.runtime_shell_enabled = _classic_only
+    force_classic_shell(True)
     return True
 
 

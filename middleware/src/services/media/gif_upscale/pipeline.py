@@ -537,7 +537,8 @@ def _resample_gif_stream_scheduled(
 
 def _stream_indexer(palette: np.ndarray, transparent: bool, dither: str, quality: str, size: tuple[int, int]) -> Any:
     """Index one scaled frame against the shared palette. Safe to run on several threads at once."""
-    from middleware.src.services.media.gif_upscale.encode import _bayer_grid, build_palette_lut, index_frame
+    from middleware.src.services.media.gif_upscale.encode import index_frame
+    from middleware.src.services.media.gif_upscale.palette_index import _bayer_grid, build_palette_lut
 
     # Build the shared caches here: their eviction is not thread-safe.
     colors = palette[1:] if transparent else palette

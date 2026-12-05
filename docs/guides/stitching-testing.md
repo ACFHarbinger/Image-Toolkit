@@ -33,8 +33,8 @@ benchmark discipline that governs any change to `backend/src/animation/` or
 
 ## Coverage
 
-CI uploads coverage to [Codecov](https://codecov.io/); thresholds are configured in [`git/codecov.yaml`](../git/codecov.yaml).
+CI uploads coverage to [Codecov](https://codecov.io/); thresholds are configured in [`git/codecov.yaml`](../../git/codecov.yaml).
 
 ## Writing Tests
 
-See [`.agent/rules/test_writing.md`](../.agent/rules/test_writing.md) and [`.agent/workflows/test_writing.md`](../.agent/workflows/test_writing.md).
+See [`.agent/rules/test_writing.md`](../../.agent/rules/test_writing.md) and [`.agent/workflows/test_writing.md`](../../.agent/workflows/test_writing.md).
