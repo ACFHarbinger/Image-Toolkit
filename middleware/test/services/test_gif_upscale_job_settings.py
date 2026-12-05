@@ -29,6 +29,7 @@ def test_every_key_is_registered_with_the_documented_default() -> None:
         js.VRAM_CAP_KEY: 0.0,
         js.DEVICES_KEY: [],
         js.PALETTE_MODE_KEY: "mediancut",
+        js.REDUCED_PALETTE_KEY: "off",
         js.ENCODER_KEY: "temporal",
         js.DERING_STRENGTH_KEY: 1.0,
         js.NO_GPU_THRESHOLD_KEY: 120,
@@ -46,6 +47,7 @@ def test_defaults_fill_an_empty_request() -> None:
         "quality": "balanced",
         "workers": 1,
         "palette_mode": "mediancut",
+        "reduced_palette": "off",
         "encoder": "temporal",
         "dering_strength": 1.0,
         "temporal": "off",
@@ -92,6 +94,7 @@ def test_the_input_is_not_mutated() -> None:
         ("workers", "x"),
         ("vram_cap_gb", -1),
         ("palette_mode", "kmeans"),
+        ("reduced_palette", "hull"),
         ("encoder", "ffmpeg"),
         ("dering_strength", 2),
         ("devices", ["a"]),
@@ -102,6 +105,7 @@ def test_an_invalid_stored_value_falls_back_to_the_default(key: str, bad: object
     assert out["quality"] == "balanced"
     assert out["workers"] == 1
     assert out["palette_mode"] == "mediancut"
+    assert out["reduced_palette"] == "off"
     assert out["encoder"] == "temporal"
     assert out["dering_strength"] == 1.0
     assert "allow_devices" not in out

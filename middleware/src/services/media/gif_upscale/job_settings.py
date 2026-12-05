@@ -11,6 +11,7 @@ Keys (all DEVICE scope, extension settings like ``gif_upscale.weights_policy``):
 ``gif_upscale.vram_cap_gb``       cap per job in GB; 0 means what is free at start.
 ``gif_upscale.devices``           CUDA device allow-list; empty means every device.
 ``gif_upscale.palette_mode``      mediancut (default) | libimagequant.
+``gif_upscale.reduced_palette``   off (default) | unscaled | first_k | source.
 ``gif_upscale.encoder``           temporal (default) | auto | gifski | libimagequant. Only temporal
                                   runs on the GPU or streams; gifski is AGPL, private use.
 ``gif_upscale.dering_strength``   0.0 to 1.0, default 1.0.
@@ -30,6 +31,7 @@ from middleware.src.settings.scopes import SettingScope
 
 MODES = ("exact", "balanced", "fast")
 PALETTE_MODES = ("mediancut", "libimagequant")
+REDUCED_PALETTE_MODES = ("off", "unscaled", "first_k", "source")
 ENCODERS = ("temporal", "auto", "gifski", "libimagequant")
 
 MODE_KEY = "gif_upscale.mode"
@@ -37,6 +39,7 @@ WORKERS_KEY = "gif_upscale.workers"
 VRAM_CAP_KEY = "gif_upscale.vram_cap_gb"
 DEVICES_KEY = "gif_upscale.devices"
 PALETTE_MODE_KEY = "gif_upscale.palette_mode"
+REDUCED_PALETTE_KEY = "gif_upscale.reduced_palette"
 ENCODER_KEY = "gif_upscale.encoder"
 DERING_STRENGTH_KEY = "gif_upscale.dering_strength"
 TEMPORAL_KEY = "gif_upscale.temporal"
@@ -114,6 +117,14 @@ DEFINITIONS = [
         str,
         "Shared palette method: mediancut or libimagequant.",
         _choice(PALETTE_MODES),
+    ),
+    SettingDefinition(
+        REDUCED_PALETTE_KEY,
+        SettingScope.DEVICE,
+        "off",
+        str,
+        "Reduced palette pass: off, unscaled samples, the first 64 frames, or the GIF's own palette.",
+        _choice(REDUCED_PALETTE_MODES),
     ),
     SettingDefinition(
         ENCODER_KEY,
@@ -214,6 +225,8 @@ def with_job_settings(params: dict[str, Any], service: Any | None = None) -> dic
             out["allow_devices"] = indexes
     if out.get("palette_mode") in (None, ""):
         out["palette_mode"] = str(read_setting(_BY_KEY[PALETTE_MODE_KEY], store)).strip().lower()
+    if out.get("reduced_palette") in (None, ""):
+        out["reduced_palette"] = str(read_setting(_BY_KEY[REDUCED_PALETTE_KEY], store)).strip().lower()
     if out.get("encoder") in (None, ""):
         out["encoder"] = str(read_setting(_BY_KEY[ENCODER_KEY], store)).strip().lower()
     if out.get("dering_strength") in (None, ""):
