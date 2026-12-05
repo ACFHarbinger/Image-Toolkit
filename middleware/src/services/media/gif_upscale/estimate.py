@@ -30,7 +30,13 @@ from middleware.src.services.media.gif_upscale.encode import IndexedGifWriter, _
 from middleware.src.services.media.gif_upscale.io import iter_gif_frames
 from middleware.src.services.media.gif_upscale.job_settings import with_job_settings
 from middleware.src.services.media.gif_upscale.parallel_decode import scan_gif
-from middleware.src.services.media.gif_upscale.pipeline import _one_frame, _prepare_scale, _uint8, _workers
+from middleware.src.services.media.gif_upscale.pipeline import (
+    _one_frame,
+    _prepare_scale,
+    _resolve_auto,
+    _uint8,
+    _workers,
+)
 from middleware.src.services.media.gif_upscale.registry import get_algorithm
 
 _STAGES = ("decode", "palette", "scale", "index", "lzw")
@@ -295,6 +301,8 @@ def estimate_gif_job(
     if sample_frames < 1:
         raise ValueError("sample_frames must be at least 1")
     request = with_job_settings(dict(params or {}), settings_service)
+    # Time the backend auto would run, not a registry lookup of "auto".
+    request = _resolve_auto(input_path, request, "gif")
     algorithm_preview = str(request.get("algorithm") or "lanczos").strip().lower()
     if get_algorithm(algorithm_preview).spec.needs_gpu:
         raise AlgorithmError(

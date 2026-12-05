@@ -15,6 +15,7 @@ from middleware.src.services.media.gif_upscale.encode import PALETTE_MODES, open
 from middleware.src.services.media.gif_upscale.io import GifClip, decode_gif, iter_gif_frames
 from middleware.src.services.media.gif_upscale.job_settings import with_job_settings
 from middleware.src.services.media.gif_upscale.registry import get_algorithm, list_algorithms
+from middleware.src.services.media.gif_upscale.temporal import FlickerFilter, reduce_flicker, temporal_mode
 from middleware.src.services.media.gif_upscale.threads import job_thread_limits, ordered_map
 
 __all__ = ["ResampleCancelled", "list_algorithms", "resample_gif", "resample_still"]
@@ -31,6 +32,8 @@ def _resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> 
     progress = params.get("progress")
     try:
         _report(progress, "decode", 0, 1)
+        temporal_mode(params)
+        params = _resolve_auto(input_path, params, "gif")
         if _needs_stream(input_path, params):
             return _resample_gif_stream(input_path, output_path, params, progress)
         timings = _stage_timings()
@@ -50,6 +53,7 @@ def _resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> 
         scaled, width, height, algorithm_id, opts = _scale_frames(frames, params, "gif")
         if "_gpu_fallback" in params:
             opts["_gpu_fallback"] = params["_gpu_fallback"]
+        scaled = reduce_flicker(frames, scaled, temporal_mode(params))
         _tick(timings, "scale", started)
         _report(progress, "encode", 0, 1)
         encoder_notes: list[str] = []
@@ -143,6 +147,7 @@ def resample_still(input_path: str, output_path: str, params: dict[str, Any]) ->
     progress = params.get("progress")
     try:
         _report(progress, "decode", 0, 1)
+        params = _resolve_auto(input_path, params, "still")
         with Image.open(input_path) as image:
             frame = np.asarray(image.convert("RGBA")).astype(np.float32) / 255.0
         _report(progress, "decode", 1, 1)
@@ -155,8 +160,13 @@ def resample_still(input_path: str, output_path: str, params: dict[str, Any]) ->
     message = f"Wrote {width}x{height} {output_path}"
     result: dict[str, Any] = {"success": True, "message": message, "width": width, "height": height}
     notes = _notes(opts)
+    route = [f"note={note}" for note in notes]
+    if params.get("_auto_reason"):
+        result["auto"] = params["_auto_reason"]
+        route.insert(0, f"auto={params['_auto_reason']}")
+    if route:
+        result["message"] += f" ({', '.join(route)})"
     if notes:
-        result["message"] += f" ({', '.join(f'note={note}' for note in notes)})"
         result["notes"] = notes
     return result
 
@@ -211,6 +221,13 @@ def _resample_gif_stream(
         opts=opts,
         algorithm_id=algorithm_id,
     )
+    temporal = temporal_mode(params)
+    if sessions and temporal != "off":
+        # The device scheduler fuses scale and index; the flow pass needs each scaled frame in order.
+        for session in sessions:
+            session.close()
+        sessions = []
+        opts["_temporal_note"] = "temporal pass streams on CPU; GPU lease released"
     if sessions:
         try:
             return _resample_gif_stream_scheduled(
@@ -255,7 +272,8 @@ def _resample_gif_stream(
     writer = IndexedGifWriter(
         output_path, width, height, palette, loop, transparent=transparent, workers=_workers(params)
     )
-    frame_job = _cpu_stream_job(registered, float(scale), opts, algorithm_id, palette, transparent, dither, quality)
+    index = _stream_indexer(palette, transparent, dither, quality, opts["size"])
+    frame_job = _cpu_stream_job(registered, float(scale), opts, algorithm_id, None if temporal != "off" else index)
     cancelled = False
     decoded = None
     indexed_frames = None
@@ -263,7 +281,10 @@ def _resample_gif_stream(
         _report(progress, "scale_encode", 0, count)
         decoded = _frame_iter(input_path, params)
         indexed_frames = ordered_map(frame_job, _timed_frames(decoded, timings), _workers(params))
-        for seen, (indexed, duration, scale_s, index_s) in enumerate(indexed_frames, start=1):
+        results = indexed_frames
+        if temporal != "off":
+            results = _flicker_stream(indexed_frames, FlickerFilter(temporal), index)
+        for seen, (indexed, duration, scale_s, index_s) in enumerate(results, start=1):
             # Summed per-frame seconds: with workers > 1 these exceed wall time.
             timings["scale"] += scale_s
             timings["index"] += index_s
@@ -364,6 +385,9 @@ def _resample_gif_in_memory_scheduled(
         cpu_fallback=fallback,
         close_sessions=False,
     )["frames"]
+    started = time.perf_counter()
+    scaled = reduce_flicker(clip.frames, scaled, temporal_mode(params))
+    _tick(timings, "scale", started)
     transparent = any(int(frame[:, :, 3].min()) < 128 for frame in scaled)
     colors = 255 if transparent else 256
     _report(progress, "palette", 0, 1)
@@ -511,34 +535,49 @@ def _resample_gif_stream_scheduled(
     )
 
 
-def _cpu_stream_job(
-    registered: Any,
-    scale: float,
-    opts: dict[str, Any],
-    algorithm_id: str,
-    palette: np.ndarray,
-    transparent: bool,
-    dither: str,
-    quality: str,
-) -> Any:
-    """Scale and index one decoded frame. Safe to run on several threads at once."""
+def _stream_indexer(palette: np.ndarray, transparent: bool, dither: str, quality: str, size: tuple[int, int]) -> Any:
+    """Index one scaled frame against the shared palette. Safe to run on several threads at once."""
     from middleware.src.services.media.gif_upscale.encode import _bayer_grid, build_palette_lut, index_frame
 
     # Build the shared caches here: their eviction is not thread-safe.
     colors = palette[1:] if transparent else palette
     lut = build_palette_lut(colors) if str(quality).strip().lower() != "exact" else None
-    height, width = opts["size"][1], opts["size"][0]
-    _bayer_grid(height, width)
+    _bayer_grid(size[1], size[0])
 
-    def job(item: tuple[np.ndarray, int, int]) -> tuple[np.ndarray, int, float, float]:
+    def index(scaled: np.ndarray) -> np.ndarray:
+        return index_frame(scaled, palette, transparent=transparent, dither=dither, quality=quality, lut=lut)
+
+    return index
+
+
+def _cpu_stream_job(registered: Any, scale: float, opts: dict[str, Any], algorithm_id: str, index: Any) -> Any:
+    """Scale one decoded frame, and index it unless ``index`` is None. Thread-safe.
+
+    Without ``index`` the job yields ``(source, scaled, duration, scale_s)`` for an
+    in-order stage such as the flicker pass.
+    """
+
+    def job(item: tuple[np.ndarray, int, int]) -> tuple[Any, ...]:
         frame, duration, _loop = item
         started = time.perf_counter()
         scaled = _uint8(_one_frame(registered, frame.astype(np.float32) / 255.0, scale, opts, algorithm_id))
         scaled_at = time.perf_counter()
-        indexed = index_frame(scaled, palette, transparent=transparent, dither=dither, quality=quality, lut=lut)
+        if index is None:
+            return frame, scaled, duration, scaled_at - started
+        indexed = index(scaled)
         return indexed, duration, scaled_at - started, time.perf_counter() - scaled_at
 
     return job
+
+
+def _flicker_stream(results: Any, flicker: FlickerFilter, index: Any) -> Any:
+    """Smooth then index scaled frames in display order. Flicker time is booked as scale."""
+    for frame, scaled, duration, scale_s in results:
+        started = time.perf_counter()
+        smoothed = flicker.step(frame, scaled)
+        smoothed_at = time.perf_counter()
+        indexed = index(smoothed)
+        yield indexed, duration, scale_s + smoothed_at - started, time.perf_counter() - smoothed_at
 
 
 def _first_size(input_path: str) -> tuple[int, int]:
@@ -662,7 +701,8 @@ def _palette_label(encoder: str, palette_mode: str) -> str:
 
 
 def _notes(opts: dict[str, Any], params: dict[str, Any] | None = None, *, streamed: bool = False) -> list[str]:
-    notes = [opts[key] for key in NOTE_KEYS if isinstance(opts.get(key), str) and opts[key]]
+    keys = (*NOTE_KEYS, "_temporal_note")
+    notes = [opts[key] for key in keys if isinstance(opts.get(key), str) and opts[key]]
     encoder = str((params or {}).get("encoder") or "temporal").strip().lower()
     if streamed and encoder != "temporal":
         # The stream writer indexes one frame at a time; gifski and auto need the whole clip.
@@ -714,6 +754,31 @@ def _one_frame(registered: Any, frame: np.ndarray, scale: float, opts: dict, alg
 
 def _uint8(frame: np.ndarray) -> np.ndarray:
     return np.clip(np.rint(np.asarray(frame) * 255.0), 0, 255).astype(np.uint8)
+
+
+def _resolve_auto(input_path: str, params: dict[str, Any], container: str) -> dict[str, Any]:
+    """Swap ``algorithm="auto"`` for a concrete id before any path reads it. Adds ``_auto_reason``."""
+    from middleware.src.services.media.gif_upscale.auto import is_auto, sample_path_frames
+
+    if not is_auto(params):
+        return params
+    frames = sample_path_frames(input_path, container)
+    if not frames:
+        raise AlgorithmError("GIF has no frames.")
+    stream = container == "gif" and _needs_stream(input_path, params)
+    return _auto_params(frames, params, container, stream)
+
+
+def _auto_params(frames: list[np.ndarray], params: dict[str, Any], container: str, stream: bool) -> dict[str, Any]:
+    from middleware.src.services.media.gif_upscale.auto import recommend
+
+    source_height, source_width = np.asarray(frames[0]).shape[:2]
+    width, height = _target_size((source_width, source_height), params)
+    pick = recommend(frames, width, height, container=container, stream=stream, params=params)
+    resolved = dict(params)
+    resolved["algorithm"] = pick.algorithm_id
+    resolved["_auto_reason"] = pick.reason
+    return resolved
 
 
 def _prepare_scale(params: dict[str, Any], container: str, source_width: int, source_height: int):
@@ -783,6 +848,14 @@ def _path_record(opts: dict[str, Any], algorithm_id: str, palette_mode: str) -> 
     lease = opts.get("_gpu_lease")
     if isinstance(lease, str) and lease.strip():
         record["lease"] = lease.strip()
+    # Only when on, so a plain job's record stays the four keys callers compare against.
+    params = opts.get("params") or {}
+    temporal = str(params.get("temporal") or "off").strip().lower()
+    if temporal != "off":
+        record["temporal"] = temporal
+    auto_reason = params.get("_auto_reason")
+    if isinstance(auto_reason, str) and auto_reason:
+        record["auto"] = auto_reason
     return record
 
 
@@ -801,6 +874,9 @@ def _finish_message(
     lease = path.get("lease")
     if lease:
         route = f"{route}, lease={lease}"
+    for key in ("temporal", "auto"):
+        if path.get(key):
+            route = f"{route}, {key}={path[key]}"
     if fallback_note:
         route = f"{route}, fallback={fallback_note}"
     for note in notes or ():
@@ -834,6 +910,10 @@ def _gif_success(
 def _scale_frames(
     frames: list[np.ndarray], params: dict[str, Any], container: str
 ) -> tuple[list[np.ndarray], int, int, str, dict[str, Any]]:
+    from middleware.src.services.media.gif_upscale.auto import is_auto
+
+    if is_auto(params):
+        params = _auto_params(frames, params, container, stream=False)
     algorithm_id = str(params.get("algorithm") or "lanczos").strip().lower()
     registered = get_algorithm(algorithm_id)
     if container not in registered.spec.containers:
