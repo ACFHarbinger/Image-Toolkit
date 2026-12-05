@@ -44,7 +44,10 @@ def _resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> 
         algorithm_id = str(params.get("algorithm") or "lanczos").strip().lower()
         chosen_encoder = str(params.get("encoder") or "temporal").strip().lower()
         palette_mode = _palette_mode(params)
-        if algorithm_id == "lanczos3-dering" and chosen_encoder == "temporal":
+        reduced = _reduced_palette_mode(params)
+        # The fused GPU path quantizes the scaled frames. A reduced palette is built
+        # from unscaled pixels, so that path would ignore the setting.
+        if reduced == "off" and algorithm_id == "lanczos3-dering" and chosen_encoder == "temporal":
             gpu_res = _resample_gif_in_memory_gpu(clip, output_path, params, timings, progress)
             if gpu_res is not None:
                 return gpu_res
@@ -55,6 +58,23 @@ def _resample_gif(input_path: str, output_path: str, params: dict[str, Any]) -> 
             opts["_gpu_fallback"] = params["_gpu_fallback"]
         scaled = reduce_flicker(frames, scaled, temporal_mode(params))
         _tick(timings, "scale", started)
+        if reduced != "off":
+            return _resample_gif_reduced(
+                input_path,
+                output_path,
+                params,
+                clip,
+                scaled,
+                width,
+                height,
+                algorithm_id,
+                opts,
+                timings,
+                progress,
+                palette_mode,
+                chosen_encoder,
+                reduced,
+            )
         _report(progress, "encode", 0, 1)
         encoder_notes: list[str] = []
         try:
@@ -587,6 +607,74 @@ def _first_size(input_path: str) -> tuple[int, int]:
         return image.size
 
 
+def _resample_gif_reduced(
+    input_path: str,
+    output_path: str,
+    params: dict[str, Any],
+    clip: GifClip,
+    scaled: list[np.ndarray],
+    width: int,
+    height: int,
+    algorithm_id: str,
+    opts: dict[str, Any],
+    timings: dict[str, float],
+    progress: Any,
+    palette_mode: str,
+    chosen_encoder: str,
+    reduced: str,
+) -> dict[str, Any]:
+    """Index the scaled frames with a palette that did not come from those frames."""
+    from middleware.src.services.media.gif_upscale.reduced_palette import (
+        quantize_samples,
+        samples_from_frames,
+        write_indexed,
+    )
+
+    notes: list[str] = []
+    if chosen_encoder != "temporal":
+        notes.append(f"encoder {chosen_encoder} not used: reduced palette {reduced} needs the temporal writer")
+    uint8 = [_uint8(frame) for frame in scaled]
+    transparent = any(int(frame[:, :, 3].min()) < 128 for frame in uint8)
+    _report(progress, "palette", 0, 1)
+    started = time.perf_counter()
+    samples = samples_from_frames(clip.frames, reduced, input_path)
+    palette = quantize_samples(samples, palette_mode, transparent=transparent)
+    _tick(timings, "palette", started)
+    try:
+        write_indexed(
+            output_path,
+            uint8,
+            clip.durations,
+            clip.loop,
+            palette,
+            transparent=transparent,
+            dither=str(params.get("dither") or "ordered"),
+            quality=str(params.get("quality") or "balanced"),
+            workers=_workers(params),
+            progress=progress,
+            timings=timings,
+        )
+    except ResampleCancelled:
+        Path(output_path).unlink(missing_ok=True)
+        raise
+    return _gif_success(
+        width,
+        height,
+        output_path,
+        "temporal",
+        timings,
+        _path_record(opts, algorithm_id, palette_mode),
+        opts.get("_gpu_fallback"),
+        notes,
+    )
+
+
+def _reduced_palette_mode(params: dict[str, Any]) -> str:
+    from middleware.src.services.media.gif_upscale.reduced_palette import reduced_palette_mode
+
+    return reduced_palette_mode(params)
+
+
 def _palette_samples(
     input_path: str,
     registered: Any,
@@ -600,19 +688,39 @@ def _palette_samples(
 ) -> tuple[list[np.ndarray], int, int]:
     from PIL import Image
 
+    from middleware.src.services.media.gif_upscale.reduced_palette import sample_indexes, source_sample
+
+    mode = _reduced_palette_mode(opts.get("params") or {})
     started = time.perf_counter()
     with Image.open(input_path) as image:
         count = int(getattr(image, "n_frames", 1) or 1)
         loop = int(image.info.get("loop", 0) or 0)
     _tick(timings, "decode", started)
-    stride = max(1, count // 16)
-    wanted = set(range(0, count, stride))
+    if mode == "source":
+        return [source_sample(input_path, progress)], count, loop
+    if mode == "off":
+        wanted = set(range(0, count, max(1, count // 16)))
+        scale_samples = True
+    else:
+        wanted = sample_indexes(count, mode)
+        scale_samples = False
     samples: list[np.ndarray] = []
     # Closing releases the decode pool as soon as the sample frames are in, or on cancel.
     decoded = contextlib.closing(_iter_rgba(input_path, workers))
     with decoded as frames_iter:
         _collect_samples(
-            frames_iter, wanted, count, registered, scale, opts, algorithm_id, timings, progress, gpu_session, samples
+            frames_iter,
+            wanted,
+            count,
+            registered,
+            scale,
+            opts,
+            algorithm_id,
+            timings,
+            progress,
+            gpu_session,
+            samples,
+            scale_samples,
         )
     if not samples:
         raise AlgorithmError("GIF has no frames.")
@@ -620,12 +728,28 @@ def _palette_samples(
 
 
 def _collect_samples(
-    frames_iter, wanted, count, registered, scale, opts, algorithm_id, timings, progress, gpu_session, samples
+    frames_iter,
+    wanted,
+    count,
+    registered,
+    scale,
+    opts,
+    algorithm_id,
+    timings,
+    progress,
+    gpu_session,
+    samples,
+    scale_samples=True,
 ):
     for index, (frame, _duration, _loop) in enumerate(_timed_frames(frames_iter, timings)):
         # Cancel has to land while the sample frames decode too; this scan can cross most of a long clip.
         _report(progress, "decode", index, count)
         if index not in wanted:
+            continue
+        if not scale_samples:
+            samples.append(np.ascontiguousarray(frame))
+            if len(samples) == len(wanted):
+                break
             continue
         started = time.perf_counter()
         if gpu_session is not None:
@@ -856,6 +980,9 @@ def _path_record(opts: dict[str, Any], algorithm_id: str, palette_mode: str) -> 
     auto_reason = params.get("_auto_reason")
     if isinstance(auto_reason, str) and auto_reason:
         record["auto"] = auto_reason
+    reduced = str(params.get("reduced_palette") or "off").strip().lower()
+    if reduced not in ("", "off"):
+        record["reduced_palette"] = reduced
     return record
 
 
@@ -877,6 +1004,8 @@ def _finish_message(
     for key in ("temporal", "auto"):
         if path.get(key):
             route = f"{route}, {key}={path[key]}"
+    if path.get("reduced_palette"):
+        route = f"{route}, reduced={path['reduced_palette']}"
     if fallback_note:
         route = f"{route}, fallback={fallback_note}"
     for note in notes or ():
