@@ -41,6 +41,14 @@ class CapabilityManifest:
             return False
         return not (needs_gpu and mode in self.cpu_only_modes)
 
+    def task_limit_s(self, mode: ExecutionMode, needs_gpu: bool) -> int:
+        """Verified task cap for this mode. A ``<mode>:gpu`` entry wins when the job needs a GPU."""
+        if needs_gpu:
+            gpu_limit = int(self.max_task_seconds.get(f"{mode.value}:gpu", 0))
+            if gpu_limit:
+                return gpu_limit
+        return int(self.max_task_seconds.get(mode.value, 0))
+
 
 @dataclass(frozen=True)
 class AttemptContext:
@@ -171,10 +179,16 @@ def find_by_idempotency(resources: Sequence[ResourceRef], key: str) -> List[Reso
 
 
 def resource_to_dict(ref: ResourceRef) -> Dict[str, Any]:
-    return {"provider": ref.provider, "kind": ref.kind, "resource_id": ref.resource_id,
-            "region": ref.region, "tags": dict(ref.tags)}
+    return {
+        "provider": ref.provider,
+        "kind": ref.kind,
+        "resource_id": ref.resource_id,
+        "region": ref.region,
+        "tags": dict(ref.tags),
+    }
 
 
 def resource_from_dict(data: Mapping[str, Any]) -> ResourceRef:
-    return ResourceRef(data["provider"], data["kind"], data["resource_id"],
-                       data.get("region", ""), dict(data.get("tags", {})))
+    return ResourceRef(
+        data["provider"], data["kind"], data["resource_id"], data.get("region", ""), dict(data.get("tags", {}))
+    )
