@@ -157,6 +157,15 @@ def test_second_run_embeds_nothing(fake_embedder, plaintext_store):
     assert sorted(fake_embedder.batches[0]) == sorted(_IDS)
 
 
+def test_edited_listing_is_re_embedded(fake_embedder, plaintext_store):
+    inputs = {"prompt": "space", "type": "All Types"}
+    _worker(inputs)[0]._execute()
+    edited = [dict(_ENTRIES[0], review="Rewritten review."), *_ENTRIES[1:]]
+    _worker(inputs, entries=edited)[0]._execute()
+
+    assert fake_embedder.batches[1:] == [[_ENTRIES[0]["id"]]]
+
+
 def test_index_past_500_rows_is_not_re_embedded(fake_embedder, plaintext_store):
     from middleware.src.cre.core.config import Settings
     from middleware.src.cre.core.schema import MediaItem

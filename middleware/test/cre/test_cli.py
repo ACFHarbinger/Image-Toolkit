@@ -82,7 +82,7 @@ def test_ingest_json_summary(env):
     _, items = env
     res = _run("ingest", "-i", str(items), "--json")
     assert res.exit_code == ExitCode.OK
-    assert json.loads(res.stdout) == {"ingested": 3, "skipped": 0, "total": 3}
+    assert json.loads(res.stdout) == {"ingested": 3, "embedded": 3, "unchanged": 0, "skipped": 0, "total": 3}
 
 
 def test_ingest_bad_json_file_exits_2(env):
@@ -106,7 +106,7 @@ def test_sync_json_summary(env):
     _ingested(items)
     res = _run("sync", "-i", str(items), "--json")
     assert res.exit_code == ExitCode.OK
-    assert json.loads(res.stdout) == {"synced": 3, "skipped": 0, "total": 3}
+    assert json.loads(res.stdout) == {"synced": 3, "embedded": 0, "unchanged": 3, "skipped": 0, "total": 3}
 
 
 def test_batch_size_defaults_to_setting(env, monkeypatch):
@@ -123,9 +123,11 @@ def test_batch_size_defaults_to_setting(env, monkeypatch):
     from middleware.src.cre.core import config
 
     monkeypatch.setattr(config._settings, "batch_size", 7)
-    _, items = env
+    tmp, items = env
     _run("ingest", "-i", str(items))
-    _run("sync", "-i", str(items), "-b", "2")
+    new = tmp / "new.json"
+    new.write_text(json.dumps([{"id": "id-4", "title": "Paprika"}]), encoding="utf-8")
+    _run("sync", "-i", str(new), "-b", "2")
     assert seen == [7, 2]
 
 

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
+from collections import OrderedDict
 from typing import Optional
 
 from middleware.src.cre.core.config import Settings, get_settings
@@ -103,6 +105,25 @@ class HybridRetriever:
             max_length=self._cfg.embed_max_length,
             sparse_max_length=self._cfg.sparse_max_length,
         )
+        # Query text -> (dense, sparse indices, sparse values), LRU of
+        # QUERY_CACHE_SIZE entries: a repeated query skips both encoder passes.
+        self._query_vecs: OrderedDict[str, tuple[list[float], list[int], list[float]]] = OrderedDict()
+        self._query_lock = threading.Lock()
+
+    def _embed_query(self, text: str) -> tuple[list[float], list[int], list[float]]:
+        with self._query_lock:
+            hit = self._query_vecs.get(text)
+            if hit is not None:
+                self._query_vecs.move_to_end(text)
+                return hit
+        dense = self._embedder.embed_dense(text)
+        sp_idx, sp_val = self._embedder.embed_sparse(text)
+        vecs = (dense, sp_idx, sp_val)
+        with self._query_lock:
+            self._query_vecs[text] = vecs
+            while len(self._query_vecs) > self._cfg.query_cache_size:
+                self._query_vecs.popitem(last=False)
+        return vecs
 
     def retrieve(
         self,
@@ -127,8 +148,7 @@ class HybridRetriever:
             logger.debug("Empty semantic query — running filter-only scroll.")
             return self._filter_only(where_clause, params, k)
 
-        dense_vec = self._embedder.embed_dense(query_text)
-        sp_idx, sp_val = self._embedder.embed_sparse(query_text)
+        dense_vec, sp_idx, sp_val = self._embed_query(query_text)
 
         try:
             candidates = self._hybrid_query(dense_vec, sp_idx, sp_val, where_clause, params, k)

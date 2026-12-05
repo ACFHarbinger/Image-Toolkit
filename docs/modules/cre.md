@@ -38,7 +38,7 @@ The Qt app imports CRE in-process (`middleware.src.cre.*`). It does not shell ou
 - `entries`: listing dicts. `id` and `title` are required. It also reads `type`, `status`, `personal_rating` (else `rating`), `year`, `episodes`, `genres` / `tags` (comma-separated), `associated_entities` (entity UUIDs), `local_file`, `web_link`, and `review` (else `summary`) as the dense text. Entity recommendations pass entities with `title` copied from `name`, into the same index.
 - `all_entities`: `[{id, name}]`, used to turn `associated_entities` UUIDs into names for the sparse leg.
 - `inputs` (`_RecommendationDialog.get_inputs()`): `prompt`, `type`, `genres`, `tags`, `entities`. Genres, tags and entities are folded into the query text (`"<prompt>. Genres: …. Tags: …. Featuring: …"`). Only `type` becomes a SQL filter (`type = ?`), skipped for "All Types" / "All".
-- Run: embed entries whose `id` is not in the index yet, retrieve `2 × top_k` hybrid candidates, score them with a history profile (entries with status "Completed" or "Watching / Reading" rated at least `HISTORY_MIN_RATING`), cut to `top_k`. No Claude parsing, reranker or explainer.
+- Run: embed entries that are not in the index yet or whose embedded text changed (content hash, see [Embedding cache](#embedding-cache)), retrieve `2 × top_k` hybrid candidates, score them with a history profile (entries with status "Completed" or "Watching / Reading" rated at least `HISTORY_MIN_RATING`), cut to `top_k`. No Claude parsing, reranker or explainer.
 - Signals: `finished(object)` fires once with `list[tuple[str, float]]` (listing id, Recommendation Value), best first, or `None` after a failure. `error(str)` carries the reason (empty index, empty query, or an exception). `status(str)` and `progress(int, int)` report indexing and search.
 
 ### CreService
@@ -54,15 +54,15 @@ Known gap: the default adapter does not fit the real pipeline. It calls `Recomme
 ```bash
 recommend ingest --input items.json [--batch-size N] [--reset] [--json]
 recommend sync   --input items.json [--batch-size N] [--json]
-recommend export --output backup.json [--limit N] [--json]
+recommend export --output backup.json [--store PATH] [--limit N] [--json]
 recommend delete ITEM_ID [--yes] [--json]
 recommend info   [--json]
 recommend query  "TEXT" [--json | --format json] [-k N] [--rerank] [--no-explain] [--no-history]
 ```
 
-The CLI uses its own plaintext store at `SQLITE_PATH`, not the app's library.db. With `--json`, stdout carries exactly one JSON document and progress goes to stderr. Summaries: `ingest` `{"ingested", "skipped", "total"}`, `sync` `{"synced", "skipped", "total"}`, `export` `{"exported", "output"}`, `delete` `{"id", "deleted"}`, `info` `{"storage", "items", "settings", "anthropic_api_key_set"}` (the key itself is never printed). A failure prints `{"error": "…", "exit_code": n}`.
+The CLI uses its own plaintext store at `SQLITE_PATH`, not the app's library.db. With `--json`, stdout carries exactly one JSON document and progress goes to stderr. Summaries: `ingest` `{"ingested", "embedded", "unchanged", "skipped", "total"}`, `sync` `{"synced", "embedded", "unchanged", "skipped", "total"}` (`ingested`/`synced` = `embedded` + `unchanged`), `export` `{"exported", "output"}`, `delete` `{"id", "deleted"}`, `info` `{"storage", "items", "settings", "anthropic_api_key_set"}` (the key itself is never printed). A failure prints `{"error": "…", "exit_code": n}`.
 
-`query --json` prints an array, best first. It carries every table column, plus the item `id` (the listing UUID) and the full component breakdown; the components multiply to `recommendation_value`:
+`query --json` prints an array, best first. It carries every column of the results table, plus the item `id` (the listing UUID) and the full component breakdown; the components multiply to `recommendation_value`:
 
 ```json
 [{"rank": 1, "id": "…", "title": "…", "type": "anime", "year": 1998, "rating": 9.0,
@@ -79,8 +79,14 @@ Exit codes, the same for every command:
 |---|---|
 | 0 | success |
 | 1 | nothing found: `query` returned no results (`--json` prints `[]`), or `delete`'s id is not in the store |
-| 2 | bad input: usage error, unreadable input file, empty query, no valid items in the file |
+| 2 | bad input: usage error, unreadable or malformed input file (JSON errors give line and column), top level not an array, empty query, no valid items in the file |
 | 3 | store, model or pipeline failure (no traceback; `-v` logs it) |
+
+**Ingest input.** `ingest` and `sync` read a JSON array of `MediaItem` records (keys `id`, `title`, `type`, `status`, `rating`, `year`, `episodes`, `genres`, `tags`, `associated_entities`, `local_file`, `web_link`, `review`, `abstract`, `volumes`; other keys are kept as extras). An invalid record is skipped with one line per failing field (`rating: Input should be less than or equal to 10 (got 42)`); the rest are ingested.
+
+**Dedup key.** `id` is the dedup key: a stable, caller-supplied identifier. In the Qt app it is the listing UUID (`RecommendationWorker._entry_to_payload`). Re-ingesting an id replaces its whole row, metadata and (when the text changed) vectors; ids absent from the file stay. When one file repeats an id, the last record wins and a warning names both indexes.
+
+**Export.** `export` writes every row (paged by id; `--limit` caps it) in the ingest input format above (unset fields as `null`), so `recommend ingest --input backup.json` rebuilds the same items. Vectors are not exported; ingest re-embeds. `--store PATH` exports another plaintext store. The CLI cannot open the encrypted library (it needs the vault unlock); in-process callers pass an `EncryptedSQLiteStore` to `export_items(store)`. Rows stored before schema v1 have no `review`/`abstract`/`volumes`/extras to export until they are re-ingested.
 
 **Parsing without Claude.** With no `ANTHROPIC_API_KEY`, or when the API call or its JSON fails, `QueryParser` uses a rule-based parser. It turns type words (anime, show, movie/film, book/novel, manga, paper, game), watch-status phrases ("haven't seen", "plan to watch", "currently reading", "I've watched", "dropped", "on hold"), ratings ("rated above 8", "highly rated" = 8+), years (decades, before/after/since/from/in YYYY, ranges) and lengths ("under 26 episodes", "over 30 volumes", bare "short" = `LENGTH_ORIGIN`) into filters, and keeps the rest as the semantic query. A query with none of these passes through unchanged. Only real store columns and the eight operators reach the SQL; other filters are dropped with a warning.
 
@@ -119,19 +125,21 @@ Exit codes, the same for every command:
 | `rerank_max_chars` | `RERANK_MAX_CHARS` | 512 | item-text characters the reranker reads |
 | `claude_model` | `CLAUDE_MODEL` | `claude-sonnet-4-6` | parser and explainer model |
 | `llm_max_tokens` | `LLM_MAX_TOKENS` | 512 | Claude reply token limit |
-| `query_cache_size` | `QUERY_CACHE_SIZE` | 256 | parsed-query LRU entries |
+| `query_cache_size` | `QUERY_CACHE_SIZE` | 256 | parsed-query LRU entries; also the per-retriever query-embedding LRU |
 | `explain_snippet_chars` | `EXPLAIN_SNIPPET_CHARS` | 300 | review characters sent to the explainer |
 | `history_min_rating` | `HISTORY_MIN_RATING` | 7.0 | watched items rated at least this feed the history profile |
 | `history_boost_weight` | `HISTORY_BOOST_WEIGHT` | 0.15 | boost `1 + w × overlap` |
 | `history_limit` | `HISTORY_LIMIT` | 500 | most history items read for the profile |
 
-`middleware/scripts/cre_sweep.py` grid-searches `LAMBDA_RECENCY`, `FUSION_METHOD`, `RRF_K` and the leg weights against `middleware/test/cre/golden_queries.json` (needs an ingested store).
+`middleware/scripts/cre_sweep.py` grid-searches `LAMBDA_RECENCY`, `FUSION_METHOD`, `RRF_K` and the leg weights against `middleware/test/cre/golden_queries.json`; see [Offline Evaluation](#offline-evaluation).
 
 ## Caching and Storage
 
 **Query cache.** `QueryCache` (`core/cache.py`) is an in-process, thread-safe LRU of parsed queries: `QUERY_CACHE_SIZE` (256) entries, key = query lowercased with whitespace collapsed, no TTL, never written to disk. Each `QueryParser` owns one, so each `RecommendationPipeline` does, and every CLI run starts empty. Entries leave on LRU eviction, `QueryCache.clear()`, a new parser, or process exit. Rule-based fallback parses (no key, API error, bad JSON) are cached too, so a transient Claude failure sticks for that query until then. The Qt worker builds its `ParsedQuery` directly and never touches the cache.
 
-**Stores.** Vectors are JSON text columns (1024-float dense, sparse indices and values).
+**Query-embedding cache.** Each `HybridRetriever` keeps an LRU of `QUERY_CACHE_SIZE` query texts to their dense and sparse vectors, so a repeated query in a long-lived pipeline skips both encoder passes. Like the parse cache it is in-process only.
+
+**Stores.**
 
 | Caller | Store | Location |
 |---|---|---|
@@ -140,14 +148,55 @@ Exit codes, the same for every command:
 | `RecommendationWorker`, no library session | `SQLiteStore`, table `items` | `~/.image-toolkit/rec_engine.db`, plaintext, logged as a warning. Both Recommend buttons require login, so this is an edge case. |
 | Build Search Index / Search by Meaning | unified `embeddings`, model `bge-m3` | `~/.image-toolkit/library.db` |
 
-**Embedding staleness.** Nothing detects changed content; there is no content hash.
+### Table layout
 
-- CLI `ingest` and `sync` re-embed every item in the input file (`INSERT OR REPLACE`). `ingest --reset` drops the table first; `delete` removes one id.
-- `RecommendationWorker` embeds only ids missing from the index. Editing a listing does not refresh its vector or metadata, and deleted listings stay in the index, where they take candidate slots but are never shown. The app has no reindex action.
+Both stores use the same columns (`store.py`). List columns and vectors are JSON text, not binary blobs.
+
+| Column | Type | Content |
+|---|---|---|
+| `id` | TEXT PRIMARY KEY | `MediaItem.id`, the dedup key |
+| `title` | TEXT NOT NULL | |
+| `type`, `watch_status`, `local_file_location`, `web_link` | TEXT | `""` when unset (so `NOT IN` filters keep the row) |
+| `rating` | REAL | 0-10 or NULL |
+| `year_released`, `num_episodes_or_pages` | INTEGER | or NULL |
+| `genres`, `tags`, `associated_entities` | TEXT | JSON array of strings |
+| `dense_vector` | TEXT NOT NULL | JSON array of 1024 floats (BGE-M3 dense, L2-normalised) |
+| `sparse_indices` | TEXT NOT NULL | JSON array of int token ids (BGE-M3 lexical weights) |
+| `sparse_values` | TEXT NOT NULL | JSON array of floats, parallel to `sparse_indices` |
+| `review_notes`, `abstract` | TEXT | v1; the dense-text sources |
+| `volumes` | INTEGER | v1 |
+| `extra` | TEXT | v1; JSON object of the item's extra keys, or NULL |
+| `content_hash` | TEXT | v1; embedding-cache key, NULL for rows written before v1 |
+
+### Schema version and migrations
+
+`_MIGRATIONS` in `store.py` is an ordered list of steps; step *i* moves version *i* to *i + 1*. Steps are additive only (`ALTER TABLE … ADD COLUMN`, the W0-20 rule). New tables are created at v0 and migrated like old ones. Migrations run in `create_collection()` and on the first read of an existing table, so `query`, `info` and `export` work on an old file. A column that already exists is skipped, so a half-applied step re-runs cleanly; a table stamped newer than the build is left alone with a warning.
+
+- `SQLiteStore` keeps the version in `PRAGMA user_version` (`items` is the only table in that file). A table dropped by `ingest --reset` is rebuilt from v0.
+- `EncryptedSQLiteStore` cannot use `user_version`, which belongs to the unified library schema, so it keeps one row per table in `cre_schema_version(table_name, version)` inside library.db.
+
+To change the schema, append a step to `_MIGRATIONS` and add the column to the column tuples and `_item_values`.
+
+### Embedding cache
+
+`content_hash` is the SHA-256 of the embed model name, `MediaItem.dense_text` (review, else abstract, else a synthesised fallback) and `MediaItem.sparse_text` (title, genres, tags, entities). It covers what the vectors are computed from and nothing else.
+
+- `ingest` and `sync` embed only items whose hash is missing or differs from the stored one. The rest keep their vectors and get their metadata (rating, status, year, …) rewritten in place. `ingest --reset` drops the table, so everything is re-embedded.
+- `RecommendationWorker` embeds listings that are new or whose hash changed. It does not refresh metadata of unchanged listings, and deleted listings stay in the index, where they take candidate slots but are never shown. The app has no reindex action.
+- Changing `EMBED_MODEL` changes every hash, so the next ingest, sync or worker run re-embeds everything. `EMBED_MAX_LENGTH` and `SPARSE_MAX_LENGTH` are not part of the hash; re-ingest with `--reset` after changing them.
+- Rows written before v1 have a NULL hash and are re-embedded once.
 - Build Search Index embeds listings that have no `bge-m3` row (`list_unembedded`).
-- Changing `EMBED_MODEL` does not invalidate stored vectors. Re-ingest with `--reset`.
 
-**Model weights.** BGE-M3 (~2 GB) and the reranker download on first use through `huggingface_hub` into its cache (`~/.cache/huggingface/hub`; `HF_HOME` or `HF_HUB_CACHE` move it). Each model is loaded once per process.
+### Model footprint and offline / online split
+
+BGE-M3 (`BAAI/bge-m3`, 568M parameters, ~2.3 GB download) and the reranker (`BAAI/bge-reranker-v2-m3`, same size) download on first use through `huggingface_hub` into its cache (`~/.cache/huggingface/hub`; `HF_HOME` or `HF_HUB_CACHE` move it). Each model is loaded once per process. It loads in fp16 only when CUDA is available, otherwise fp32 (fp16 on CPU is slower or unsupported).
+
+The weights alone take about 1.1 GB of VRAM in fp16 or 2.3 GB of RAM in fp32, per model. Activations come on top and grow with `BATCH_SIZE` × `EMBED_MAX_LENGTH`; measured peak numbers are not recorded yet (they need the weights and a GPU run). On OOM lower `--batch-size` (CLI) first; the Qt worker uses 16.
+
+| Phase | When | Cost |
+|---|---|---|
+| Offline: `ingest`, `sync`, worker indexing | items new or changed | one dense and one sparse encode per item, in `BATCH_SIZE` chunks; then a SQLite upsert |
+| Online: each query | every recommendation | one dense and one sparse encode of the query text (skipped on a query-embedding cache hit), then a full Python scan of the filtered rows (see [Candidate Cap](#candidate-cap)); `--rerank` adds one cross-encoder pass per candidate |
 
 ## Candidate Cap
 
@@ -174,6 +223,19 @@ About 70 % of that is loading and decoding vectors, and the cap makes no measura
 
 Trade-off: the scorer's rating, recency, length and history multipliers can only reorder the `top_k × POOL_MULTIPLIER` pool that fusion picked, so an item RRF ranks just below the pool cannot be rescued. With `--rerank` the `RERANK_FETCH_MULTIPLIER × top_k` pool gives the cross-encoder more recall to work with, at one cross-encoder pass per candidate; `CANDIDATE_CAP` bounds that cost for large `top_k`, at the price of recall beyond it.
 
+## Offline Evaluation
+
+`middleware/scripts/cre_evaluate.py` scores the golden set (`middleware/test/cre/golden_queries.json`: query, pre-parsed `semantic_query` and `parsed_filters`, `expected_top_ids`, `expected_absent_ids`) with NDCG@K, P@5 and absent-id penalties. It runs retrieval, the optional reranker and the scorer with the pipeline's sizing, without the history boost or the explainer, and needs no Claude key.
+
+```bash
+python middleware/scripts/cre_evaluate.py --data data/cre/sample.json --data data/cre/sample_books.json \
+    [--rerank] [--k 10] [--baseline FILE] [--fail-under X] [--write-baseline FILE] [--csv out.csv]
+```
+
+`--data` embeds the files into an in-memory store; without it the script reads the store at `SQLITE_PATH`. It exits 1 when mean NDCG@K is below `--fail-under`, or below the baseline's value for the mode (`rerank` / `no_rerank`) by more than `--tolerance` (0.005); 2 on bad input (unreadable or invalid `--golden`, `--baseline` or `--data`, or a missing or empty store), so a gate never mistakes bad input for a regression. `cre_sweep.py` uses the same exit 2. A baseline file is `{"k": 10, "mean_ndcg": {"no_rerank": …, "rerank": …}, "embed_model": …, "data": […]}`; `--write-baseline` records the current mode. Before a reranker or retrieval change, run both modes against the baseline.
+
+No baseline is committed yet: it has to come from a run with the real BGE-M3 and reranker weights. `middleware/test/cre/test_evaluate.py` unit-tests the metrics and gates, checks that every golden query's filters admit its expected ids, and smoke-runs both scripts with a mock embedder so they cannot rot. `cre_sweep.py` takes the same `--data` option.
+
 ## Contract & Routing
 
 - **Contract Manifest:** `contracts/CONTRACTS.sha256` (`a4f0fd0f3b4e540630dddc3eaec3ec0e11e1e32419cff02dda892fb79373d8d4`).
@@ -192,6 +254,7 @@ Trade-off: the scorer's rating, recency, length and history multipliers can only
 source .venv/bin/activate
 pytest middleware/test/services/test_cre_service.py -v
 pytest middleware/test/cre -q --cov=middleware/src/cre --cov-fail-under=84
+pytest middleware/test/database/test_recommendation_encrypted_store.py -q
 PYTHONPATH=. mypy middleware/src/cre/core middleware/src/cre/search/scorer.py --ignore-missing-imports
 QT_QPA_PLATFORM=offscreen pytest gui/test/database/test_recommendation_worker.py -q
 lint-imports

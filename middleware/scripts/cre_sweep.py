@@ -9,10 +9,13 @@ scored as mean NDCG@K on the golden query set, best marked.
 Usage:
     python middleware/scripts/cre_sweep.py [--k 10] [--csv out.csv]
         [--lambda 0.02,0.05,0.1] [--fusion rrf,dbsf] [--rrf-k 60]
-        [--weights 1:1,1:0.5,0.5:1]
+        [--weights 1:1,1:0.5,0.5:1] [--data FILE ...]
 
-Requires a populated store at SQLITE_PATH:
-    recommend ingest --input data/sample.json
+Reads the store at SQLITE_PATH (run ``recommend ingest`` first), or embeds
+the --data files into an in-memory store:
+    python middleware/scripts/cre_sweep.py --data data/cre/sample.json --data data/cre/sample_books.json
+
+Bad input (unreadable or invalid --golden/--data, missing or empty store) exits 2.
 """
 
 from __future__ import annotations
@@ -20,16 +23,18 @@ from __future__ import annotations
 import csv
 import itertools
 import json
-import math
 import sys
 from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import click
-from rich.console import Console
-from rich.table import Table
+import click  # noqa: E402
+import cre_evaluate as ev  # noqa: E402
+from rich.console import Console  # noqa: E402
+from rich.markup import escape  # noqa: E402
+from rich.table import Table  # noqa: E402
 
 console = Console()
 
@@ -48,35 +53,6 @@ def _weights(ctx, param, value: str) -> list[tuple[float, float]]:
     return pairs
 
 
-# ------------------------------------------------------------------
-# Metric helpers (shared with evaluate.py)
-# ------------------------------------------------------------------
-
-
-def _relevance(item_id: str, expected_top: list[str], expected_absent: list[str]) -> int:
-    if item_id in expected_absent:
-        return -1
-    if item_id in expected_top:
-        return 2
-    return 0
-
-
-def ndcg_at_k(result_ids: list[str], golden: dict, k: int) -> float:
-    top = golden["expected_top_ids"]
-    absent = golden["expected_absent_ids"]
-    rels = [max(0, _relevance(rid, top, absent)) for rid in result_ids[:k]]
-    ideal = sorted(
-        [max(0, _relevance(rid, top, absent)) for rid in top + result_ids[:k]],
-        reverse=True,
-    )[:k]
-
-    def dcg(r: list[int]) -> float:
-        return sum(v / math.log2(i + 2) for i, v in enumerate(r))
-
-    idcg = dcg(ideal)
-    return dcg(rels) / idcg if idcg > 0 else 0.0
-
-
 def _evaluate_config(
     overrides: dict,
     golden_queries: list[dict],
@@ -86,31 +62,10 @@ def _evaluate_config(
 ) -> float:
     """Run all golden queries with *overrides* applied; return mean NDCG@K."""
     from middleware.src.cre.core.config import get_settings
-    from middleware.src.cre.core.schema import FilterClause, ParsedQuery
-    from middleware.src.cre.search.query_parser import _build_sql_filter
-    from middleware.src.cre.search.retriever import HybridRetriever
-    from middleware.src.cre.search.scorer import Scorer
 
     cfg = get_settings().model_copy(update=overrides)
-    retriever = HybridRetriever(store, embedder, cfg)
-    scorer = Scorer(cfg)
-
-    ndcg_scores = []
-    for gq in golden_queries:
-        filter_clauses = [FilterClause(**f) for f in gq.get("parsed_filters", [])]
-        parsed = ParsedQuery(
-            semantic_query=gq.get("semantic_query", gq["query"]),
-            filters=filter_clauses,
-        )
-        candidates = retriever.retrieve(
-            parsed,
-            top_k=min(k * cfg.rerank_fetch_multiplier, cfg.candidate_cap),
-            sql_filter=_build_sql_filter(filter_clauses),
-        )
-        ranked = scorer.score(candidates, parsed)[:k]
-        ndcg_scores.append(ndcg_at_k([r.item.id for r in ranked], gq, k))
-
-    return sum(ndcg_scores) / len(ndcg_scores) if ndcg_scores else 0.0
+    rows = ev.evaluate_queries(golden_queries, store, embedder, cfg, k)
+    return ev.mean([r["ndcg"] for r in rows])
 
 
 # ------------------------------------------------------------------
@@ -119,12 +74,21 @@ def _evaluate_config(
 
 
 @click.command()
-@click.option("--k", default=10, show_default=True)
+@click.option("--k", default=10, show_default=True, type=click.IntRange(min=1), help="Cut-off for NDCG.")
 @click.option(
     "--golden",
     "golden_path",
-    default=str(Path(__file__).resolve().parents[1] / "test" / "cre" / "golden_queries.json"),
+    default=str(ev.DEFAULT_GOLDEN),
     show_default=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Golden queries JSON.",
+)
+@click.option(
+    "--data",
+    "data_paths",
+    multiple=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Embed this ingest-format file into an in-memory store (repeatable). Default: the SQLITE_PATH store.",
 )
 @click.option("--csv", "csv_path", default=None, help="Write results to this CSV.")
 @click.option("--lambda", "lambdas", default="0.02,0.05,0.1", callback=_csv(float), help="LAMBDA_RECENCY values.")
@@ -139,6 +103,7 @@ def _evaluate_config(
 def sweep(
     k: int,
     golden_path: str,
+    data_paths: tuple[str, ...],
     csv_path: Optional[str],
     lambdas: list[float],
     fusions: list[str],
@@ -151,12 +116,15 @@ def sweep(
     """
     from middleware.src.cre.core.config import get_settings
     from middleware.src.cre.data.embedder import Embedder
-    from middleware.src.cre.data.store import SQLiteStore
 
-    golden_queries = json.loads(Path(golden_path).read_text())
+    try:
+        golden_queries = json.loads(Path(golden_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        console.print(f"[red]Error:[/red] {escape(str(e))}")
+        sys.exit(2)
     cfg = get_settings()
-    embedder = Embedder(cfg.embed_model, cfg.embed_max_length, cfg.sparse_max_length)
-    store = SQLiteStore(cfg)
+    embedder = ev.MemoEmbedder(Embedder(cfg.embed_model, cfg.embed_max_length, cfg.sparse_max_length))
+    store = ev.open_store([Path(p) for p in data_paths], embedder, cfg)
 
     combinations = []
     for lam, fusion, (dw, sw) in itertools.product(lambdas, fusions, weights):

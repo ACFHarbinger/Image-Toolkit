@@ -235,3 +235,32 @@ class TestFusionSettings:
         assert Settings(fusion_method="DBSF").fusion_method == "dbsf"
         with pytest.raises(ValidationError):
             Settings(fusion_method="max")
+
+
+class TestQueryEmbeddingCache:
+    def test_repeated_query_is_encoded_once(self, cfg, sample_items):
+        from middleware.src.cre.data.store import SQLiteStore
+        from middleware.src.cre.search.retriever import HybridRetriever
+        from middleware.test.cre.conftest import MockEmbedder
+
+        calls: list[str] = []
+
+        class _Counting(MockEmbedder):
+            def embed_dense(self, text):
+                calls.append(text)
+                return super().embed_dense(text)
+
+        emb = _Counting()
+        store = SQLiteStore(cfg)
+        store.create_collection()
+        store.upsert(emb.embed_batch(sample_items))
+        retriever = HybridRetriever(store, emb, cfg.model_copy(update={"query_cache_size": 2}))
+
+        first = retriever.retrieve(ParsedQuery(semantic_query="cyberpunk"), top_k=3)
+        again = retriever.retrieve(ParsedQuery(semantic_query="cyberpunk"), top_k=3)
+        assert calls == ["cyberpunk"]
+        assert [c.item.id for c in again] == [c.item.id for c in first]
+
+        for q in ("a", "b", "cyberpunk"):  # "cyberpunk" was evicted by a, b
+            retriever.retrieve(ParsedQuery(semantic_query=q), top_k=1)
+        assert calls == ["cyberpunk", "a", "b", "cyberpunk"]
