@@ -15,9 +15,9 @@
 | `gui/src/legacy/asp_gui/helpers/_progress_pipeline.py` | 789 | 39 | 43 | 871 |
 | `middleware/src/core/gpu_lease_arbiter.py` | 783 | 20 | 64 | 867 |
 | `gui/src/legacy/csg_gui/tabs/reference_coloring_tab.py` | 677 | 0 | 146 | 823 |
+| `middleware/src/sidecar/server.py` | 599 | 1 | 16 | 616 |
 | `middleware/src/services/media/gif_upscale/classical/_resize.py` | 597 | 16 | 26 | 639 |
 | `middleware/src/csg/project/model.py` | 593 | 0 | 59 | 652 |
-| `middleware/src/sidecar/server.py` | 592 | 1 | 16 | 609 |
 | `middleware/src/csg/integrations/krita/pykrita/cel_shaded_generator/exercise.py` | 587 | 0 | 10 | 597 |
 | `middleware/src/services/media/gif_upscale/gpu_batch.py` | 585 | 21 | 46 | 652 |
 | `middleware/src/services/media/gif_upscale/encode.py` | 534 | 9 | 35 | 578 |
@@ -56,4 +56,4 @@
 | `middleware/src/csg/learning/curriculum.py` | 422 | 0 | 10 | 432 |
 | `gui/src/tabs/core/image_extractor_subtab.py` | 418 | 27 | 20 | 465 |
 | `middleware/src/stitching/rendering/compositing/_plate_compositor.py` | 417 | 43 | 54 | 514 |
-| **TOTALS** | **186136** | **9500** | **20455** | **216091** |
+| **TOTALS** | **186214** | **9500** | **20460** | **216174** |
