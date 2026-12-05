@@ -73,6 +73,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Sampler resize, for GIFs and stills, goes through one backend registry. `.gif` inputs keep a shared palette and ordered dither, and `gif_upscale.weights_policy` (`on_demand`, `prefetch_all`, `offline`) controls weight downloads. Licenses are recorded and do not block a backend. Classical backends cover deringed Lanczos, Catmull-Rom, bicubic-sharper, EWA/Jinc, FSR1, edge-directed interpolation, guided detail, Scale2x/3x, EPX, xBRZ, hqx, integer nearest, area, linear-light, SSIM downscale, and Anime4K. Real-ESRGAN anime-6B is registered through the existing wrapper. The Python Sampler lists the same algorithms.
 - Sampler upscales and downscales a GIF by resizing every frame when the selected file ends in `.gif`, keeping each frame's duration and the loop count. Any other extension stays on the still-image resize path.
 
+### Changed
+
+- The Extractor's Snapshot button works as soon as a video is loaded. It opens the frame picker at the current playback position instead of requiring a range Start first.
+
 ### Fixed
 
 - GIF Sampler: short clips now use the gif_upscale.palette_mode setting (libimagequant was ignored before)
@@ -99,6 +103,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Series and Entity recommendations in the Qt app failed with ModuleNotFoundError on every run; RecommendationWorker now imports the in-tree CRE (middleware.src.cre) instead of the removed submodules/CRE path.
 - RecommendationWorker re-embedded every listing past the first 500 on each run; the existing-id check now reads the whole index.
 - RecommendationWorker emitted finished twice (results, then None); it now fires once.
+- The thumbnail image picker (Browse... in Display and Media, Image Stitching, and elsewhere) keeps the clicked image under the cursor. The first selection's long filename widened the dialog and reflowed the grid, and thumbnails arriving could also shift it. The status line now shortens long names, with the full text in its tooltip.
+- The Extractor's drag-scrub preview always shows frames from the open video. A storyboard build cancelled by switching videos could still deliver its frames, so one episode previewed another's.
+- Clicking blank space in the Merge gallery no longer deselects every image picked for the merge. Other galleries still clear on a blank click.
+- Parallel queue extraction of frame ranges from the same video names every frame with its own timestamp. Workers shared temporary file names in the output folder, so one could rename another's frames or leave a range empty. Each extraction now writes to its own temporary folder.
+- The Merge tab's OpenCV stitcher defaults to SCANS mode, which fits pans and scrolls of flat frames. Saved configs keep the mode they were saved with.
+- The OpenCV stitcher estimates the panorama canvas before compositing and stops with a clear error when it won't fit in free memory, instead of failing on a huge allocation. Panorama mode on flat pans asked for 198 GB; the error points to SCANS mode.
 - Ctrl+D in the Merge gallery deselects all images, clearing their highlights and removing them from the canvas and queue. Ctrl+A also goes through the gallery selection.
 - The Extractor's Smart Extract (FFmpeg) method dropdown can always be opened. Before, it stayed disabled until the checkbox was ticked. Picking a method now turns Smart Extract on.
 - Optional fields, including Convert's Output Directory and Filename and Similarity's Target extensions, use the same translucent glass as other inputs when a background image is selected.

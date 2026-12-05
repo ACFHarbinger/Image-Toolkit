@@ -402,10 +402,8 @@ class ExtractorExtractionHistoryController(TabBoundController):
         self.start_time_ms = 0
         self.end_time_ms = 0
 
-        # --- MODIFIED: Reset Snapshot button ---
-        self.btn_snapshot.setEnabled(False)
+        self.btn_snapshot.setEnabled(self.video_path is not None)
         self.btn_snapshot.setText("📸 Snapshot Frame")
-        # ---------------------------------------
 
         self.btn_set_start.setText("Set Start [00:00:000]")
         self.btn_set_end.setText("Set End [00:00:000]")

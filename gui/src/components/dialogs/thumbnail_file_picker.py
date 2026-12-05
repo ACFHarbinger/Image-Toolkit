@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QSplitter,
     QVBoxLayout,
@@ -70,6 +71,39 @@ class _ThumbTask(QRunnable):
                 Qt.TransformationMode.SmoothTransformation,
             )
         self._hub.loaded.emit(self._path, self._gen, img)
+
+
+class _ElidedLabel(QLabel):
+    """Status label that elides instead of widening the dialog: a long
+    selected filename used to raise the dialog's minimum width, so the
+    first click resized it and reflowed the grid under the cursor."""
+
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._full = ""
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802 -- Qt override
+        self._full = text
+        self.setToolTip(text)
+        self._elide()
+
+    def full_text(self) -> str:
+        return self._full
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 -- Qt override
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        width = self.width()
+        shown = (
+            self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideMiddle, width)
+            if width > 0
+            else self._full
+        )
+        super().setText(shown)
 
 
 class ThumbnailFilePicker(QDialog):
@@ -174,7 +208,7 @@ class ThumbnailFilePicker(QDialog):
 
         # Bottom bar
         bottom = QHBoxLayout()
-        self._status_label = QLabel("No files selected")
+        self._status_label = _ElidedLabel("No files selected")
 
         size_lbl = QLabel("Thumbnail size:")
         self._size_slider = QSlider(Qt.Orientation.Horizontal)
@@ -189,8 +223,7 @@ class ThumbnailFilePicker(QDialog):
         btn_cancel = QPushButton("Cancel")
         btn_cancel.clicked.connect(self.reject)
 
-        bottom.addWidget(self._status_label)
-        bottom.addStretch()
+        bottom.addWidget(self._status_label, 1)
         bottom.addWidget(size_lbl)
         bottom.addWidget(self._size_slider)
         bottom.addWidget(btn_open)
@@ -306,6 +339,13 @@ class ThumbnailFilePicker(QDialog):
         self._current_dir = path
         self._addr_bar.setText(path)
 
+        # Blank placeholder at thumbnail size: icon-less items are shorter, so
+        # the grid used to grow (and gain a scrollbar, dropping a column) as
+        # thumbnails arrived, moving a just-clicked image from under the cursor.
+        placeholder = QPixmap(self._thumb_size, self._thumb_size)
+        placeholder.fill(Qt.GlobalColor.transparent)
+        placeholder_icon = QIcon(placeholder)
+
         try:
             entries = sorted(
                 os.scandir(path),
@@ -321,7 +361,7 @@ class ThumbnailFilePicker(QDialog):
                 item.setData(Qt.ItemDataRole.UserRole + 1, "dir")
                 self._grid.addItem(item)
             elif os.path.splitext(entry.name)[1].lower() in self._exts:
-                item = QListWidgetItem(entry.name)
+                item = QListWidgetItem(placeholder_icon, entry.name)
                 item.setData(Qt.ItemDataRole.UserRole, entry.path)
                 item.setData(Qt.ItemDataRole.UserRole + 1, "file")
                 self._grid.addItem(item)

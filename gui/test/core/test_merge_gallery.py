@@ -97,3 +97,29 @@ def test_ctrl_d_clears_gallery_selection(q_app, tmp_path):
     tab.select_all_items()
     assert len(tab.selected_files) == 6
     tab.close()
+
+
+def test_opencv_mode_defaults_to_scans(q_app):
+    tab = MergeTab()
+    assert tab.opencv_stitcher_mode_combo.currentData() == 1
+    tab.opencv_stitcher_mode_combo.setCurrentIndex(0)
+    tab.set_config({"engine": "opencv", "engine_kwargs": {}})
+    assert tab.opencv_stitcher_mode_combo.currentData() == 1
+    tab.close()
+
+
+def test_blank_click_keeps_the_merge_selection(q_app, tmp_path):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    tab = _make_tab(q_app, tmp_path, n=4)
+    tab.resize(1400, 1200)
+    tab.show()
+    for p in tab.gallery_image_paths[:3]:
+        tab.toggle_selection(p)
+    vp = tab.gallery.view.viewport()
+    blank = QPoint(vp.width() - 5, vp.height() - 5)
+    assert not tab.gallery.view.indexAt(blank).isValid()
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, blank)
+    assert len(tab.selected_files) == 3
+    tab.close()

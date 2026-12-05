@@ -21,6 +21,61 @@ from PIL import Image
 
 from middleware.src.constants import ROOT_DIR
 
+# Peak compositing RSS per canvas pixel (warped images, seam masks, multiband
+# pyramids): 32-36 B measured on 5 and 22 MP panoramas (2026-11-08).
+_OPENCV_BYTES_PER_CANVAS_PX = 40
+
+
+def _opencv_canvas_size(stitcher, images, mode: int) -> Tuple[int, int] | None:
+    """Canvas (w, h) composePanorama() will allocate, from the estimated
+    cameras, mirroring its warper (spherical / affine) and compose scale.
+    None when the cameras can't be read."""
+    try:
+        cams, comp = stitcher.cameras(), list(stitcher.component())
+        aspect = 1.0 / stitcher.workScale()
+        focals = sorted(c.focal for c in cams)
+        warper = cv2.PyRotationWarper(
+            "spherical" if mode == 0 else "affine",
+            float(focals[len(focals) // 2] * aspect),
+        )
+        x0 = y0 = float("inf")
+        x1 = y1 = float("-inf")
+        for cam, idx in zip(cams, comp, strict=True):
+            K = cam.K().astype(np.float32)
+            K[:2] *= aspect  # focal, ppx, ppy to compose scale
+            h, w = images[idx].shape[:2]
+            x, y, rw, rh = warper.warpRoi((w, h), K, cam.R.astype(np.float32))
+            x0, y0 = min(x0, x), min(y0, y)
+            x1, y1 = max(x1, x + rw), max(y1, y + rh)
+        return int(x1 - x0), int(y1 - y0)
+    except Exception:  # best effort: no estimate means no guard, not no stitch
+        return None
+
+
+def _check_opencv_canvas(size: Tuple[int, int] | None, mode: int) -> None:
+    """Refuse a canvas that can't fit in free RAM before OpenCV tries to
+    allocate it (a degenerate PANORAMA fit on flat pans asked for 198 GB)."""
+    if size is None:
+        return
+    import psutil
+
+    w, h = size
+    need = w * h * _OPENCV_BYTES_PER_CANVAS_PX
+    free = psutil.virtual_memory().available
+    if need <= free:
+        return
+    hint = (
+        " Panorama mode assumes a rotating camera; for pans or scrolls of flat"
+        " frames use SCANS mode."
+        if mode == 0
+        else " The frames probably do not overlap consistently."
+    )
+    raise RuntimeError(
+        f"OpenCV stitching failed: the estimated canvas is {w}x{h}"
+        f" ({w * h / 1e6:.0f} MP, ~{need / 2**30:.0f} GB), more than the"
+        f" {free / 2**30:.0f} GB of free memory.{hint}"
+    )
+
 
 class _EngineMixin:
     """Panorama-stitching engine implementations for ``ImageMerger``."""
@@ -66,7 +121,15 @@ class _EngineMixin:
 
         stitcher.setRegistrationResol(registration_resol)
 
-        status, pano = stitcher.stitch(cv_images)
+        # estimateTransform + composePanorama == stitch(), with a canvas-size
+        # check in between so a degenerate fit fails fast instead of OOMing.
+        status = stitcher.estimateTransform(cv_images)
+        pano = None
+        if status == cv2.Stitcher_OK:
+            _check_opencv_canvas(
+                _opencv_canvas_size(stitcher, cv_images, stitcher_mode), stitcher_mode
+            )
+            status, pano = stitcher.composePanorama()
 
         # Force cleanup of any internal highgui/Qt resources before we return
         with contextlib.suppress(cv2.error):
