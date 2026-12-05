@@ -1,59 +1,36 @@
-# Roadmap 04: Middleware & Dual UI Integration
+# Roadmap 04: Middleware and Qt Host Integration
 
-> **Status:** Foundation ✅ · Host ownership / pipeline IPC 🔄 (2026-08-12)  
-> **GitHub:** [HIE #8](https://github.com/ACFHarbinger/Hybrid-Image-Editor/issues/8) · parent [Image-Toolkit #363](https://github.com/ACFHarbinger/Image-Toolkit/issues/363) (Track 04 foundation closed; follow-ups on #8)
+> **Status:** Qt host complete. Tauri command wiring is frozen with the rest of `frontend/` (2026-11-02). Tracking: Image-Toolkit #1052.
 
 ## Executive Summary
 
-This roadmap specifies the middleware bridge (`middleware/`) connecting the C++ logic core (`logic/`) to Python models, policies, optimization jobs, and pipelines, as well as the dual frontends (`gui/` and `frontend/`). Image-Toolkit embeds HIE UIs by **re-exporting** submodule packages; editor features land here first.
+`middleware/src/hie/` connects the C++ solvers to models, policies, jobs, and pipelines. The desktop host is PySide6: `HieTab` in `gui/src/legacy/hie_gui/hie_tab.py`, embedded as `editor.hybrid` and runnable standalone. The shared IPC envelope is `middleware/src/hie/ipc.py`. New Tauri features are not in scope.
 
----
+## Layout
 
-## Technical Specifications
+- **Models, policies, jobs, pipeline:** `middleware/src/hie/{models,policies,jobs,pipeline}/`. `PipelineSession` owns proposals and restoration.
+- **IPC:** `middleware/src/hie/ipc.py` and `ipc_service.py`. Methods: `open_media`, `export_document`, `notify`, `list_capabilities`, `preview_policy`, `accept_proposal`, `submit_restoration`. There is no IPC `reject` method. The Qt host rejects a proposal through `PipelineSession.reject`.
+- **Binding:** `middleware/src/hie/logic_bridge/solvers.py` calls `backend.hie`.
+- **Embedded tab:** `gui.src.tabs.HieEditorTab`, an alias of `HieTab`, registered as `editor.hybrid`.
+- **Standalone:** `python -m gui.src.legacy.hie_gui.main` (optional `--image PATH`).
+- **Frozen React embed:** `frontend/src/tabs/editor/HieEditorTab.tsx`. Not extended.
 
-### 1. Middleware Boundaries (`middleware/`)
+## Delivery
 
-- **Models:** Versioned neural-network/model adapters under `middleware/models/` (flat `middleware/src/*` layout).
-- **Policies:** Inspectable RL policies under `middleware/policies/`.
-- **Jobs:** Cancellable exact and heuristic optimization work under `middleware/jobs/`.
-- **Pipeline:** End-to-end orchestration under `middleware/pipeline/` (`ProposalPipeline`, `PipelineSession`, `RestorationPipeline`).
-- **IPC:** Versioned envelopes in `ipc.py` / `ipc_service.py` shared by PySide6 and Tauri hosts.
-- **Binding:** Integration with Image-Toolkit's central `base` pybind11 module, following ASP conventions.
+| Phase | Milestone | Status | Delivered |
+|---|---|:---:|---|
+| **4.1** | `backend.hie` bridge | Done | `middleware/src/hie/logic_bridge/` |
+| **4.2** | Models, policies, jobs, pipeline | Done | `middleware/src/hie/{models,policies,jobs,pipeline}/` and `PipelineSession` |
+| **4.3** | Embedded PySide6 tab | Done | `HieTab` / `HieEditorTab`; open image; toolbar, status, sidebar |
+| **4.4** | Standalone runner | Done | `python -m gui.src.legacy.hie_gui.main` |
+| **4.5** | Tauri / React shell | Frozen | Embed remains under `frontend/src/tabs/editor/`. No new Tauri work. |
+| **4.6** | Host pipeline IPC | Done on Qt; Tauri frozen | Python service and `PipelineSession` wiring are in. Tauri Rust commands for the newer methods are not being added. |
+| **4.7** | UI ownership | Done | Editor UI lives in this repo under `gui/src/legacy/hie_gui/`, not a submodule. |
+| **4.8** | Flat source layout | Done | Current paths are `middleware/src/hie/` and `gui/src/legacy/hie_gui/`. `HieEditorTab` is an alias of `HieTab`. |
+| **4.9** | Accessibility and job progress | Done on Qt | Shortcuts, accessible names, and tab order in `HieTab`. Restoration progress is polled off a `QTimer` into a progress bar; Esc cancels. |
 
-### 2. PySide6 Desktop GUI (`gui/`) — Primary Phase 1 Target
+## Qt host behavior (#1052)
 
-- **Source of truth:** HIE `gui/` (`HieTab`, `HieEditorTab`, `HieViewport`).
-- **Integration Mode:** Image-Toolkit `gui/src/tabs/editor/` **re-exports** `HieEditorTab`; standalone via `hie-gui` / `python -m hie_gui.main` (or flat `main` after package flatten).
-- **Session:** Desktop tab owns a `PipelineSession` (proposals + restoration capability list + queue action).
-- **Canvas Viewport:** `QGraphicsView` viewport with pan/zoom and image load.
-- **Threading:** Long-running jobs use middleware `JobHandle` cancellation; UI must not block the Qt event loop.
+The same restoration operation is queued from the embedded tab and from the standalone window. The job runs on a `JobHandle` worker. The tab polls progress, shows it on the progress bar, and stays on the Qt event loop. Cancel and Esc stop the job. Failures stay on the status line. A masked inpaint asks for a mask and for edit permission before it starts. Closing the preview, or opening another document, drops the preview without writing it back unless the user accepts a proposal.
 
-### 3. Tauri / React Web UI (`frontend/`)
-
-- **Source of truth:** HIE `frontend/` standalone shell + `frontend/src/embed/react/HieEditorTab.tsx` for Image-Toolkit.
-- **Integration Mode:** Image-Toolkit depends on `hie-frontend` (`file:../submodules/HIE/frontend`) and re-exports the React tab.
-- **Host seam:** `HieHost` (`openMedia`, `exportDocument`, `notify`, optional capability/proposal methods).
-
----
-
-## Delivery Phases & Deliverables
-
-| Phase | Milestone | Priority | Status | Output Deliverables |
-|---|---|:---:|:---:|---|
-| **Phase 4.1** | Central `base` pybind11 HIE Logic Bridge | High | ✅ | `middleware/logic_bridge/` and Image-Toolkit `base` integration |
-| **Phase 4.2** | Models, Policies, Jobs, and Pipeline Service Contract | High | ✅ | `middleware/{models,policies,jobs,pipeline}/` + `PipelineSession` |
-| **Phase 4.3** | PySide6 HIE Tab Component | High | ✅ | Embeddable `HieTab` / `HieEditorTab`; Open Image; toolbar/status/sidebar; parent re-export |
-| **Phase 4.4** | PySide6 Standalone Runner | High | ✅ | `hie-gui` / standalone `main` entry; optional `--image PATH` |
-| **Phase 4.5** | Tauri / React Frontend Integration | Med | ✅ shell · ✅ embed package | Standalone Vite/Tauri shell; React embed under `frontend/src/embed/react/`; Image-Toolkit re-export via `hie-frontend` |
-| **Phase 4.6** | Host pipeline IPC expansion | High | 🔄 | IPC: `list_capabilities`, `preview_policy`, `accept_proposal`, `submit_restoration`; desktop `PipelineSession` wiring ✅; Tauri Rust commands for new methods pending |
-| **Phase 4.7** | Submodule UI ownership | High | ✅ | HIE-owned PySide6 + React editor tabs; thin Image-Toolkit re-exports only |
-| **Phase 4.8** | Flat source layout | Med | ✅ | Stable `middleware/src/*` and `gui/src/*` package paths, entry points, imports, tests, packaging metadata. `HieEditorTab` merged into `hie_tab.py` as a plain alias (was a trivial subclass in its own module). Image-Toolkit re-exports updated to match. |
-| **Phase 4.9** | Accessibility & host hardening | Med | ⬜ | Keyboard/a11y pass; job progress streaming to UIs |
-
-### 2026-08-12 host-ownership slice (Grok)
-
-- UI implementations consolidated into HIE; parent thin re-exports only (Image-Toolkit S377).
-- `HieTab` uses `PipelineSession` + restoration capability discovery / queue.
-- IPC service methods above implemented and unit-tested (flat middleware imports).
-- Commits: HIE `ae052e8`, Image-Toolkit `a672ba46`.
-- Tests: middleware 103 passed / 23 skipped; gui 5 passed.
+Covered by `gui/test/legacy/hie_gui/test_hie_tab.py` and `gui/test/legacy/hie_gui/test_gui_main.py`.
