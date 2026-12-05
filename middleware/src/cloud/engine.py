@@ -14,6 +14,7 @@ from typing import Callable, List, Mapping, Optional, Sequence, Tuple
 
 from .acceptance import AcceptedJob
 from .adapter import (
+    TAG_JOB,
     AmbiguousSubmit,
     AttemptContext,
     Observation,
@@ -25,6 +26,7 @@ from .adapter import (
     find_by_idempotency,
 )
 from .cost.caps import AdmissionSnapshot, admission_blockers
+from .leak import SweepReport, orphan_report, protection_record
 from .reconciler import (
     SUBMIT_FAILED,
     SUBMIT_OUT_OF_STOCK,
@@ -118,6 +120,33 @@ class JobEngine:
 
     def cancel(self, job_id: str, force: bool = False) -> None:
         self.store.jobs.request_cancel(job_id, CancelRequest.FORCE if force else CancelRequest.CANCEL)
+
+    def sweep_orphans(self) -> SweepReport:
+        """Startup and on-demand leak scan (#837).
+
+        Lists what each adapter still owns for this engine's owner and
+        classifies it. Nothing is torn down: an orphan stays billable until
+        a person, or the job's own teardown path, removes it. Orphans whose
+        job row still exists get an ``orphan_seen`` event. Untagged or
+        unknown-job rows are only in the returned report, because there is
+        no job to attach them to.
+        """
+        now = self.clock()
+        known = frozenset(self.store.jobs.job_ids())
+        owned = []
+        for adapter in self.adapters.values():
+            owned.extend(adapter.list_owned_resources(self.settings.owner))
+        report = orphan_report(owned, known, now, self.settings.owner)
+        for orphan in report.orphans:
+            job_id = orphan.resource.tags.get(TAG_JOB, "")
+            if job_id not in known:
+                continue
+            self.store.jobs.event(job_id, "orphan_seen", {
+                "resource_id": orphan.resource.resource_id,
+                "provider": orphan.resource.provider,
+                "reason": orphan.reason,
+            })
+        return report
 
     def tick(self) -> int:
         ids = self.store.jobs.needing_work()
@@ -264,8 +293,16 @@ class JobEngine:
 
     def _submit(self, att: AttemptRow) -> Optional[str]:
         adapter = self.adapters[att.provider]
+        ctx = self._ctx(att)
+        # A missing manifest must not look like a submit that maybe created
+        # resources. The dead-man stays the fallback when the flag is unknown.
+        native = False
         try:
-            receipt = adapter.submit(self._ctx(att))
+            native = bool(adapter.capabilities().native_deadline)
+        except Exception:
+            log.exception("cloud job %s: capability manifest unavailable; dead-man only", att.job_id)
+        try:
+            receipt = adapter.submit(ctx)
         except AmbiguousSubmit as exc:
             self.store.jobs.mark_submit_unknown(att.attempt_id)
             self.store.jobs.event(att.job_id, "submit_unknown", {"error": str(exc)})
@@ -283,6 +320,9 @@ class JobEngine:
             return None
         self.store.jobs.mark_submitted(att.attempt_id, receipt.resources)
         self.store.jobs.event(att.job_id, "submitted", {"resources": [r.resource_id for r in receipt.resources]})
+        self.store.jobs.event(
+            att.job_id, "leak_protection",
+            protection_record(native, ctx.expires_at, receipt.resources))
         return None
 
     def _submit_failed(self, att: AttemptRow, code: str, message: str, **extra: str) -> str:
