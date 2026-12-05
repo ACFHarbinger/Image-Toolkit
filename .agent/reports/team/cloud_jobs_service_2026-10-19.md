@@ -214,12 +214,16 @@ change quickly.
     Cloudflare Worker also valid, watchdog-only IAM;
   - **user-owned Artifact Registry** for digest-pinned worker images,
     copied into `registry.cloudflare.com` when CF is selected;
-  - sourced matrix: Cloud Run GPU task timeout ≤ 1h; RunPod adapter is
+  - sourced matrix: Cloud Run GPU task timeout ≤ 1h on 2026-10-19
+    (superseded 2026-12-05: services 60 minutes, GPU jobs 12 hours,
+    CPU jobs 168 hours); RunPod adapter is
     **API v2 only** (v1 retires 2026-11-15); Thunder `mode` is
     deprecated; Hyperstack labels are a follow-up PUT and
     `assign_floating_ip` stays false; Oracle Container Instances are
     CPU-only (the existing Terraform comment is wrong); Azure
-    serverless GPU is documented for apps, not Jobs.
+    serverless GPU was documented for apps, not Jobs, on 2026-10-19
+    (superseded 2026-12-05: Container Apps serverless GPU is GA and
+    can be selected on a job; v1 still routes GPU to VMs).
   - Asks about submit surface, watchdog hosting, credential lease,
     image registry, header button, multi-machine, Cancel vs Force
     stop, and the GCP GPU path.
