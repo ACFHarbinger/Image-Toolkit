@@ -11,6 +11,22 @@ submodule import added here).
 
 import importlib
 
+# Launcher override for IMAGE_TOOLKIT_CLASSIC_SHELL. Kept on this Qt-free
+# facade so middleware.src.app can force the classic shell without importing
+# gui.src.windows.main._runtime_shell (that module imports PySide6).
+_classic_shell_forced = False
+
+
+def force_classic_shell(forced: bool = True) -> None:
+    """Remember that the process must stay on the classic tabbed shell."""
+    global _classic_shell_forced
+    _classic_shell_forced = forced
+
+
+def classic_shell_forced() -> bool:
+    return _classic_shell_forced
+
+
 _LAZY_EXPORTS = {
     "LoginWindow": ".authentication",
     "CloudComputeWindow": ".cloud",

@@ -27,6 +27,12 @@ def _animated(path, frames: int = 2) -> None:
 
 
 def test_lanczos_gif_reports_decode_scale_and_encode(tmp_path) -> None:
+    # The palette LUT is process-global. A hit from an earlier test makes this
+    # stage shorter than 0.5 ms, and the message then rounds a real index to 0.000s.
+    from middleware.src.services.media.gif_upscale.palette_index import _BAYER_CACHE, _LUT_CACHE
+
+    _LUT_CACHE.clear()
+    _BAYER_CACHE.clear()
     source = tmp_path / "clip.gif"
     output = tmp_path / "out.gif"
     _animated(source)

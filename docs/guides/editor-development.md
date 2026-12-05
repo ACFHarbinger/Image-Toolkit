@@ -32,7 +32,7 @@ ctest --test-dir build --output-on-failure
 
 ## Containerized Dev Environment
 
-Open the repo in VS Code and choose "Reopen in Container" — see [`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json). Or run with:
+This repo has no devcontainer. Run the stack with:
 
 ```bash
 docker compose -f infra/global/docker/docker-compose.yml up

@@ -32,7 +32,9 @@ def fail(code: ExitCode, message: str, as_json: bool) -> NoReturn:
     if as_json:
         emit_json({"error": message, "exit_code": int(code)})
     else:
-        Console(stderr=True).print(f"[red]Error:[/red] {message}")
+        # soft_wrap keeps the message greppable. Rich's hard fold drops the
+        # space it wraps on, so "invalid JSON" became "invalidJSON" in capture.
+        Console(stderr=True).print(f"[red]Error:[/red] {message}", soft_wrap=True)
     sys.exit(int(code))
 
 

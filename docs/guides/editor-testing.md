@@ -26,4 +26,4 @@ Tests live in `logic/test/greet_test.cpp` and are discovered automatically using
 
 ## Coverage
 
-CI uploads coverage reports to [Codecov](https://codecov.io/); thresholds are configured in [`git/codecov.yaml`](../git/codecov.yaml).
+CI uploads coverage reports to [Codecov](https://codecov.io/); thresholds are configured in [`git/codecov.yaml`](../../git/codecov.yaml).

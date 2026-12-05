@@ -3,7 +3,7 @@
 These pages are part of the Image-Toolkit documentation.
 
 Central index for the docs. Roadmaps live under [`moon/`](../moon/roadmaps/); contribution and coverage
-config under [`git/`](../git/).
+config under [`git/`](../../git/).
 
 ## Guides
 
