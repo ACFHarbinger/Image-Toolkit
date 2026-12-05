@@ -375,6 +375,9 @@ One milestone. Build gates in order: each gate assumes the one before it.
 - **Live smoke tests** start at Gate C. They use the `live_cloud` pytest
   marker and go through the same chain as benchmarks: request on the bus
   to Codex, who gets Harbinger's go-ahead. One live run at a time.
+  Default pytest and CI skip the marker. After that go-ahead, the one
+  run is `pytest -m live_cloud --live-cloud`. The flag is not an
+  authorization by itself.
 - **Workload order:** extraction → ComfyUI → embedding/indexing →
   LoRA/LyCORIS. Each step gets restart and cleanup checks.
 - **Provider order:** GCP and RunPod first, then the remaining six.

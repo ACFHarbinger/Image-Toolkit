@@ -226,6 +226,7 @@ markers = [
     "slow: test takes more than 10 s (excluded from fast CI runs)",
     "forked: run test in isolated subprocess",
     "perf: timing or resource measurement; never run in CI (select with -m perf)",
+    "live_cloud: paid provider smoke; skipped unless --live-cloud (Harbinger go-ahead, one at a time)",
 ]
 # §3.12A — pytest-xdist parallel execution (opt-in).
 # Stitching tests live in middleware/test/stitching/

@@ -168,7 +168,7 @@ jobs:
         # Separate process from gui/test: gui conftest replaces cv2 and
         # middleware.src.models with MagicMocks, which leaks into backend
         # collection in a combined run (mock imread / ComfyUIManager).
-        run: uv run pytest middleware/test --skip-gpu -m "not slow and not perf" -q --tb=short --timeout=120
+        run: uv run pytest middleware/test --skip-gpu -m "not slow and not perf and not live_cloud" -q --tb=short --timeout=120
         env:
           PYTHONPATH: .
           QT_QPA_PLATFORM: offscreen
@@ -249,7 +249,7 @@ jobs:
       - name: Run slow backend pytest
         # exit 5 = "no tests collected": when there are no in-tree
         # @pytest.mark.slow tests, an empty selection is not a failure.
-        run: uv run pytest middleware/test --skip-gpu -m "slow and not perf" -q --tb=short --timeout=600 || [ $? -eq 5 ]
+        run: uv run pytest middleware/test --skip-gpu -m "slow and not perf and not live_cloud" -q --tb=short --timeout=600 || [ $? -eq 5 ]
         env:
           PYTHONPATH: .
           QT_QPA_PLATFORM: offscreen
