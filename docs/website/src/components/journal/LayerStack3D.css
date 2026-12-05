@@ -231,3 +231,17 @@
   line-height: 1.5;
   margin: 0;
 }
+
+.photo-plane {
+  background: rgba(13, 15, 20, 0.55);
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.plane-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: inherit;
+}
