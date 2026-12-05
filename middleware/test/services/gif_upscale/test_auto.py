@@ -97,7 +97,8 @@ def test_classify_needs_frames() -> None:
 
 @pytest.mark.parametrize(
     ("factor", "expected"),
-    [(2, "xbrz"), (3, "scale3x"), (4, "integer-nearest"), (1.5, "nearest"), (0.5, "nearest")],
+    # xBRZ covers 2x to 6x, so integer nearest only takes over past 6x.
+    [(2, "xbrz"), (3, "xbrz"), (4, "xbrz"), (6, "xbrz"), (7, "integer-nearest"), (1.5, "nearest"), (0.5, "nearest")],
 )
 def test_pixel_recommendations_follow_the_scale(factor: float, expected: str) -> None:
     frame = _pixel_frame()
@@ -227,7 +228,7 @@ def test_scale_frames_resolves_auto_from_its_own_frames(no_gpu) -> None:
     scaled, width, height, algorithm_id, _opts = pipeline._scale_frames(
         frames, {"algorithm": "auto", "factor": 3}, "still"
     )
-    assert (width, height, algorithm_id) == (96, 96, "scale3x")
+    assert (width, height, algorithm_id) == (96, 96, "xbrz")
     assert scaled[0].shape == (96, 96, 4)
 
 
