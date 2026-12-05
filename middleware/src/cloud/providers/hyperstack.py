@@ -161,8 +161,7 @@ class HyperstackAdapter:
         spec.validate()
         if spec.placement.provider != self.name:
             raise SubmitRejected(f"placement provider is {spec.placement.provider!r}")
-        if spec.placement.mode is not ExecutionMode.INSTANCE:
-            raise SubmitRejected("Hyperstack is instance-only")
+        # plan() already moved managed batch onto an instance. Submit that plan.
         existing = [
             ref for ref in self.list_owned_resources(ctx.owner) if ref.tags.get("it-idem") == ctx.idempotency_key
         ]
