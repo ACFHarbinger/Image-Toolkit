@@ -59,7 +59,8 @@ LICENSES: dict[str, LicenseRecord] = {
             "GPL-3.0-only",
             "https://github.com/Kiteretsu77/APISR/blob/main/README.md",
             "private-use",
-            "README license section is GPL-3.0. The same README says academic use only.",
+            "README license section is GPL-3.0. The same README says academic use only. Covers the "
+            "apisr-rrdb-2x, apisr-rrdb-4x and apisr-grl-4x weights; GRL runs spandrel's MIT GRL class.",
         ),
         LicenseRecord(
             "anime4k",

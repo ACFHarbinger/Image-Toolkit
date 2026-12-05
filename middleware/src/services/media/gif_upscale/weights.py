@@ -7,6 +7,8 @@ download path and stays greyed out until its file is cached by hand. Anime4K pin
 the v4.0.1 tag's GLSL files; Real-CUGAN is pinned to a GitHub mirror commit whose
 files match the JacksonYan/Real-CUGAN Hugging Face LFS hashes (#1134); the waifu2x
 JSON hashes match their git blob ids at the pinned commit.
+GitHub publishes no digest for the APISR assets, so theirs pin the bytes
+downloaded on 2026-12-02 (#1137).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from middleware.src.services.media.gif_upscale.policy import (
 logger = logging.getLogger(__name__)
 
 _RELEASES = "https://github.com/xinntao/Real-ESRGAN/releases/download"
+_APISR = "https://github.com/Kiteretsu77/APISR/releases/download"
 
 _ANIME4K = "https://raw.githubusercontent.com/bloc97/Anime4K/4029bf701ecaa15f163cdc49cffe5501c1acf410/glsl"
 _CUGAN = "https://raw.githubusercontent.com/wuzerun-888/Real-CUGAN/a5814b68a484b140d127ff2d400479a292f27859/weights_v3"
@@ -261,6 +264,24 @@ WEIGHTS: dict[str, WeightFile] = {
             f"{_ANIMESR_MIRROR}/AnimeSR_v2.pth",
             "d0f29c8966b53718828bd424bbdc306e7ff0cbf6350beadaf8b5b2500b108548",
             5996559,
+        ),
+        WeightFile(
+            "2x_APISR_RRDB_GAN_generator.pth",
+            f"{_APISR}/v0.1.0/2x_APISR_RRDB_GAN_generator.pth",
+            "3b0d2b3a3c0461ac17d00f4f32240666fb832b738ea5a48449b1acf07fbb07e5",
+            17960938,
+        ),
+        WeightFile(
+            "4x_APISR_RRDB_GAN_generator.pth",
+            f"{_APISR}/v0.2.0/4x_APISR_RRDB_GAN_generator.pth",
+            "6bd14a66224c90d4754011f378ac828b18e221f2d031026ec99cb5facdf40c19",
+            17942618,
+        ),
+        WeightFile(
+            "4x_APISR_GRL_GAN_generator.pth",
+            f"{_APISR}/v0.1.0/4x_APISR_GRL_GAN_generator.pth",
+            "56fff250139563dea59c4ca81af19cc098d94dc3abaad23640f14cec488e5da1",
+            6479400,
         ),
     )
 }

@@ -31,7 +31,7 @@ class RRDBNetX2(nn.Module):
 
     PixelUnshuffle(2) makes conv_first a 12-channel conv. Two nearest 2x
     stages then bring the half-resolution map back to 2x. Odd H or W is
-    reflect-padded so the unshuffle is legal, and the output is cropped
+    padded so the unshuffle is legal, and the output is cropped
     to twice the original size.
     """
 
@@ -60,7 +60,9 @@ class RRDBNetX2(nn.Module):
         pad_h = height % 2
         pad_w = width % 2
         if pad_h or pad_w:
-            x = F.pad(x, (0, pad_w, 0, pad_h), mode="reflect")
+            # Reflect needs 2 px; a 1-px side (a thin GIF) can only replicate.
+            mode = "reflect" if min(height, width) > 1 else "replicate"
+            x = F.pad(x, (0, pad_w, 0, pad_h), mode=mode)
         feat = self.unshuffle(x)
         feat = self.conv_first(feat)
         feat = feat + self.conv_body(self.body(feat))
@@ -174,14 +176,14 @@ def _prepare(frame: np.ndarray, algorithm_id: str) -> np.ndarray:
     return array
 
 
-def _forward_tiled(model: nn.Module, tensor: torch.Tensor, scale: int) -> torch.Tensor:
+def _forward_tiled(
+    model: nn.Module, tensor: torch.Tensor, scale: int, tile: int = _TILE, pad: int = _TILE_PAD
+) -> torch.Tensor:
     _, _, height, width = tensor.shape
-    if max(height, width) <= _TILE:
+    if max(height, width) <= tile:
         return model(tensor).float().cpu()
     out_h, out_w = height * scale, width * scale
     output = torch.zeros((1, 3, out_h, out_w), dtype=torch.float32)
-    tile = _TILE
-    pad = _TILE_PAD
     tiles_x = (width + tile - 1) // tile
     tiles_y = (height + tile - 1) // tile
     for ty in range(tiles_y):

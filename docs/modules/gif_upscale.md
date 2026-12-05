@@ -20,14 +20,14 @@ Weights use the device setting `gif_upscale.weights_policy`:
 | `prefetch_all` | The first algorithm listing starts a background thread that downloads every pinned file. Failures are logged; the run still works on demand. |
 | `offline` | Use only files already in the cache. Never open a network connection. |
 
-Pinned files live in `weights.py` (filename, URL, SHA-256, size) and are fetched through `policy.ensure_weight`, which checks the SHA-256 and refuses a mismatch. A download times out after 30 s without data, and the Sampler's Cancel stops it between 1 MB chunks or while it waits on a prefetch of the same file. Today that table holds the five Real-ESRGAN files (x4plus, x2plus, general-x4v3, animevideov3, anime-6B) from the xinntao/Real-ESRGAN GitHub releases, and `AnimeSR_v2.pth` for `animesr-4x` from a commit-pinned Hugging Face mirror whose bytes match the official Google Drive file. A Hugging Face hub copy is used read-only when its hash matches. Every other neural backend has no pinned download yet: it is available only once its file is in the cache, whatever the policy. The cache is `~/.cache/image-toolkit/gif-upscale/` (override with `IMAGE_TOOLKIT_GIF_UPSCALE_CACHE`). Weight files are not committed.
+Pinned files live in `weights.py` (filename, URL, SHA-256, size) and are fetched through `policy.ensure_weight`, which checks the SHA-256 and refuses a mismatch. A download times out after 30 s without data, and the Sampler's Cancel stops it between 1 MB chunks or while it waits on a prefetch of the same file. Today that table holds the five Real-ESRGAN files (x4plus, x2plus, general-x4v3, animevideov3, anime-6B) from the xinntao/Real-ESRGAN GitHub releases, and `AnimeSR_v2.pth` for `animesr-4x` from a commit-pinned Hugging Face mirror whose bytes match the official Google Drive file. It also holds the three APISR generators (`apisr-rrdb-2x`, `apisr-rrdb-4x`, `apisr-grl-4x`) from the Kiteretsu77/APISR GitHub releases. GitHub lists no digest for those, so their SHA-256 pins the bytes fetched on 2026-12-02. APISR GRL runs spandrel's GRL class with APISR's `load_grl` settings; the 4x DAT file is not wired. A Hugging Face hub copy is used read-only when its hash matches. Every other neural backend has no pinned download yet: it is available only once its file is in the cache, whatever the policy. The cache is `~/.cache/image-toolkit/gif-upscale/` (override with `IMAGE_TOOLKIT_GIF_UPSCALE_CACHE`). Weight files are not committed.
 
 | Backend | SPDX | Redistribution | Source checked 2026-10-30 |
 |---|---|---|---|
 | Real-ESRGAN | BSD-3-Clause | ok | xinntao/Real-ESRGAN `LICENSE` |
 | Real-CUGAN | MIT | ok | bilibili/ailab `Real-CUGAN/LICENSE` |
 | waifu2x | MIT | ok | nagadomi/waifu2x `LICENSE` |
-| APISR | GPL-3.0-only | private-use | README: GPL-3.0 and academic use only |
+| APISR (`apisr-rrdb-2x`, `apisr-rrdb-4x`, `apisr-grl-4x`) | GPL-3.0-only | private-use | README: GPL-3.0 and academic use only |
 | Anime4K | MIT | ok | bloc97/Anime4K repository license |
 | AnimeSR | Apache-2.0 | ok | TencentARC/AnimeSR `LICENSE` header |
 | SeedVR2 | Apache-2.0 | ok | ByteDance-Seed/SeedVR README |
