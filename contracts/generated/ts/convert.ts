@@ -1,4 +1,4 @@
-// GENERATED — contract hash 9fe77d2de0e32c92dfddbdf87c37a1f78a2aa550494a3394c78ad951fd387f08. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash baec34e2419728e2806db1917d6efc86e3718862e2b438a7f03ac109ac971aa8. Do not edit; edit the schema and regenerate.
 
 export interface ConvertBatchParams {
   readonly input_dir: string;
@@ -42,3 +42,19 @@ export interface ConvertResult {
   readonly elapsed_seconds?: number;
   readonly error?: string | null;
 }
+export type ListResampleAlgorithmsParams = Record<string, unknown>;
+export interface ListResampleAlgorithmsResult {
+  readonly algorithms: Array<ResampleAlgorithm>;
+  readonly weights_policy: WeightsPolicy;
+}
+export interface ResampleAlgorithm {
+  readonly id: string;
+  readonly content: string;
+  readonly kind: string;
+  readonly available: boolean;
+  readonly reason: string;
+  readonly containers?: Array<string>;
+  readonly family?: string;
+  readonly note?: string;
+}
+export type WeightsPolicy = "on_demand" | "prefetch_all" | "offline";

@@ -42,6 +42,8 @@ import type {
   ConvertBatchResult,
   ConvertListDirParams,
   ConvertListDirResult,
+  ListResampleAlgorithmsParams,
+  ListResampleAlgorithmsResult,
   CloudSubmitParams,
   CloudSubmitResult,
   EntityReconDescribeResult,
@@ -393,6 +395,16 @@ export class HostClient {
   async convertListDir(params: ConvertListDirParams): Promise<ConvertListDirResult> {
     await this.connect();
     return this.send<ConvertListDirResult>("convert.list_dir", params as unknown as Record<string, unknown>);
+  }
+
+  async listResampleAlgorithms(
+    params: ListResampleAlgorithmsParams = {},
+  ): Promise<ListResampleAlgorithmsResult> {
+    await this.connect();
+    return this.send<ListResampleAlgorithmsResult>(
+      "convert.list_resample_algorithms",
+      params as unknown as Record<string, unknown>,
+    );
   }
 
   async convertBatch(params: ConvertBatchParams): Promise<ConvertBatchResult> {

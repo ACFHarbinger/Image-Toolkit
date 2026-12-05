@@ -5,8 +5,8 @@
 | **Capability ID** | `gif_upscale` (Qt Sampler sub-tab; no sidecar capability) |
 | **Service Package** | `middleware/src/services/media/gif_upscale/` |
 | **Frontend View** | `gui/src/tabs/core/sampler_subtab/` (Qt) |
-| **Contract Schema** | `contracts/CONTRACTS.sha256` |
-| **Contract SHA-256** | `9fe77d2de0e32c92dfddbdf87c37a1f78a2aa550494a3394c78ad951fd387f08` |
+| **Contract Schema** | `contracts/schemas/capability/convert.json` |
+| **Contract SHA-256** | `82c0fdad1c929ea3c222f96b68a6cb546bf2bec811efb3f80d28bbcba2afa779` |
 
 ## Overview
 
@@ -59,11 +59,12 @@ VRAM figures are the registry's `vram_mb_estimate`, not measurements. All weight
 - **Weights (`policy.py`):** `weights_policy`, `cache_dir`, `ensure_weight`, `WeightUnavailable`.
 - **Licenses (`licenses.py`):** `LicenseRecord`, `shipping_allowed`.
 - **Qt caller:** `gui/src/helpers/core/sampler_worker.py` runs the pipeline off the GUI thread.
+- **Tauri Sampler:** `convert.list_resample_algorithms` lists backends. `gif_upscale.weights_policy` defaults to `on_demand`.
 
 ## Contract & Routing
 
-- **JSON Schema:** none. The Sampler calls the Python pipeline directly; there is no sidecar method, so the row above pins the contract manifest total.
-- **Events:** progress goes through the worker's Qt signals, not EventHub.
+- **JSON Schema:** `contracts/schemas/capability/convert.json` method `convert.list_resample_algorithms`. Unavailable rows carry the registry `available()` reason. `weights_policy` is `on_demand`, `prefetch_all`, or `offline`.
+- **Events:** progress goes through the worker's Qt signals, not EventHub. The Tauri media command emits `media-progress`.
 
 ## Accessibility & Known Gaps
 

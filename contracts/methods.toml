@@ -160,6 +160,18 @@ stability = "experimental"
 owner = 1107
 
 [[method]]
+name = "convert.list_resample_algorithms"
+capability = "convert"
+summary = "List GIF and still resample backends with availability reasons and gif_upscale.weights_policy (#1144). The policy defaults to on_demand."
+params = "convert.ListResampleAlgorithmsParams"
+result = "convert.ListResampleAlgorithmsResult"
+errors = ["convert.failed"]
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1144
+
+[[method]]
 name = "cloud_jobs.preview"
 capability = "cloud_jobs"
 summary = "Run CloudJobService.preview and return the Plan & cost sheet (#850). Does not submit."

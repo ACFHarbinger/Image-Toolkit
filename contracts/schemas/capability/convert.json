@@ -93,6 +93,53 @@
         },
         "error": { "type": "string" }
       }
+    },
+    "WeightsPolicy": {
+      "title": "WeightsPolicy",
+      "description": "gif_upscale.weights_policy. The device setting is on_demand when it has not been stored.",
+      "type": "string",
+      "enum": ["on_demand", "prefetch_all", "offline"]
+    },
+    "ResampleAlgorithm": {
+      "title": "ResampleAlgorithm",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "content", "kind", "available", "reason"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "content": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "minLength": 1 },
+        "available": { "type": "boolean" },
+        "reason": {
+          "type": "string",
+          "description": "Empty when the backend can run. Otherwise the precise available() reason, shown on the greyed-out option."
+        },
+        "containers": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "family": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "ListResampleAlgorithmsParams": {
+      "title": "ListResampleAlgorithmsParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "ListResampleAlgorithmsResult": {
+      "title": "ListResampleAlgorithmsResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithms", "weights_policy"],
+      "properties": {
+        "algorithms": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ResampleAlgorithm" }
+        },
+        "weights_policy": { "$ref": "#/$defs/WeightsPolicy" }
+      }
     }
   }
 }

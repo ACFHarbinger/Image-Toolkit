@@ -50,7 +50,12 @@ from middleware.src.sidecar.handlers.cloud_jobs import (
 )
 from middleware.src.sidecar.handlers.cloud_offer import handle_prefill
 from middleware.src.sidecar.handlers.cloud_setup import handle_cloud_setup_providers
-from middleware.src.sidecar.handlers.convert import handle_convert, handle_list_dir, start_convert_batch
+from middleware.src.sidecar.handlers.convert import (
+    handle_convert,
+    handle_list_dir,
+    handle_list_resample_algorithms,
+    start_convert_batch,
+)
 from middleware.src.sidecar.handlers.crawler import handle_crawl, handle_list_supported
 from middleware.src.sidecar.handlers.csg import (
     csg_service,
@@ -396,6 +401,8 @@ class SidecarServer:
             return handle_convert(params)
         if method == "convert.list_dir":
             return handle_list_dir(params)
+        if method == "convert.list_resample_algorithms":
+            return handle_list_resample_algorithms(params)
         if method == "convert.convert_batch":
             return start_convert_batch(self.jobs, params)
         return _UNHANDLED
