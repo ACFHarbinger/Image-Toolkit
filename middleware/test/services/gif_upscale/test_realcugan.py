@@ -193,7 +193,9 @@ def test_large_frame_runs_tiled_with_nearest_alpha(tmp_path, monkeypatch) -> Non
         net = _net(2, seed=7)
         rgb = torch.from_numpy(np.ascontiguousarray(frame[:, :, :3].transpose(2, 0, 1))).unsqueeze(0)
         expected = net(rgb).clamp(0, 1).squeeze(0).numpy().transpose(1, 2, 0)
-    assert np.allclose(out[0][:, :, :3], expected, atol=1e-5)
+    # The backend runs on a GPU when one is present and the reference on CPU; float32 kernels differ
+    # by ~1e-5 there, far below a tile seam.
+    assert np.allclose(out[0][:, :, :3], expected, atol=1e-4)
 
 
 def _gif(path: Path, width: int, height: int, frames: int) -> None:

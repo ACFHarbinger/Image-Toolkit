@@ -188,7 +188,7 @@ def test_stream_gpu_fallback_when_arbiter_refuses_and_cancel_releases_lease(
         )
         assert res_gpu["success"] is True
         assert res_gpu["path"]["device"] == "cuda:0"
-        assert res_gpu["path"]["kernel"].startswith("gpu-sgemm-")
+        assert res_gpu["path"]["kernel"] == "gpu-schedule cuda:0"  # the GPU scheduler names the devices it ran on
         assert free_arbiter.snapshot().held_devices == ()
         clip_gpu = decode_gif(str(out_gpu))
         clip_cpu = decode_gif(str(out_fallback))
@@ -253,6 +253,6 @@ def test_in_memory_gif_gpu_and_fallback(tmp_path: Path) -> None:
         )
         assert res_gpu["success"] is True
         assert res_gpu["path"]["device"] == "cuda:0"
-        assert res_gpu["path"]["kernel"].startswith("gpu-sgemm-")
+        assert res_gpu["path"]["kernel"] == "gpu-schedule cuda:0"  # the GPU scheduler names the devices it ran on
         assert res_gpu["timings"]["index"] > 0.0
         assert free_arbiter.snapshot().held_devices == ()

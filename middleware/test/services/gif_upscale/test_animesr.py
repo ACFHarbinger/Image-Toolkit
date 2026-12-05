@@ -95,7 +95,10 @@ def test_held_frames_reuse_the_previous_output(monkeypatch) -> None:
     np.testing.assert_array_equal(out[2][:, :, :3], out[3][:, :, :3])
     assert out[2][:, :, 3].min() == 1.0 and out[3][:, :, 3].max() == 0.0
     with torch.no_grad():
-        collapsed = animesr.upscale_clip(model, [a, b])
+        # _run uses a GPU when one is present; compare on the same device, since float32 kernels differ.
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        collapsed = animesr.upscale_clip(model.to(device), [a, b], device=device)
+        model.to("cpu")
     np.testing.assert_array_equal(out[2][:, :, :3], collapsed[1])
 
 

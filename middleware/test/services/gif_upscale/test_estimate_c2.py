@@ -307,7 +307,14 @@ def test_pinned_device_must_exist_and_admission_is_provisional(tmp_path) -> None
     _gif(source, frames=4)
     result = estimate_gif_job(
         str(source),
-        {"factor": 2, "algorithm": "lanczos3-dering", "device": "cuda:1", "quality": "exact"},
+        {
+            "factor": 2,
+            "algorithm": "lanczos3-dering",
+            "device": "cuda:1",
+            "quality": "exact",
+            # One visible card, so the real cards of the test machine cannot make cuda:1 exist.
+            "gpu_arbiter": GpuLeaseArbiter(devices=({"index": 0, "total_gb": 24, "free_gb": 20},)),
+        },
         sample_frames=2,
         device_probe=lambda: (True, "cuda:0"),
         scratch_dir=tmp_path,
