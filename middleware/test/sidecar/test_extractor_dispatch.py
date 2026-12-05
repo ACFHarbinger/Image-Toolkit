@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import threading
+import time
 from typing import Any
 
 from middleware.src.bridge import PROTOCOL_NAME
@@ -50,11 +51,16 @@ def test_snapshot_dispatch_returns_a_job_before_the_worker_finishes(monkeypatch)
         assert mid["kind"] == "extractor.snapshot"
     finally:
         release.set()
+    # A tight status poll holds the GIL, so the worker never reaches
+    # transition() and the job stays queued. Sleep yields; the state
+    # assertion is unchanged.
     status: dict[str, Any] = {}
-    for _ in range(50):
+    deadline = time.monotonic() + 2
+    while True:
         status = _request(server, "jobs.status", {"job_id": job_id}, "status")["result"]
-        if status["state"] in {"completed", "failed", "cancelled"}:
+        if status["state"] in {"completed", "failed", "cancelled"} or time.monotonic() >= deadline:
             break
+        time.sleep(0.01)
     assert status["state"] == "completed"
     assert status["result"] == {"written": True, "output_path": "/out.png", "error": ""}
     assert calls == [("/clip.mp4", 0.0, "/out.png")]
