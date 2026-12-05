@@ -188,16 +188,23 @@ def _stop(job: JobView, obs: Optional[Observation], outcome: Outcome, reason: st
     return actions
 
 
+# Stable prefixes. Notifications (#839) classify a failure as a cap hit when
+# the outcome reason starts with one of these, including the shard-loss suffix
+# `_settling` appends.
+RUNTIME_CAP_REASON = "max runtime reached"
+SPEND_CAP_REASON = "spend cap reached"
+
+
 def _cap_hit(job: JobView, obs: Observation, settings: ReconcileSettings, now: float) -> Optional[str]:
     att = job.attempt
     if (job.max_runtime_s is not None and att is not None
             and now - att.started_at + settings.cap_margin_s >= job.max_runtime_s):
-        return "max runtime reached"
+        return RUNTIME_CAP_REASON
     if job.max_spend_usd is not None:
         projected = (job.spend_prior_attempts_usd + obs.cost_so_far_usd
                      + obs.burn_rate_usd_per_s * settings.cap_margin_s)
         if projected >= job.max_spend_usd:
-            return "spend cap reached"
+            return SPEND_CAP_REASON
     return None
 
 

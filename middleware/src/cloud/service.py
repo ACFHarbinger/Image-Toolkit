@@ -22,6 +22,7 @@ from .acceptance import issue
 from .cost.budget import budget_view, monthly_cap_blocker, reservation_for
 from .cost.catalogue import PriceCatalogue
 from .engine import JobEngine
+from .notify import notifier_from_settings
 from .preflight import Issue, PreflightReport, WeightClass, run_preflight
 from .risk.engine import RuleSet, Severity, load_seed
 from .settings import CloudSettings
@@ -48,6 +49,11 @@ class CloudJobService:
 
     def __post_init__(self) -> None:
         self.engine.revalidator = self.revalidate
+        # The daemon drives engine.tick(). Notices go out from that same engine,
+        # using the settings this service was given, unless the caller already
+        # installed a notifier (tests, or a daemon that built its own).
+        if self.engine.notifier is None:
+            self.engine.notifier = notifier_from_settings(self.settings)
 
     @property
     def _db(self):
