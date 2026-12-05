@@ -1,28 +1,40 @@
 # Roadmap 02: Mathematical Optimization Core
 
-## Executive Summary
-This roadmap specifies the high-performance numerical optimization engines in `logic/` and the optimization jobs exposed through `middleware/jobs/`. HIE incorporates both **Exact Solvers** (for non-destructive seam routing, layer packing, and exact color harmonization) and **Metaheuristic / Swarm Intelligence Solvers** (Particle Swarm Optimization [PSO] and Differential Evolution [DE] for autotuning complex multi-parameter filter stacks).
+> **Status:** Complete. Solvers are in `backend/src/hie/`; jobs are in `middleware/src/hie/jobs/`. Baselines are in [editor-benchmarks.md](../../guides/editor-benchmarks.md). Tracking: Image-Toolkit #1050.
 
----
+## Executive Summary
+
+Exact solvers cover seam routing, layer alignment, and color harmonization. Particle swarm optimization (PSO) and differential evolution (DE) cover non-convex filter and layout search. Both families are selectable through one cancellable job contract, with a pure-Python reference where one exists and a `backend.hie` binding for the C++ implementations.
 
 ## Technical Specifications
 
-### 1. Exact Numerical Solvers (`logic/src/exact_solvers.cpp`)
-- **Min-Cut / Max-Flow DP Seam Routing:** Calculates energy-minimizing boundary paths between overlapping composite layers, guaranteeing zero torn anatomy when combined with character exclusion barriers.
-- **Dynamic Programming Layer Alignment:** Calculates optimal 2D $[t_x, t_y, s]$ motion alignment with Cauchy GNC-TLS outlier rejection.
-- **Convex Color Harmonization:** Solves global luminance and color transfer matrices across layers while enforcing non-clipping boundary constraints.
+### 1. Exact solvers (`backend/src/hie/src/exact_solvers.cpp`)
 
-### 2. Swarm Intelligence & Evolutionary Algorithms (`logic/src/metaheuristics.cpp` & `middleware/src/jobs/`)
-- **Particle Swarm Optimization (PSO):** Autotunes non-convex multi-parameter image processing stacks (curves, vibrance, local contrast, sharpening, noise suppression) to match target aesthetic profiles.
-- **Differential Evolution (DE):** Solves non-convex spatial element placement and layout packing, maximizing visual balance metrics (rule-of-thirds, visual weight distribution).
+- **Seam routing:** Energy-minimizing boundary paths. Masked cells are barriers. An opt-in AVX2/NEON row fill (`HIE_ENABLE_SIMD_SEAM`, default off) matches the scalar path bit for bit. `solve_seam_np` reads NumPy buffers instead of a Python list of pixels.
+- **GNC-TLS alignment:** 2D translation and scale with Cauchy outlier rejection. Native only; there is no Python reference.
+- **Color harmonization:** Per-channel affine Lab transfer. `enforce_bounds=False` (the default) keeps exact moment matching. `enforce_bounds=True` clamps `beta` into range, via native when `backend.hie` is present and via the Python `_clamp_beta` mirror otherwise.
 
----
+### 2. Metaheuristics (`backend/src/hie/src/metaheuristics.cpp`, `middleware/src/hie/jobs/metaheuristics.py`)
 
-## Delivery Phases & Deliverables
+- **PSO** autotunes non-convex filter stacks.
+- **DE** searches non-convex placement and packing.
+- Each native solve owns its own `std::mt19937`. A `seed >= 0` is applied through `seed_seq` over both 32-bit halves; `-1` means `random_device`. Python `seed` must be in `[0, 2**63)`.
+- `on_iteration(iteration, best_fitness, best_params) -> bool` reports progress. Returning true stops the run and marks it cancelled.
 
-| Phase | Milestone | Priority | Output Deliverables |
+## Delivery
+
+| Phase | Milestone | Status | Where |
 |---|---|:---:|---|
-| **Phase 2.1** | C++ Exact DP & GNC Solvers | High | C++ DP & convex solvers in `logic/src/exact_solvers.cpp` |
-| **Phase 2.2** | C++ PSO Filter Tuning Engine | High | Particle Swarm solver (`pso_solve`) in `logic/src/metaheuristics.cpp` |
-| **Phase 2.3** | Differential Evolution Composition Solver | Med | DE layout optimizer (`de_solve`) in `logic/src/metaheuristics.cpp` |
-| **Phase 2.4** | Python Middleware Optimization Jobs API | High | **Complete.** Cancellable job contract in `middleware/src/jobs/base.py`, with `exact_dp.py` (`call_hie_exact_solver`, `call_hie_alignment_gnc`) and `metaheuristics.py` (`call_hie_pso`, `call_hie_de`) providing pure-Python reference implementations where one exists. Central `base.hie` pybind11 binding landed (`logic/src/{exact_solvers,metaheuristics}_bindings.cpp`); `middleware/src/logic_bridge/solvers.py` bridges `pso_solve`/`de_solve`/`solve_seam`/`solve_alignment_gnc`/`solve_color_harmonization` to native. PSO/DE/seam are opt-in, not defaulted (the reference implementations' incremental progress reporting is preserved for job-contract callers); GNC-TLS alignment has no reference implementation at all (no meaningful pure-Python fallback for outlier-rejected correspondence fitting), so `call_hie_alignment_gnc` is native-only and raises `RuntimeError` if `base.hie` isn't available. `solve_color_harmonization`'s native path had a `clamp_beta` sequencing bug (fixed 2026-08-12) and a genuine exact-moments-vs-non-clipping tradeoff for `alpha` far from 1 — resolved as a product decision: `call_hie_exact_solver(..., enforce_bounds=False)` (default) preserves exact moment-matching; `enforce_bounds=True` clamps `beta` into range via native when available or an equivalent pure-Python `_clamp_beta` mirror otherwise, so behavior is identical either way. |
+| **2.1** | Exact DP and GNC solvers | Done | `backend/src/hie/src/exact_solvers.cpp`, bindings in `exact_solvers_bindings.cpp` |
+| **2.2** | PSO | Done | `pso_solve` in `backend/src/hie/src/metaheuristics.cpp` |
+| **2.3** | Differential evolution | Done | `de_solve` in the same file |
+| **2.4** | Middleware jobs | Done | `middleware/src/hie/jobs/` (`base.py`, `exact_dp.py`, `metaheuristics.py`) and `middleware/src/hie/logic_bridge/solvers.py` |
+
+`call_hie_exact_solver` covers seam and color harmonization. `call_hie_alignment_gnc`, `call_hie_pso`, and `call_hie_de` cover the other three. Seam, PSO, and DE keep the Python reference as the default job body so progress stays incremental; `OptimizationPipeline` selects the native backend explicitly. GNC-TLS raises `RuntimeError` when `backend.hie` is missing.
+
+## Acceptance
+
+- One job contract selects exact and heuristic solvers. `JobResult.metadata` is `{solver, config_version, backend, seed, params}` from `SOLVER_CONFIG_VERSION` / `solver_metadata()` in `middleware/src/hie/jobs/base.py`, including on failure and cancel.
+- Progress and cancellation are cooperative (`CancelToken` between iterations; native `on_iteration`). `JobHandle` runs off the UI thread.
+- The same seed replays a native run only on the same standard library. Tests: `middleware/test/hie/test_jobs.py`, `test_pipeline_optimization.py`, `test_reproducibility.py`, and `backend/src/hie/test/test_solvers.cpp`.
+- Timing baselines: `backend/src/hie/benchmark/solvers_benchmark.cpp` and `middleware/scripts/hie_benchmark_jobs.py`, recorded in [editor-benchmarks.md](../../guides/editor-benchmarks.md).

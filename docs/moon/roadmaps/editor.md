@@ -21,7 +21,7 @@ Architected from Day 1 for multi-modal inputs (single images and multi-frame vid
 | Track ID | Track Name | Roadmap Reference | Priority | Status |
 |---|---|---|:---:|:---:|
 | **TRACK 01** | Core Architecture & Multi-Modal Document Model | [`docs/moon/roadmaps/01_architecture_and_data_model.md`](editor-01_architecture_and_data_model.md) | High | ✅ Completed |
-| **TRACK 02** | Mathematical Optimization Core (`logic/` + `middleware/jobs/`) | [`docs/moon/roadmaps/02_mathematical_optimization_core.md`](editor-02_mathematical_optimization_core.md) | High | ✅ Completed |
+| **TRACK 02** | Mathematical Optimization Core (`backend/src/hie/` + `middleware/src/hie/jobs/`) | [`editor-02_mathematical_optimization_core.md`](editor-02_mathematical_optimization_core.md) | High | ✅ Completed |
 | **TRACK 03** | Deep Learning & RL Subsystem (`middleware/models/`, `middleware/policies/`, `middleware/jobs/`, `middleware/pipeline/`) | [`docs/moon/roadmaps/03_deep_learning_and_rl_subsystem.md`](editor-03_deep_learning_and_rl_subsystem.md) | High | ✅ Foundation delivered; restoration/RL hardening continues |
 | **TRACK 04** | Middleware Bridge & Dual UI Integration (`gui/` + `frontend/`) | [`docs/moon/roadmaps/04_middleware_and_ui_integration.md`](editor-04_middleware_and_ui_integration.md) | High | ✅ Core delivered · 🔄 host IPC / ownership / flat layout ([HIE #8](https://github.com/ACFHarbinger/Hybrid-Image-Editor/issues/8)) |
 | **TRACK 05** | Video Editing Extension — trim/remove-range/splice slice (`gui/`, main-repo `gui/src/helpers/video/`) | [`docs/moon/roadmaps/05_video_editing_extension.md`](editor-05_video_editing_extension.md) | Med | 📝 Design note only, unimplemented |
