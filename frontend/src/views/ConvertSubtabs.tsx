@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { deskButtonClass, deskControlClass, DeskField } from "../components/common/DeskForm";
 import { ThumbnailGallery } from "../components/common/ThumbnailGallery";
 
 interface MediaResult {
-  success: boolean;
+  success?: boolean;
   message?: string;
   algorithms?: ResampleAlgorithm[];
+  weights_policy?: string;
 }
 
 interface ResampleAlgorithm {
@@ -19,14 +20,42 @@ interface ResampleAlgorithm {
   containers?: string[];
 }
 
-const FALLBACK_ALGORITHMS: ResampleAlgorithm[] = [
-  { id: "lanczos", content: "any", kind: "classical", available: true, reason: "" },
-  { id: "bicubic", content: "any", kind: "classical", available: true, reason: "" },
-  { id: "bilinear", content: "any", kind: "classical", available: true, reason: "" },
-  { id: "nearest", content: "any", kind: "classical", available: true, reason: "" },
-];
+const WEIGHTS_POLICIES = ["on_demand", "prefetch_all", "offline"] as const;
+type WeightsPolicy = (typeof WEIGHTS_POLICIES)[number];
+const DEFAULT_WEIGHTS_POLICY: WeightsPolicy = "on_demand";
 
-const ALGORITHM_GROUP_ORDER = ["realistic", "anime", "pixel", "any", "classical"];
+const ALGORITHM_GROUPS = ["Realistic", "Anime", "Pixel", "Classical"] as const;
+type AlgorithmGroup = (typeof ALGORITHM_GROUPS)[number];
+
+function isWeightsPolicy(value: unknown): value is WeightsPolicy {
+  return typeof value === "string" && (WEIGHTS_POLICIES as readonly string[]).includes(value);
+}
+
+function algorithmGroup(row: ResampleAlgorithm): AlgorithmGroup {
+  if (row.content === "realistic") return "Realistic";
+  if (row.content === "anime") return "Anime";
+  if (row.content === "pixel") return "Pixel";
+  return "Classical";
+}
+
+function groupedAlgorithms(rows: ResampleAlgorithm[]): Array<{ label: AlgorithmGroup; rows: ResampleAlgorithm[] }> {
+  return ALGORITHM_GROUPS.map((label) => ({
+    label,
+    rows: rows.filter((row) => algorithmGroup(row) === label),
+  })).filter((group) => group.rows.length > 0);
+}
+
+/** Prefer an available Lanczos only as the initial choice. Never replace a chosen id. */
+function initialAlgorithm(rows: ResampleAlgorithm[], current: string): string {
+  if (current) {
+    return current;
+  }
+  const lanczos = rows.find((row) => row.id === "lanczos" && row.available);
+  if (lanczos) {
+    return lanczos.id;
+  }
+  return rows.find((row) => row.available)?.id ?? rows[0]?.id ?? "";
+}
 
 function fileExtension(path: string): string {
   const base = fileName(path);
@@ -47,19 +76,8 @@ function algorithmFits(row: ResampleAlgorithm, kinds: string[]): boolean {
   return kinds.every((kind) => containers.includes(kind));
 }
 
-function algorithmGroups(rows: ResampleAlgorithm[]): string[] {
-  const present = new Set(rows.map((row) => row.content));
-  const ordered = ALGORITHM_GROUP_ORDER.filter((group) => present.has(group));
-  for (const group of present) {
-    if (!ordered.includes(group)) {
-      ordered.push(group);
-    }
-  }
-  return ordered;
-}
-
 async function runMedia(action: string, params: Record<string, unknown>): Promise<MediaResult> {
-  return invoke<MediaResult>("media_subtab", { action, params });
+  return await invoke<MediaResult>("media_subtab", { action, params });
 }
 
 interface MediaProgress {
@@ -215,28 +233,73 @@ export function SamplerPanel() {
   const [factor, setFactor] = useState(0.5);
   const [width, setWidth] = useState(1280);
   const [height, setHeight] = useState(720);
-  const [algorithm, setAlgorithm] = useState("lanczos");
-  const [algorithms, setAlgorithms] = useState<ResampleAlgorithm[]>(FALLBACK_ALGORITHMS);
+  const [algorithm, setAlgorithm] = useState("");
+  const [algorithms, setAlgorithms] = useState<ResampleAlgorithm[]>([]);
+  const [catalogReady, setCatalogReady] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const [weightsPolicy, setWeightsPolicy] = useState<WeightsPolicy>(DEFAULT_WEIGHTS_POLICY);
   const [status, setStatus] = useState("ready");
   const [barDone, setBarDone] = useState(0);
   const [barTotal, setBarTotal] = useState(1);
   const [stageLabel, setStageLabel] = useState("");
   const acceptStage = useRef(false);
 
+  const acceptCatalog = useCallback((result: MediaResult | undefined) => {
+    const rows = Array.isArray(result?.algorithms) ? result.algorithms : null;
+    if (!result || result.success === false || rows === null) {
+      setCatalogReady(false);
+      setAlgorithms([]);
+      setAlgorithm("");
+      setCatalogError(result?.message || "could not list resample algorithms");
+      return;
+    }
+    setCatalogReady(true);
+    setCatalogError("");
+    setAlgorithms(rows);
+    if (isWeightsPolicy(result.weights_policy)) {
+      setWeightsPolicy(result.weights_policy);
+    }
+    setAlgorithm((current) => initialAlgorithm(rows, current));
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void runMedia("list_resample_algorithms", {}).then((result) => {
-      if (cancelled || !result.algorithms || result.algorithms.length === 0) {
-        return;
+      if (!cancelled) {
+        acceptCatalog(result);
       }
-      setAlgorithms(result.algorithms);
-    }).catch(() => {
-      // The four Pillow kernels stay selectable when the registry cannot be listed.
+    }).catch((err: unknown) => {
+      if (!cancelled) {
+        acceptCatalog({ success: false, message: err instanceof Error ? err.message : String(err) });
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [acceptCatalog]);
+
+  const onWeightsPolicy = (value: string) => {
+    if (!isWeightsPolicy(value)) {
+      return;
+    }
+    const previous = weightsPolicy;
+    setWeightsPolicy(value);
+    // The pipeline reads gif_upscale.weights_policy from the device setting, not the resample params.
+    void runMedia("set_weights_policy", { weights_policy: value }).then((saved) => {
+      if (!saved?.success) {
+        setWeightsPolicy(previous);
+        setStatus(`failed: ${saved?.message ?? "could not save gif_upscale.weights_policy"}`);
+        return;
+      }
+      if (isWeightsPolicy(saved.weights_policy)) {
+        setWeightsPolicy(saved.weights_policy);
+      }
+      return runMedia("list_resample_algorithms", {}).then(acceptCatalog);
+    }).catch((err: unknown) => {
+      setWeightsPolicy(previous);
+      setStatus(`error: ${String(err)}`);
+    });
+  };
 
   useEffect(() => {
     if (typeof listen !== "function") {
@@ -275,26 +338,38 @@ export function SamplerPanel() {
       setStatus("error: input required");
       return;
     }
+    const batch = selected.map((input_path) => ({
+      input_path,
+      output_path: resampleDestination(input_path, outputPath, selected.length),
+    }));
+    if (batch.some((item) => selected.some((source) => pathsEqual(item.output_path, source)))) {
+      setStatus("failed: refusing to replace a selected source");
+      return;
+    }
+    if (batch.some((item, index) => batch.slice(0, index).some((previous) => pathsEqual(previous.output_path, item.output_path)))) {
+      setStatus("failed: multiple inputs have the same output path");
+      return;
+    }
     const kinds = selectionContainers(selected);
     const chosen = algorithms.find((row) => row.id === algorithm);
-    if (chosen && !algorithmFits(chosen, kinds)) {
+    if (!catalogReady) {
+      setStatus("failed: resample algorithms are not loaded");
+      return;
+    }
+    if (!chosen) {
+      setStatus("failed: choose a resample algorithm");
+      return;
+    }
+    if (!chosen.available) {
+      setStatus(`failed: ${chosen.reason}`);
+      return;
+    }
+    if (!algorithmFits(chosen, kinds)) {
       setStatus(`failed: ${algorithm} does not apply to every selected file`);
       return;
     }
     setStatus("resampling");
     try {
-      const batch = selected.map((input_path) => ({
-        input_path,
-        output_path: resampleDestination(input_path, outputPath, selected.length),
-      }));
-      if (batch.some((item) => selected.some((source) => pathsEqual(item.output_path, source)))) {
-        setStatus("failed: refusing to replace a selected source");
-        return;
-      }
-      if (batch.some((item, index) => batch.slice(0, index).some((previous) => pathsEqual(previous.output_path, item.output_path)))) {
-        setStatus("failed: multiple inputs have the same output path");
-        return;
-      }
       setBarTotal(batch.length);
       for (let index = 0; index < batch.length; index += 1) {
         const { input_path: inputPath, output_path: destination } = batch[index];
@@ -350,21 +425,26 @@ export function SamplerPanel() {
       </DeskField>
       <DeskField label="Algorithm">
         <select className={deskControlClass} value={algorithm} onChange={(event) => setAlgorithm(event.target.value)}>
-          {algorithmGroups(algorithms.filter((row) => algorithmFits(row, selectionContainers(selected)))).map((group) => {
-            const rows = algorithms.filter((row) => row.content === group && algorithmFits(row, selectionContainers(selected)));
-            if (rows.length === 0) {
-              return null;
-            }
-            return (
-              <optgroup key={group} label={group}>
-                {rows.map((row) => (
-                  <option key={row.id} value={row.id} disabled={!row.available} title={row.reason}>
-                    {row.available ? row.id : `${row.id} (${row.reason})`}
-                  </option>
-                ))}
-              </optgroup>
-            );
-          })}
+          {groupedAlgorithms(algorithms.filter((row) => algorithmFits(row, selectionContainers(selected)))).map((group) => (
+            <optgroup key={group.label} label={group.label}>
+              {group.rows.map((row) => (
+                <option key={row.id} value={row.id} disabled={!row.available} title={row.reason}>
+                  {row.available ? row.id : `${row.id} (${row.reason})`}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </DeskField>
+      {catalogError ? <p role="alert" className="text-sm text-it-muted-text">{catalogError}</p> : null}
+      {!catalogError && algorithms.some((row) => row.id === algorithm && !row.available) ? (
+        <p className="text-sm text-it-muted-text">{algorithms.find((row) => row.id === algorithm)?.reason}</p>
+      ) : null}
+      <DeskField label="Weights policy">
+        <select className={deskControlClass} value={weightsPolicy} onChange={(event) => onWeightsPolicy(event.target.value)}>
+          {WEIGHTS_POLICIES.map((policy) => (
+            <option key={policy} value={policy}>{policy}</option>
+          ))}
         </select>
       </DeskField>
       <DeskField label="Scale mode">

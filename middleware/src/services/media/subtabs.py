@@ -157,6 +157,87 @@ def convert_file(params: dict[str, Any]) -> dict[str, Any]:
     return {"success": True, "message": f"Wrote {output_path}"}
 
 
+_WEIGHTS_POLICIES = ("on_demand", "prefetch_all", "offline")
+
+
+def settings_service() -> Any:
+    """Device settings for the Tauri media process. Tests replace this."""
+    from middleware.src.settings.service import SettingsService
+
+    return SettingsService()
+
+
+def current_weights_policy() -> str:
+    """Effective ``gif_upscale.weights_policy``. An unread or invalid key is ``on_demand``."""
+    from middleware.src.services.media.gif_upscale.policy import weights_policy
+
+    try:
+        value = weights_policy(settings_service())
+    except (OSError, ValueError):
+        return "on_demand"
+    if value not in _WEIGHTS_POLICIES:
+        return "on_demand"
+    return value
+
+
+def _project_algorithm(row: dict[str, Any]) -> dict[str, Any] | None:
+    algorithm_id = str(row.get("id") or "").strip()
+    if not algorithm_id:
+        return None
+    available = bool(row.get("available"))
+    reason = str(row.get("reason") or "")
+    if available:
+        reason = ""
+    elif not reason.strip():
+        reason = f"{algorithm_id} is unavailable."
+    projected: dict[str, Any] = {
+        "id": algorithm_id,
+        "content": str(row.get("content") or "any"),
+        "kind": str(row.get("kind") or "classical"),
+        "available": available,
+        "reason": reason,
+    }
+    containers = row.get("containers")
+    if isinstance(containers, list) and containers:
+        projected["containers"] = [str(item) for item in containers if str(item)]
+    family = row.get("family")
+    if isinstance(family, str) and family:
+        projected["family"] = family
+    note = row.get("note")
+    if isinstance(note, str) and note:
+        projected["note"] = note
+    return projected
+
+
+def list_resample_algorithms() -> dict[str, Any]:
+    """Registry rows for the Sampler. Does not substitute Lanczos when a backend is missing."""
+    from middleware.src.services.media.gif_upscale.pipeline import list_algorithms
+
+    try:
+        rows = [projected for row in list_algorithms() if (projected := _project_algorithm(row)) is not None]
+        policy = current_weights_policy()
+    except (OSError, ValueError, RuntimeError) as exc:
+        return {"success": False, "message": str(exc), "algorithms": [], "weights_policy": "on_demand"}
+    return {"success": True, "algorithms": rows, "weights_policy": policy}
+
+
+def set_weights_policy(params: dict[str, Any]) -> dict[str, Any]:
+    """Store ``gif_upscale.weights_policy``. Listing, not this call, may prefetch weights."""
+    from middleware.src.services.media.gif_upscale.policy import WEIGHTS_POLICY_KEY
+
+    value = str(params.get("weights_policy") or "").strip().lower()
+    if value not in _WEIGHTS_POLICIES:
+        return {
+            "success": False,
+            "message": "gif_upscale.weights_policy must be on_demand, prefetch_all, or offline.",
+        }
+    try:
+        settings_service().set(WEIGHTS_POLICY_KEY, value)
+    except (OSError, ValueError) as exc:
+        return {"success": False, "message": str(exc)}
+    return {"success": True, "weights_policy": current_weights_policy()}
+
+
 def dispatch(payload: dict[str, Any]) -> dict[str, Any]:
     action = payload.get("action")
     if action == "preview":
@@ -171,9 +252,9 @@ def dispatch(payload: dict[str, Any]) -> dict[str, Any]:
     if action == "codec":
         return reencode(payload)
     if action == "list_resample_algorithms":
-        from middleware.src.services.media.gif_upscale.pipeline import list_algorithms
-
-        return {"success": True, "algorithms": list_algorithms()}
+        return list_resample_algorithms()
+    if action == "set_weights_policy":
+        return set_weights_policy(payload)
     if action == "resample":
         return resample(payload)
     if action == "image_cut":

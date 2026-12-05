@@ -1,4 +1,4 @@
-# GENERATED — contract hash 9fe77d2de0e32c92dfddbdf87c37a1f78a2aa550494a3394c78ad951fd387f08. Do not edit; edit the schema and regenerate.
+# GENERATED — contract hash baec34e2419728e2806db1917d6efc86e3718862e2b438a7f03ac109ac971aa8. Do not edit; edit the schema and regenerate.
 """Generated bridge-contract types. Typing-only: boundary validation of
 envelopes is the bridge package's job (#875).
 """
@@ -363,6 +363,30 @@ class ConvertResult:
     size_bytes: int | None = None
     elapsed_seconds: float | None = None
     error: (str | None) | None = None
+
+
+@dataclass(frozen=True)
+class ListResampleAlgorithmsResult:
+    algorithms: list[ResampleAlgorithm]
+    weights_policy: WeightsPolicy
+
+
+@dataclass(frozen=True)
+class ResampleAlgorithm:
+    id: str
+    content: str
+    kind: str
+    available: bool
+    reason: str
+    containers: (list[str]) | None = None
+    family: str | None = None
+    note: str | None = None
+
+
+class WeightsPolicy(str, enum.Enum):
+    ON_DEMAND = "on_demand"
+    PREFETCH_ALL = "prefetch_all"
+    OFFLINE = "offline"
 
 
 @dataclass(frozen=True)
@@ -1628,6 +1652,9 @@ SummaryParams = dict[str, Any]
 
 
 CloudSetupEmptyParams = dict[str, Any]
+
+
+ListResampleAlgorithmsParams = dict[str, Any]
 
 
 CrawlerSupportedParams = dict[str, Any]

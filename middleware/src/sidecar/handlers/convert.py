@@ -47,6 +47,19 @@ def handle_list_dir(params: dict[str, Any]) -> dict[str, Any]:
     return list_directory(str(params["directory"]))
 
 
+def handle_list_resample_algorithms(_params: dict[str, Any]) -> dict[str, Any]:
+    """List registry backends and the effective gif_upscale.weights_policy (#1144)."""
+    from middleware.src.services.media import subtabs
+
+    payload = subtabs.list_resample_algorithms()
+    if not payload.get("success"):
+        raise BridgeAppError(
+            "convert.failed",
+            details={"message": str(payload.get("message") or "could not list resample algorithms")},
+        )
+    return {"algorithms": payload["algorithms"], "weights_policy": payload["weights_policy"]}
+
+
 def start_convert_batch(jobs: JobRegistry, params: dict[str, Any]) -> dict[str, Any]:
     """Queue convert.convert_batch and return its job id without blocking the reader."""
     if _selected_batch(params):
