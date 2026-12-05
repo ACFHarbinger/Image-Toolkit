@@ -8,8 +8,8 @@
 |---|---:|---:|---:|---:|
 | `middleware/src/csg/integrations/krita/pykrita/cel_shaded_generator/docker.py` | 1479 | 4 | 9 | 1492 |
 | `middleware/src/stitching/core/pipeline/run_stage.py` | 1107 | 132 | 72 | 1311 |
+| `middleware/src/services/media/gif_upscale/pipeline.py` | 972 | 14 | 30 | 1016 |
 | `middleware/src/csg/project/service.py` | 856 | 0 | 83 | 939 |
-| `middleware/src/services/media/gif_upscale/pipeline.py` | 853 | 12 | 29 | 894 |
 | `middleware/src/csg/integrations/krita/pykrita/cel_shaded_generator/color_docker.py` | 823 | 5 | 45 | 873 |
 | `middleware/src/services/media/gif_upscale/gpu_schedule.py` | 806 | 13 | 33 | 852 |
 | `gui/src/legacy/asp_gui/helpers/_progress_pipeline.py` | 789 | 39 | 43 | 871 |
@@ -56,4 +56,4 @@
 | `middleware/src/csg/learning/curriculum.py` | 422 | 0 | 10 | 432 |
 | `gui/src/tabs/core/image_extractor_subtab.py` | 418 | 27 | 20 | 465 |
 | `middleware/src/stitching/rendering/compositing/_plate_compositor.py` | 417 | 43 | 54 | 514 |
-| **TOTALS** | **186214** | **9500** | **20460** | **216174** |
+| **TOTALS** | **186461** | **9502** | **20480** | **216443** |
