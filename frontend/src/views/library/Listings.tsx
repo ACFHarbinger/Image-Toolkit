@@ -331,7 +331,7 @@ export function Listings({ hostClient }: ListingsProps) {
 
   const deleteRecord = async () => {
     setNotice("");
-    let params: MutateParams | null = null;
+    let params: MutateParams;
     if (kind === "image") {
       if (!selectedPath) {
         setNotice("Choose a record first.");

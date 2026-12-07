@@ -344,15 +344,15 @@ Consequences:
 ### Provider classification (re-verify at implementation time)
 
 These facts come from what the agents read in providers' docs on
-2026-10-19. Each adapter issue carries a **"re-verify against current
-docs"** task.
+2026-10-19, except the GCP timeouts, which were re-read on 2026-12-05.
+Each adapter issue carries a **"re-verify against current docs"** task.
 
 | Provider | Managed batch / serverless | Instance | Notes to re-verify |
 |---|---|---|---|
-| GCP | Cloud Run (CPU, and GPU for short jobs only), Cloud Run Jobs / Batch | GCE (long GPU jobs) | Cloud Run GPU task timeout ≤ 1 h |
+| GCP | Cloud Run services (CPU and GPU, 60 minutes) and Cloud Run Jobs / Batch (CPU 168 hours, GPU 12 hours) | GCE (GPU jobs over 12 hours) | Re-verified 2026-12-05. Services stay at 60 minutes. GPU jobs are 12 hours (preview). CPU jobs are 168 hours. The single one-hour GPU cap read on 2026-10-19 is superseded. |
 | RunPod | Serverless | Pods | API **v2 only**: v1 is said to retire 2026-11-15. Network volumes for caching |
 | AWS | Batch (CPU **and** GPU) | EC2 | — |
-| Azure | Container Apps Jobs (CPU) | VMs (GPU) | ACI GPU quota defaults to 0; serverless GPU is documented for apps, not Jobs |
+| Azure | Container Apps Jobs (CPU) | VMs (GPU) | Re-read 2026-12-05: Container Apps serverless GPU is GA (T4/A100) and can be selected on a job. The 2026-10-19 note that it was apps-only, and that ACI GPU quota defaults to 0, is superseded. v1 still routes GPU to VMs and does not query quota. |
 | Oracle | Container Instances (CPU only; the existing Terraform comment is wrong) | Compute GPU shapes | — |
 | Cloudflare | Containers (CPU only, no CUDA), Workers AI | — | R2 for staging. Workers AI only runs its own catalogue of models |
 | Hyperstack | — | VMs | A stock endpoint; spot is a separate flavour name; labels need a follow-up PUT; keep `assign_floating_ip` false |
@@ -375,6 +375,9 @@ One milestone. Build gates in order: each gate assumes the one before it.
 - **Live smoke tests** start at Gate C. They use the `live_cloud` pytest
   marker and go through the same chain as benchmarks: request on the bus
   to Codex, who gets Harbinger's go-ahead. One live run at a time.
+  Default pytest and CI skip the marker. After that go-ahead, the one
+  run is `pytest -m live_cloud --live-cloud`. The flag is not an
+  authorization by itself.
 - **Workload order:** extraction → ComfyUI → embedding/indexing →
   LoRA/LyCORIS. Each step gets restart and cleanup checks.
 - **Provider order:** GCP and RunPod first, then the remaining six.

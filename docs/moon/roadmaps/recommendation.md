@@ -1,7 +1,7 @@
 # Recommendation Engine — Implementation Roadmap
 
 This is the **master roadmap**. It tracks the phased build-out below; per-module engineering
-roadmaps live under [`docs/moon/roadmaps/`](roadmaps/). Completed items are recorded in
+roadmaps live under [`docs/moon/roadmaps/`](./). Completed items are recorded in
 [`docs/CHANGELOG.md`](../recommendation-changelog.md). System design is summarised in
 [`docs/ARCHITECTURE.md`](../../guides/recommendation-architecture.md).
 

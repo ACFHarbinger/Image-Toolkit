@@ -27,6 +27,7 @@ from .adapter import (
 )
 from .cost.caps import AdmissionSnapshot, admission_blockers
 from .leak import SweepReport, orphan_report, protection_record
+from .notify import Notifier, publish_terminal
 from .reconciler import (
     SUBMIT_FAILED,
     SUBMIT_OUT_OF_STOCK,
@@ -101,6 +102,8 @@ class JobEngine:
     # Re-runs preflight for a placement chosen without the user (scheduled start,
     # automatic fallback); returns a refusal reason, or None when it still passes.
     revalidator: Optional[Callable[[str, JobSpec], Optional[str]]] = None
+    # Set by CloudJobService from the user's notification settings (#839).
+    notifier: Optional[Notifier] = None
 
     # --- public -------------------------------------------------------------
 
@@ -254,10 +257,13 @@ class JobEngine:
         changed = False
         for action in actions:
             if isinstance(action, Transition):
+                src = self.store.jobs.state(job_id)
                 with transaction(self.store.db):
                     self.store.jobs.transition(job_id, action.to, action.reason)
                     if action.to in TERMINAL:
                         self.store.ledger.release_reservation(job_id)
+                if src is not action.to and action.to in TERMINAL:
+                    publish_terminal(self.notifier, self.store.jobs, job_id, action.to, action.reason)
                 changed = True
             elif isinstance(action, BeginAttempt):
                 refusal = self._first_start_refusal(job_id)

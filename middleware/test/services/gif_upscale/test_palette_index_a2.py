@@ -5,13 +5,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from middleware.src.services.media.gif_upscale.base import AlgorithmError
-from middleware.src.services.media.gif_upscale.encode import (
+from middleware.src.services.media.gif_upscale.encode import _shared_palette, index_frame
+from middleware.src.services.media.gif_upscale.palette_index import (
     _BAYER_8,
     _bayer_grid,
     _indexes,
-    _shared_palette,
     build_palette_lut,
-    index_frame,
 )
 
 
