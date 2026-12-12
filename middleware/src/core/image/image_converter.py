@@ -102,6 +102,7 @@ class ImageFormatConverter:
         ar_mode: str = "crop",
         output_filename_prefix: str = "",
         progress_callback: Optional[Callable[[int], None]] = None,
+        recursive: bool = False,
     ) -> List[str]:
         """
         Converts all images in a directory matching input_formats using the C++ backend.
@@ -126,7 +127,12 @@ class ImageFormatConverter:
         # --- Collect all paths ---
         all_paths = []
         for input_format in input_formats:
-            all_paths.extend(glob.glob(os.path.join(input_dir, f"*.{input_format}")))
+            pattern = (
+                os.path.join(input_dir, "**", f"*.{input_format}")
+                if recursive
+                else os.path.join(input_dir, f"*.{input_format}")
+            )
+            all_paths.extend(glob.glob(pattern, recursive=recursive))
 
         # Filter paths if no conversion needed
         if aspect_ratio is None:

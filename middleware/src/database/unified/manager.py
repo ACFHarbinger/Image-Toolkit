@@ -8,7 +8,7 @@ incident).
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List, Tuple
 
 
 class Management:
@@ -50,6 +50,10 @@ class Management:
 
     def integrity_check(self) -> bool:
         return self._db.integrity_check()
+
+    def foreign_key_check(self) -> List[Tuple]:
+        """Rows from ``PRAGMA foreign_key_check`` (empty means no violations)."""
+        return list(self._db.query("PRAGMA foreign_key_check", ()))
 
     def reset_database(self, backup_manifest_path=None) -> None:
         """Delete ALL rows from every user table.

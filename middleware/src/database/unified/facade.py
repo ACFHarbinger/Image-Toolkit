@@ -173,6 +173,12 @@ class UnifiedImageDatabase:
     def maintenance_reindex(self) -> None:
         self._management.reindex()
 
+    def integrity_check(self) -> bool:
+        return self._management.integrity_check()
+
+    def foreign_key_check(self) -> List[Tuple]:
+        return self._management.foreign_key_check()
+
     def reset_database(self) -> None:
         """Wipe all rows. Refuses without a verified backup manifest."""
         self._management.reset_database()
