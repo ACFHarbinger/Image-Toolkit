@@ -1,4 +1,4 @@
-// GENERATED — contract hash ea722120ad8fa351bac3b321f84c91a7ef6452903f1eab7771fe53292a7ece8f. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash 8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91. Do not edit; edit the schema and regenerate.
 
 export interface ConvertBatchParams {
   readonly input_dir: string;
@@ -8,9 +8,24 @@ export interface ConvertBatchParams {
   readonly quality?: 95;
   readonly recursive?: boolean;
   readonly overwrite?: boolean;
+  readonly paths?: Array<string>;
+  readonly action?: "convert" | "resample" | "reencode";
+  readonly width?: number;
+  readonly height?: number;
+  readonly algorithm?: "nearest" | "bilinear" | "bicubic" | "lanczos";
+  readonly video_codec?: "h264" | "hevc" | "av1" | "vp9" | "copy";
+  readonly audio_codec?: "aac" | "opus" | "mp3" | "flac" | "copy";
+  readonly crf?: number;
 }
 export interface ConvertBatchResult {
   readonly job_id: string;
+}
+export interface ConvertListDirParams {
+  readonly directory: string;
+}
+export interface ConvertListDirResult {
+  readonly files: Array<string>;
+  readonly error: string;
 }
 export interface ConvertParams {
   readonly input_path: string;
@@ -27,3 +42,19 @@ export interface ConvertResult {
   readonly elapsed_seconds?: number;
   readonly error?: string | null;
 }
+export type ListResampleAlgorithmsParams = Record<string, unknown>;
+export interface ListResampleAlgorithmsResult {
+  readonly algorithms: Array<ResampleAlgorithm>;
+  readonly weights_policy: WeightsPolicy;
+}
+export interface ResampleAlgorithm {
+  readonly id: string;
+  readonly content: string;
+  readonly kind: string;
+  readonly available: boolean;
+  readonly reason: string;
+  readonly containers?: Array<string>;
+  readonly family?: string;
+  readonly note?: string;
+}
+export type WeightsPolicy = "on_demand" | "prefetch_all" | "offline";

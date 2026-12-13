@@ -398,7 +398,8 @@ class ImageMergerTest:
         # stitch returns (status, pano_image)
         # Create a dummy pano image (numpy array)
         mock_pano = np.zeros((100, 200, 3), dtype=np.uint8)
-        mock_stitcher.stitch.return_value = (0, mock_pano)  # 0 is usually OK
+        mock_stitcher.estimateTransform.return_value = 0
+        mock_stitcher.composePanorama.return_value = (0, mock_pano)  # 0 is usually OK
 
         # Mock constants
         mock_cv2.Stitcher_OK = 0
@@ -417,7 +418,7 @@ class ImageMergerTest:
         assert os.path.exists(output_path)
         assert isinstance(result, Image.Image)
         mock_cv2.Stitcher_create.assert_called()
-        mock_stitcher.stitch.assert_called()
+        mock_stitcher.composePanorama.assert_called()
 
     @patch("src.core.image._engines.cv2")
     def test_merge_images_scan_stitch(self, mock_cv2, sample_images, output_dir):
@@ -431,7 +432,8 @@ class ImageMergerTest:
 
         # Mock successful stitch
         mock_pano = np.zeros((100, 200, 3), dtype=np.uint8)
-        mock_stitcher.stitch.return_value = (0, mock_pano)
+        mock_stitcher.estimateTransform.return_value = 0
+        mock_stitcher.composePanorama.return_value = (0, mock_pano)
 
         # Mock constants
         mock_cv2.Stitcher_OK = 0

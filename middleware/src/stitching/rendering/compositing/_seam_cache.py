@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+
 from middleware.src.constants import SEAM_CROP_BAND_PX
 
 from ._flags import _GRAPHCUT_SEAM, _get_seam_pool
@@ -90,11 +91,7 @@ def _prepare_seam_jobs(
         _bg_b = warped_bg[_fi_b]
         _bg_a_z = _bg_a[_y0:_y1] if _bg_a is not None else None
         _bg_b_z = _bg_b[_y0:_y1] if _bg_b is not None else None
-        _em_zone = [
-            em[_y0:_y1]
-            for em in (_eff_exclusion or [])
-            if em is not None and em.shape[0] >= _y1
-        ]
+        _em_zone = [em[_y0:_y1] for em in (_eff_exclusion or []) if em is not None and em.shape[0] >= _y1]
         _sem = _build_seam_cost_map(
             result[_y0:_y1].copy(),
             ((_bg_a_z.astype(np.uint8) * 255) if _bg_a_z is not None else None),
@@ -104,11 +101,7 @@ def _prepare_seam_jobs(
         _ov_wps_raw = (seam_overrides or {}).get(_k, {}).get("waypoints")
         _ov_wps = None
         if _ov_wps_raw:
-            _ov_wps = [
-                (int(x), int(y) - _y0)
-                for x, y in _ov_wps_raw
-                if 0 <= int(y) - _y0 < _y1 - _y0
-            ]
+            _ov_wps = [(int(x), int(y) - _y0) for x, y in _ov_wps_raw if 0 <= int(y) - _y0 < _y1 - _y0]
         _seam_jobs.append((_k, _fa_z, _fb_z, _sem, W, _y1 - _y0, _ov_wps))
     return _seam_jobs
 
@@ -146,9 +139,20 @@ def _precompute_seam_paths(
     _seam_cost_flags = _get_seam_cost_flags()
     _precomp_paths: dict = {}
     _seam_jobs = _prepare_seam_jobs(
-        boundaries, order, feathers, warped_norm, warped_bg, frame_keys,
-        seam_path_cache, seam_overrides, _eff_exclusion, _seam_cost_flags,
-        result, H, W, _precomp_paths
+        boundaries,
+        order,
+        feathers,
+        warped_norm,
+        warped_bg,
+        frame_keys,
+        seam_path_cache,
+        seam_overrides,
+        _eff_exclusion,
+        _seam_cost_flags,
+        result,
+        H,
+        W,
+        _precomp_paths,
     )
 
     if len(_seam_jobs) > 1:
@@ -184,23 +188,11 @@ def _get_or_compute_path_local(
     seam_overrides: dict | None,
 ) -> tuple[np.ndarray, np.ndarray]:
     path_local = _precomp_paths.get(k)
-    _em_zone_fb = [
-        em[y0_f:y1_f]
-        for em in (_eff_exclusion or [])
-        if em is not None and em.shape[0] >= y1_f
-    ]
+    _em_zone_fb = [em[y0_f:y1_f] for em in (_eff_exclusion or []) if em is not None and em.shape[0] >= y1_f]
     _sem_cost = _build_seam_cost_map(
         result_zone,
-        (
-            (bg_a_zone.astype(np.uint8) * 255)
-            if bg_a_zone is not None
-            else None
-        ),
-        (
-            (bg_b_zone.astype(np.uint8) * 255)
-            if bg_b_zone is not None
-            else None
-        ),
+        ((bg_a_zone.astype(np.uint8) * 255) if bg_a_zone is not None else None),
+        ((bg_b_zone.astype(np.uint8) * 255) if bg_b_zone is not None else None),
         exclusion_masks=_em_zone_fb or None,
     )
     if path_local is None:
@@ -210,14 +202,8 @@ def _get_or_compute_path_local(
                 _fb_wps_raw = (seam_overrides or {}).get(k, {}).get("waypoints")
                 _fb_wps = None
                 if _fb_wps_raw:
-                    _fb_wps = [
-                        (int(_wx), int(_wy) - y0_f)
-                        for _wx, _wy in _fb_wps_raw
-                        if 0 <= int(_wy) - y0_f < zone_h
-                    ]
-                path_local = _seam_cut(
-                    fa_zone, fb_zone, sem_cost=_sem_cost, waypoints=_fb_wps
-                )
+                    _fb_wps = [(int(_wx), int(_wy) - y0_f) for _wx, _wy in _fb_wps_raw if 0 <= int(_wy) - y0_f < zone_h]
+                path_local = _seam_cut(fa_zone, fb_zone, sem_cost=_sem_cost, waypoints=_fb_wps)
             except Exception:
                 path_local = np.full(W, zone_h // 2, dtype=np.int32)
         else:

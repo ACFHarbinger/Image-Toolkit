@@ -54,8 +54,7 @@ def build_context(
         "spend.month_after_job_usd": round(month_to_date_usd + estimate.total_usd, 2),
         "env.watchdog_configured": watchdog_configured,
     }
-    ctx.update({f"settings.{k}": v for k, v in settings.to_dict().items()
-                if isinstance(v, (int, float, bool, str))})
+    ctx.update({f"settings.{k}": v for k, v in settings.to_dict().items() if isinstance(v, (int, float, bool, str))})
     if manifest is not None:
         ctx.update(_capability_facts(spec, manifest))
     return ctx
@@ -68,7 +67,7 @@ def _capability_facts(spec: JobSpec, man: CapabilityManifest) -> Dict[str, Any]:
         "cap.mode_cpu_only": pl.mode in man.cpu_only_modes,
         "cap.gpu_class_offered": (not res.gpu_class) or res.gpu_class in man.gpu_classes,
         "cap.storage_supported": spec.storage in man.storage,
-        "cap.max_task_s": int(man.max_task_seconds.get(pl.mode.value, 0)),
+        "cap.max_task_s": man.task_limit_s(pl.mode, res.needs_gpu),
         "cap.supports_spot": man.supports_spot,
         "cap.region_known": (not man.regions) or pl.region in man.regions,
         "cap.native_deadline": man.native_deadline,

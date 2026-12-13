@@ -28,7 +28,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -36,32 +35,20 @@ from pathlib import Path
 from PIL import Image
 
 
-def _load_package(alias: str, src_dir: Path) -> None:
-    """Register ``src_dir`` under ``alias`` in ``sys.modules``, the same
-    collision-avoiding pattern ``backend/test/conftest.py`` uses for
-    ``asp_backend`` (see issue #3: this repo's and Image-Toolkit's
-    top-level ``backend`` packages share a name, so a raw absolute
-    ``backend.X`` import resolves inconsistently depending on which repo's
-    package Python's import system finds first — this script needs to be
-    run by file path (``python backend/benchmark/run_hugin.py``), not
-    ``-m backend.benchmark.run_hugin``, for the same reason). A no-op when
-    the alias is already registered (e.g. by Image-Toolkit's own
-    bootstrap)."""
+def _install_asp_backend() -> None:
+    """Alias ``asp_backend`` to ``middleware/src/stitching`` (see bootstrap.py)."""
     import importlib.util
 
-    if alias in sys.modules or not src_dir.is_dir():
-        return
-    spec = importlib.util.spec_from_file_location(
-        alias, src_dir / "__init__.py", submodule_search_locations=[str(src_dir)]
-    )
+    boot_path = Path(__file__).resolve().parent / "bootstrap.py"
+    spec = importlib.util.spec_from_file_location("_asp_bench_bootstrap", boot_path)
     if spec is None or spec.loader is None:
-        return
+        raise RuntimeError(f"missing ASP benchmark bootstrap: {boot_path}")
     module = importlib.util.module_from_spec(spec)
-    sys.modules[alias] = module
     spec.loader.exec_module(module)
+    module.install_asp_backend()
 
 
-_load_package("asp_backend", Path(__file__).resolve().parents[1] / "src")
+_install_asp_backend()
 
 from asp_backend.ingestion.frame_selection import smart_select_frames  # noqa: E402
 
@@ -103,10 +90,7 @@ def _smart_select_frames(frames_paths: list[str]) -> list[str]:
 
 
 def _collect_frames(dataset_dir: str) -> list[str]:
-    all_pngs = sorted(
-        glob.glob(os.path.join(dataset_dir, "*.png"))
-        + glob.glob(os.path.join(dataset_dir, "*.jpg"))
-    )
+    all_pngs = sorted(glob.glob(os.path.join(dataset_dir, "*.png")) + glob.glob(os.path.join(dataset_dir, "*.jpg")))
     return [
         p
         for p in all_pngs
@@ -117,9 +101,7 @@ def _collect_frames(dataset_dir: str) -> list[str]:
 
 
 def _run(cmd: list[str], cwd: str, env: dict) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=_TIMEOUT_SEC
-    )
+    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=_TIMEOUT_SEC)
 
 
 def _run_hugin_toolchain(frames: list[str], out_path: str) -> dict:
@@ -144,9 +126,16 @@ def _run_hugin_toolchain(frames: list[str], out_path: str) -> dict:
                 ["cpfind", "--linearmatch", "-o", "project_cp.pto", "project.pto"],
                 ["autooptimiser", "-a", "-l", "-s", "-o", "project_opt.pto", "project_cp.pto"],
                 [
-                    "pano_modify", "-p", _PROJECTION, "--fov=AUTO", "--canvas=AUTO",
-                    "--crop=AUTOOUTSIDE", "--output-cropped-tiff",
-                    "-o", "project_mod.pto", "project_opt.pto",
+                    "pano_modify",
+                    "-p",
+                    _PROJECTION,
+                    "--fov=AUTO",
+                    "--canvas=AUTO",
+                    "--crop=AUTOOUTSIDE",
+                    "--output-cropped-tiff",
+                    "-o",
+                    "project_mod.pto",
+                    "project_opt.pto",
                 ],
             ]
             for cmd in steps:
@@ -205,8 +194,12 @@ def _run_hugin_toolchain(frames: list[str], out_path: str) -> dict:
 
             def _enblend_cmd(*extra_flags: str) -> list[str]:
                 return [
-                    "enblend", "--parameter=overlap-check-threshold=0",
-                    *extra_flags, "-o", result_tif, *layers,
+                    "enblend",
+                    "--parameter=overlap-check-threshold=0",
+                    *extra_flags,
+                    "-o",
+                    result_tif,
+                    *layers,
                 ]
 
             proc = _run(_enblend_cmd(), cwd=tmp, env=env)
@@ -290,9 +283,7 @@ def process_dataset(dataset_dir: str, run_full: bool) -> dict | None:
 def _resolve_datasets(base_dir: str, args) -> list[str]:
     # Mirrors bench_anime_stitch.py's _resolve_datasets exactly (kept
     # standalone here so this script has no heavy torch/cv2-chain import).
-    all_dirs = sorted(
-        d for d in glob.glob(os.path.join(base_dir, "asp_test*")) if os.path.isdir(d)
-    )
+    all_dirs = sorted(d for d in glob.glob(os.path.join(base_dir, "asp_test*")) if os.path.isdir(d))
     if args.tests:
         name_set = set(args.tests)
         selected = [d for d in all_dirs if os.path.basename(d) in name_set]
@@ -310,10 +301,7 @@ def _resolve_datasets(base_dir: str, args) -> list[str]:
         selected = [
             d
             for d in all_dirs
-            if any(
-                os.path.basename(d) == f"asp_test{n:02d}" or os.path.basename(d) == f"asp_test{n}"
-                for n in nums
-            )
+            if any(os.path.basename(d) == f"asp_test{n:02d}" or os.path.basename(d) == f"asp_test{n}" for n in nums)
         ]
     elif args.first:
         selected = all_dirs[: args.first]
@@ -324,7 +312,9 @@ def _resolve_datasets(base_dir: str, args) -> list[str]:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--tests", nargs="+", metavar="NAME", help="Specific dataset names (e.g. asp_test04 asp_test27)")
+    parser.add_argument(
+        "--tests", nargs="+", metavar="NAME", help="Specific dataset names (e.g. asp_test04 asp_test27)"
+    )
     parser.add_argument("--range", metavar="SPEC", help='Numeric range "1-10" or comma list "1,3,5"')
     parser.add_argument("--first", type=int, metavar="N", help="Run only the first N datasets in sorted order")
     parser.add_argument("--full", action="store_true", help="Also generate the full-raw-frame-set variant (slower)")
@@ -349,6 +339,7 @@ def main():
     print(f"Processing {len(datasets)} dataset(s) with the Hugin toolchain…")
     results = []
     import concurrent.futures
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         futures = {executor.submit(process_dataset, d, args.full): d for d in datasets}
         for future in concurrent.futures.as_completed(futures):

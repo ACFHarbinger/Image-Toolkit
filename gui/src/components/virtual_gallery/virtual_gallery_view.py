@@ -437,8 +437,11 @@ class VirtualGalleryView(QListView):
         # A click on empty viewport space should clear the current selection
         # unless the user is extending it (marquee / modifier-held) — the
         # QLabel galleries treat blank-area clicks as "deselect everything".
+        # Not in MultiSelection (Merge tab): there the selection is the merge
+        # list, and only Ctrl+D or toggling items should empty it.
         if (
             self._gallery_model is not None
+            and self.selectionMode() != QAbstractItemView.SelectionMode.MultiSelection
             and not self.indexAt(event.position().toPoint()).isValid()
             and not (event.modifiers()
                      & (Qt.KeyboardModifier.ControlModifier

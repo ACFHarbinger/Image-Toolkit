@@ -174,6 +174,61 @@ class TestGeneratedArtifacts:
         assert result.returncode == 0, result.stdout + result.stderr
 
 
+class TestListResampleAlgorithms:
+    """convert.list_resample_algorithms (#1144): backends, reasons, weights policy."""
+
+    def _result_validator(self):
+        raw = json.loads((ROOT / "schemas" / "capability" / "convert.json").read_text(encoding="utf-8"))
+        return jsonschema.Draft202012Validator(
+            {"$ref": f"{raw['$id']}#/$defs/ListResampleAlgorithmsResult"},
+            registry=_registry(),
+        )
+
+    def test_method_is_registered(self):
+        _schemas, methods = generate.load_inputs()
+        row = next(item for item in methods["method"] if item["name"] == "convert.list_resample_algorithms")
+        assert row["params"] == "convert.ListResampleAlgorithmsParams"
+        assert row["result"] == "convert.ListResampleAlgorithmsResult"
+        assert row["capability"] == "convert"
+
+    def test_result_requires_a_reason_and_the_weights_policy(self):
+        validator = self._result_validator()
+        reason = "weights are not cached and gif_upscale.weights_policy is offline."
+        payload = {
+            "algorithms": [
+                {"id": "lanczos", "content": "any", "kind": "classical", "available": True, "reason": ""},
+                {
+                    "id": "realesrgan-anime-6b",
+                    "content": "anime",
+                    "kind": "neural",
+                    "available": False,
+                    "reason": reason,
+                },
+            ],
+            "weights_policy": "on_demand",
+        }
+        assert validator.is_valid(payload)
+        assert validator.is_valid({**payload, "weights_policy": "offline"})
+        assert validator.is_valid({**payload, "weights_policy": "prefetch_all"})
+        assert not validator.is_valid({**payload, "weights_policy": "sometimes"})
+        assert not validator.is_valid({k: v for k, v in payload.items() if k != "weights_policy"})
+        unavailable = dict(payload["algorithms"][1])
+        del unavailable["reason"]
+        assert not validator.is_valid({**payload, "algorithms": [unavailable]})
+
+    def test_generated_types_keep_the_default_policy_token(self):
+        module = _load_generated_python()
+        assert module.WeightsPolicy.ON_DEMAND.value == "on_demand"
+        row = module.ResampleAlgorithm(
+            id="realesrgan-anime-6b",
+            content="anime",
+            kind="neural",
+            available=False,
+            reason="weights are not cached",
+        )
+        assert row.reason == "weights are not cached"
+
+
 class TestEventFixtures:
     """Shared fixtures consumed by the EventHub TS tests (#878).
 

@@ -1,4 +1,4 @@
-# GENERATED — contract hash ea722120ad8fa351bac3b321f84c91a7ef6452903f1eab7771fe53292a7ece8f. Do not edit; edit the schema and regenerate.
+# GENERATED — contract hash 8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91. Do not edit; edit the schema and regenerate.
 """Generated bridge-contract types. Typing-only: boundary validation of
 envelopes is the bridge package's job (#875).
 """
@@ -10,15 +10,70 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 @dataclass(frozen=True)
+class AuthApplyProfileParams:
+    account: str
+    profile: str
+
+
+@dataclass(frozen=True)
+class AuthApplyProfileResult:
+    success: bool
+    account: str
+    profile: str
+    message: str
+    theme: str
+    tab_configurations: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class AuthGuestParams:
+    username: (str | None) | None = None
+
+
+@dataclass(frozen=True)
+class AuthGuestResult:
+    success: bool
+    account: str
+    anonymous: bool
+    message: str
+
+
+@dataclass(frozen=True)
+class AuthLockParams:
+    account: str
+
+
+@dataclass(frozen=True)
+class AuthLockResult:
+    success: bool
+    account: str
+
+
+@dataclass(frozen=True)
 class AuthStatusParams:
     account: str
 
 
 @dataclass(frozen=True)
 class AuthStatusResult:
-    unlocked: Literal[False]
+    unlocked: bool
     account: str
-    reason: Literal["unlock stays on the C++ session"]
+    reason: str
+
+
+@dataclass(frozen=True)
+class AuthUnlockParams:
+    account: str
+    password: str
+
+
+@dataclass(frozen=True)
+class AuthUnlockResult:
+    success: bool
+    account: str
+    message: str
+    profiles: (list[str]) | None = None
+    credentials: (list[str]) | None = None
 
 
 @dataclass(frozen=True)
@@ -265,11 +320,30 @@ class ConvertBatchParams:
     quality: Literal[95] | None = None
     recursive: bool | None = None
     overwrite: bool | None = None
+    paths: (list[str]) | None = None
+    action: str | None = None
+    width: int | None = None
+    height: int | None = None
+    algorithm: str | None = None
+    video_codec: str | None = None
+    audio_codec: str | None = None
+    crf: int | None = None
 
 
 @dataclass(frozen=True)
 class ConvertBatchResult:
     job_id: str
+
+
+@dataclass(frozen=True)
+class ConvertListDirParams:
+    directory: str
+
+
+@dataclass(frozen=True)
+class ConvertListDirResult:
+    files: list[str]
+    error: str
 
 
 @dataclass(frozen=True)
@@ -289,6 +363,30 @@ class ConvertResult:
     size_bytes: int | None = None
     elapsed_seconds: float | None = None
     error: (str | None) | None = None
+
+
+@dataclass(frozen=True)
+class ListResampleAlgorithmsResult:
+    algorithms: list[ResampleAlgorithm]
+    weights_policy: WeightsPolicy
+
+
+@dataclass(frozen=True)
+class ResampleAlgorithm:
+    id: str
+    content: str
+    kind: str
+    available: bool
+    reason: str
+    containers: (list[str]) | None = None
+    family: str | None = None
+    note: str | None = None
+
+
+class WeightsPolicy(str, enum.Enum):
+    ON_DEMAND = "on_demand"
+    PREFETCH_ALL = "prefetch_all"
+    OFFLINE = "offline"
 
 
 @dataclass(frozen=True)
@@ -723,6 +821,39 @@ class BridgeEvent:
 
 
 @dataclass(frozen=True)
+class ExtractorCutParams:
+    path: str
+    output_dir: str
+    arrangement: str
+    frame_width: int
+    frame_height: int
+    offset_x: int
+    offset_y: int
+    spacing: int
+    include_partial: bool
+
+
+@dataclass(frozen=True)
+class ExtractorJobResult:
+    job_id: str
+
+
+@dataclass(frozen=True)
+class ExtractorRangeParams:
+    path: str
+    start_seconds: float
+    end_seconds: float
+    output_path: str
+
+
+@dataclass(frozen=True)
+class ExtractorSnapshotParams:
+    path: str
+    time_seconds: float
+    output_path: str
+
+
+@dataclass(frozen=True)
 class ProbeParams:
     path: str
 
@@ -773,6 +904,15 @@ class ExportDocumentResult:
 
 
 @dataclass(frozen=True)
+class HieLayer:
+    id: str
+    name: str
+    visible: bool
+    opacity: float
+    blend_mode: (str | None) | None = None
+
+
+@dataclass(frozen=True)
 class ListCapabilitiesResult:
     capabilities: list[str]
     models_available: list[str]
@@ -794,6 +934,27 @@ class OpenDocumentResult:
     width: int
     height: int
     elapsed_seconds: float
+    error: (str | None) | None = None
+
+
+@dataclass(frozen=True)
+class RenderViewportParams:
+    document_id: str
+    zoom: (float | None) | None = None
+    pan_x: (float | None) | None = None
+    pan_y: (float | None) | None = None
+    viewport_width: (int | None) | None = None
+    viewport_height: (int | None) | None = None
+
+
+@dataclass(frozen=True)
+class RenderViewportResult:
+    success: bool
+    document_id: str
+    elapsed_seconds: float
+    width: int | None = None
+    height: int | None = None
+    layers: (list[HieLayer]) | None = None
     error: (str | None) | None = None
 
 
@@ -962,6 +1123,7 @@ class CatalogResult:
     available: bool
     groups: list[AdminGroupRecord]
     tags: list[TagRecord]
+    tables: list[str]
 
 
 class MutateAction(str, enum.Enum):
@@ -972,6 +1134,11 @@ class MutateAction(str, enum.Enum):
     REMOVE_SUBGROUP = "remove_subgroup"
     REMOVE_TAG = "remove_tag"
     MERGE_TAGS = "merge_tags"
+    RENAME_GROUP = "rename_group"
+    RENAME_SUBGROUP = "rename_subgroup"
+    RENAME_TAG = "rename_tag"
+    UPDATE_TAG = "update_tag"
+    DELETE_IMAGE = "delete_image"
 
 
 @dataclass(frozen=True)
@@ -1082,6 +1249,21 @@ class ConcatenateResult:
 
 
 @dataclass(frozen=True)
+class MergePlaceParams:
+    placements: list[MergePlacement]
+    output_path: str
+
+
+@dataclass(frozen=True)
+class MergePlacement:
+    path: str
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
 class PrefsDescribeParams:
     account: str
 
@@ -1091,6 +1273,78 @@ class PrefsDescribeResult:
     sections: list[str]
     credentials_changed: Literal[False]
     reason: Literal["credentials stay on the C++ vault session"]
+
+
+@dataclass(frozen=True)
+class PrefsGallery:
+    thumbnail_size: int
+    page_size: int
+    confirm_deletions: bool
+    recursive_scan: bool
+
+
+@dataclass(frozen=True)
+class PrefsGetParams:
+    account: str
+
+
+@dataclass(frozen=True)
+class PrefsGetResult:
+    account: str
+    profiles: PrefsProfiles
+    gallery: PrefsGallery
+    logging: PrefsLogging
+    shortcuts: list[PrefsShortcut]
+
+
+@dataclass(frozen=True)
+class PrefsLogging:
+    level: str
+    file_logging: bool
+
+
+@dataclass(frozen=True)
+class PrefsProfiles:
+    startup_category: str
+    startup_tab: str
+
+
+@dataclass(frozen=True)
+class PrefsSetParams:
+    account: str
+    profiles: PrefsProfiles
+    gallery: PrefsGallery
+    logging: PrefsLogging
+    current_password: str | None = None
+    new_password: str | None = None
+    shortcut: PrefsShortcutOverride | None = None
+
+
+@dataclass(frozen=True)
+class PrefsSetResult:
+    success: bool
+    reason: str
+    credentials_changed: bool
+    account: str
+    profiles: PrefsProfiles
+    gallery: PrefsGallery
+    logging: PrefsLogging
+    shortcuts: list[PrefsShortcut]
+
+
+@dataclass(frozen=True)
+class PrefsShortcut:
+    id: str
+    description: str
+    scope: str
+    default: str
+    custom: str
+
+
+@dataclass(frozen=True)
+class PrefsShortcutOverride:
+    action: str
+    chord: str
 
 
 @dataclass(frozen=True)
@@ -1299,6 +1553,48 @@ class CompareResult:
 
 
 @dataclass(frozen=True)
+class SimilarityScanParams:
+    directory: str
+    threshold: int
+
+
+@dataclass(frozen=True)
+class StitchCanvasParams:
+    input_dir: str
+    preset: (str | None) | None = None
+
+
+@dataclass(frozen=True)
+class StitchCanvasResult:
+    success: bool
+    num_frames: int
+    elapsed_seconds: float
+    width: int | None = None
+    height: int | None = None
+    frames: (list[str]) | None = None
+    error: (str | None) | None = None
+
+
+@dataclass(frozen=True)
+class StitchRunParams:
+    input_dir: str
+    output_path: (str | None) | None = None
+    preset: (str | None) | None = None
+    blend_mode: (str | None) | None = None
+
+
+@dataclass(frozen=True)
+class StitchRunResult:
+    success: bool
+    frames_processed: int
+    elapsed_seconds: float
+    output_path: (str | None) | None = None
+    canvas_width: (int | None) | None = None
+    canvas_height: (int | None) | None = None
+    error: (str | None) | None = None
+
+
+@dataclass(frozen=True)
 class StitchStatusParams:
     route: str
 
@@ -1306,8 +1602,13 @@ class StitchStatusParams:
 @dataclass(frozen=True)
 class StitchStatusResult:
     route: str
-    started: Literal[False]
-    reason: Literal["stitch pipeline is not started"]
+    started: bool
+    reason: str
+    panel: (str | None) | None = None
+    stage: (str | None) | None = None
+    canvas_width: (int | None) | None = None
+    canvas_height: (int | None) | None = None
+    frames_count: (int | None) | None = None
 
 
 @dataclass(frozen=True)
@@ -1415,6 +1716,39 @@ class SlideshowToggleResult:
 
 
 @dataclass(frozen=True)
+class WallpaperGraphEdge:
+    source: str
+    target: str
+
+
+@dataclass(frozen=True)
+class WallpaperGraphNode:
+    id: str
+    path: str
+    duration_seconds: int
+
+
+@dataclass(frozen=True)
+class WallpaperGraphParams:
+    update: bool
+    path: str
+    nodes: (list[WallpaperGraphNode]) | None = None
+    edges: (list[WallpaperGraphEdge]) | None = None
+    end_behavior: str | None = None
+    end_color: str | None = None
+
+
+@dataclass(frozen=True)
+class WallpaperGraphResult:
+    path: str
+    nodes: list[WallpaperGraphNode]
+    edges: list[WallpaperGraphEdge]
+    end_behavior: str
+    end_color: str
+    error: str
+
+
+@dataclass(frozen=True)
 class ActionItem:
     type: str
     param: str | None = None
@@ -1490,6 +1824,9 @@ SummaryParams = dict[str, Any]
 
 
 CloudSetupEmptyParams = dict[str, Any]
+
+
+ListResampleAlgorithmsParams = dict[str, Any]
 
 
 CrawlerSupportedParams = dict[str, Any]

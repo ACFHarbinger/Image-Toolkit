@@ -1,7 +1,7 @@
 """
 Phase 8 — Cross-encoder reranker using bge-reranker-v2-m3.
 
-Sits between the HybridRetriever (top-200) and the Scorer to improve
+Sits between the HybridRetriever (capped candidate pool) and the Scorer to improve
 precision before applying business-logic decay functions.
 
 The reranker scores each (query, item_text) pair and re-orders candidates
@@ -34,9 +34,7 @@ def _get_reranker(model_name: str):
         try:
             from FlagEmbedding import FlagReranker
         except ImportError as e:
-            raise RuntimeError(
-                "FlagEmbedding not installed. Run: pip install 'FlagEmbedding>=1.3.5'"
-            ) from e
+            raise RuntimeError("FlagEmbedding not installed. Run: pip install 'FlagEmbedding>=1.3.5'") from e
         t0 = time.perf_counter()
         logger.info("Loading reranker %s…", model_name)
         _reranker_model = FlagReranker(model_name, use_fp16=True)
@@ -64,7 +62,8 @@ class Reranker:
         top_n: Optional[int] = None,
     ) -> list[ScoredCandidate]:
         """
-        Re-rank *candidates* using the cross-encoder and return the top *top_n*.
+        Re-rank *candidates* using the cross-encoder and return the top *top_n*
+        (all of them when *top_n* is None).
 
         Each candidate's ``rrf_score`` is replaced with the cross-encoder score
         (normalised to [0, 1] via sigmoid) to feed the downstream Scorer.
@@ -73,7 +72,7 @@ class Reranker:
         """
         if not candidates:
             return candidates
-        n = top_n or self._cfg.rerank_top_n
+        n = top_n or len(candidates)
 
         try:
             reranker = _get_reranker(self._cfg.rerank_model)
@@ -82,7 +81,7 @@ class Reranker:
             return candidates[:n]
 
         try:
-            pairs = [(query, c.item.dense_text[:512]) for c in candidates]
+            pairs = [(query, c.item.dense_text[: self._cfg.rerank_max_chars]) for c in candidates]
             scores = reranker.compute_score(pairs, normalize=True)
 
             if not isinstance(scores, (list, tuple)):
@@ -95,7 +94,8 @@ class Reranker:
             )
             return [
                 # pyrefly: ignore [bad-argument-type]
-                c.model_copy(update={"rrf_score": float(s)}) for c, s in reranked[:n]
+                c.model_copy(update={"rrf_score": float(s)})
+                for c, s in reranked[:n]
             ]
         except Exception as exc:
             logger.warning("Reranking failed (%s) — using original order.", exc)

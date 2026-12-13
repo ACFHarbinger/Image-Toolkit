@@ -6,16 +6,18 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
-from middleware.src.stitching.core.stateless import _luma
+
 from middleware.src.constants import (
     ECC_EPS,
     ECC_MAX_DRIFT,
     ECC_MAX_ITER,
     ECC_PYRAMID_LEVELS,
 )
+from middleware.src.stitching.core.stateless import _luma
 
 try:
     import backend as _batch_ecc
+
     _BATCH_ECC = (
         getattr(_batch_ecc, "__file__", None) is not None
         and hasattr(_batch_ecc, "fg_register")
@@ -102,13 +104,19 @@ def _ecc_refine(
                 try:
                     if _BATCH_ECC:
                         M_s = _batch_ecc.fg_register.ecc_refine(
-                            r_s, s_s, M_s, ecc_m_s,
+                            r_s,
+                            s_s,
+                            M_s,
+                            ecc_m_s,
                             cv2.MOTION_TRANSLATION,
-                            ECC_MAX_ITER, ECC_EPS,
+                            ECC_MAX_ITER,
+                            ECC_EPS,
                         )
                     else:
                         _, _M_s_raw = cv2.findTransformECC(
-                            r_s, s_s, M_s,
+                            r_s,
+                            s_s,
+                            M_s,
                             cv2.MOTION_TRANSLATION,
                             criteria,
                             ecc_m_s,  # type: ignore[arg-type] # cv2-stub gap: inputMask=None is valid (no mask)
@@ -125,13 +133,8 @@ def _ecc_refine(
             tx_i_new = M_prev[0, 2] - tx_rel_ec
             ty_i_new = M_prev[1, 2] - ty_rel_ec
 
-            if (
-                abs(tx_i_new - M_i[0, 2]) > ECC_MAX_DRIFT
-                or abs(ty_i_new - M_i[1, 2]) > ECC_MAX_DRIFT
-            ):
-                print(
-                    f"[Stitch]   ECC frame {i}: correction clamped; keeping BA result."
-                )
+            if abs(tx_i_new - M_i[0, 2]) > ECC_MAX_DRIFT or abs(ty_i_new - M_i[1, 2]) > ECC_MAX_DRIFT:
+                print(f"[Stitch]   ECC frame {i}: correction clamped; keeping BA result.")
                 refined.append(M_i)
                 continue
 
@@ -139,9 +142,7 @@ def _ecc_refine(
             M_out[0, 2] = tx_i_new
             M_out[1, 2] = ty_i_new
             refined.append(M_out)
-            print(
-                f"[Stitch]   ECC frame {i}: refined global dx={M_out[0, 2]:.2f} dy={M_out[1, 2]:.2f}"
-            )
+            print(f"[Stitch]   ECC frame {i}: refined global dx={M_out[0, 2]:.2f} dy={M_out[1, 2]:.2f}")
 
         except Exception as e:
             print(f"[Stitch]   ECC frame {i} failed ({e}); keeping BA result.")

@@ -1,4 +1,4 @@
-// GENERATED — contract hash ea722120ad8fa351bac3b321f84c91a7ef6452903f1eab7771fe53292a7ece8f. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash 8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91. Do not edit; edit the schema and regenerate.
 
 export interface EditParams {
   readonly document_id: string;
@@ -26,6 +26,13 @@ export interface ExportDocumentResult {
   readonly elapsed_seconds: number;
   readonly error?: string | null;
 }
+export interface HieLayer {
+  readonly id: string;
+  readonly name: string;
+  readonly visible: boolean;
+  readonly opacity: number;
+  readonly blend_mode?: string | null;
+}
 export type ListCapabilitiesParams = Record<string, unknown>;
 export interface ListCapabilitiesResult {
   readonly capabilities: Array<string>;
@@ -43,6 +50,23 @@ export interface OpenDocumentResult {
   readonly frame_count: number;
   readonly width: number;
   readonly height: number;
+  readonly elapsed_seconds: number;
+  readonly error?: string | null;
+}
+export interface RenderViewportParams {
+  readonly document_id: string;
+  readonly zoom?: number | null;
+  readonly pan_x?: number | null;
+  readonly pan_y?: number | null;
+  readonly viewport_width?: number | null;
+  readonly viewport_height?: number | null;
+}
+export interface RenderViewportResult {
+  readonly success: boolean;
+  readonly document_id: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly layers?: Array<HieLayer>;
   readonly elapsed_seconds: number;
   readonly error?: string | null;
 }

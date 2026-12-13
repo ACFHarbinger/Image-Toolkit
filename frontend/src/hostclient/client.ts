@@ -6,6 +6,8 @@ import type {
   SlideshowConfigResult,
   SlideshowToggleParams,
   SlideshowToggleResult,
+  WallpaperGraphParams,
+  WallpaperGraphResult,
 } from "../../../contracts/generated/ts";
 import type { ScanDirectoryParams, ScanDirectoryResult, SaveMetadataParams, SaveMetadataResult, SuggestTagsParams, SuggestTagsResult } from "../../../contracts/generated/ts";
 import type { ExecuteParams, ExecuteResult, SequenceParams, SequenceResult } from "../../../contracts/generated/ts";
@@ -38,6 +40,10 @@ import type {
   CancelResult,
   ConvertBatchParams,
   ConvertBatchResult,
+  ConvertListDirParams,
+  ConvertListDirResult,
+  ListResampleAlgorithmsParams,
+  ListResampleAlgorithmsResult,
   CloudSubmitParams,
   CloudSubmitResult,
   EntityReconDescribeResult,
@@ -52,14 +58,31 @@ import type {
   DifferenceResult,
   ConcatenateParams,
   ConcatenateResult,
+  MergePlaceParams,
   CompareParams,
   CompareResult,
+  AuthApplyProfileParams,
+  AuthApplyProfileResult,
+  AuthGuestParams,
+  AuthGuestResult,
+  AuthLockParams,
+  AuthLockResult,
+  SimilarityScanParams,
   AuthStatusParams,
   AuthStatusResult,
+  AuthUnlockParams,
+  AuthUnlockResult,
   ProbeParams,
   ProbeResult,
+  ExtractorSnapshotParams,
+  ExtractorRangeParams,
+  ExtractorJobResult,
+  ExtractorCutParams,
   StitchStatusResult,
   PrefsDescribeResult,
+  PrefsGetResult,
+  PrefsSetParams,
+  PrefsSetResult,
   LogsReadParams,
   LogsReadResult,
   MetadataDescribeParams,
@@ -269,14 +292,39 @@ export class HostClient {
     return this.send<ConcatenateResult>("merge.concatenate", params as unknown as Record<string, unknown>);
   }
 
+  async mergePlace(params: MergePlaceParams): Promise<ConcatenateResult> {
+    await this.connect();
+    return this.send<ConcatenateResult>("merge.place", params as unknown as Record<string, unknown>);
+  }
+
   async similarityCompare(params: CompareParams): Promise<CompareResult> {
     await this.connect();
     return this.send<CompareResult>("similarity.compare", params as unknown as Record<string, unknown>);
   }
 
+  async similarityScan(params: SimilarityScanParams): Promise<CompareResult> {
+    await this.connect();
+    return this.send<CompareResult>("similarity.scan", params as unknown as Record<string, unknown>);
+  }
+
   async extractorProbe(params: ProbeParams): Promise<ProbeResult> {
     await this.connect();
     return this.send<ProbeResult>("extractor.probe", params as unknown as Record<string, unknown>);
+  }
+
+  async extractorSnapshot(params: ExtractorSnapshotParams): Promise<ExtractorJobResult> {
+    await this.connect();
+    return this.send<ExtractorJobResult>("extractor.snapshot", params as unknown as Record<string, unknown>);
+  }
+
+  async extractorExtractRange(params: ExtractorRangeParams): Promise<ExtractorJobResult> {
+    await this.connect();
+    return this.send<ExtractorJobResult>("extractor.extract_range", params as unknown as Record<string, unknown>);
+  }
+
+  async extractorCutSheet(params: ExtractorCutParams): Promise<ExtractorJobResult> {
+    await this.connect();
+    return this.send<ExtractorJobResult>("extractor.cut_sheet", params as unknown as Record<string, unknown>);
   }
 
   async stitchStatus(route: string): Promise<StitchStatusResult> {
@@ -314,6 +362,26 @@ export class HostClient {
     return this.send<AuthStatusResult>("auth.status", params as unknown as Record<string, unknown>);
   }
 
+  async authUnlock(params: AuthUnlockParams): Promise<AuthUnlockResult> {
+    await this.connect();
+    return this.send<AuthUnlockResult>("auth.unlock", params as unknown as Record<string, unknown>);
+  }
+
+  async authGuest(params: AuthGuestParams): Promise<AuthGuestResult> {
+    await this.connect();
+    return this.send<AuthGuestResult>("auth.guest", params as unknown as Record<string, unknown>);
+  }
+
+  async authApplyProfile(params: AuthApplyProfileParams): Promise<AuthApplyProfileResult> {
+    await this.connect();
+    return this.send<AuthApplyProfileResult>("auth.apply_profile", params as unknown as Record<string, unknown>);
+  }
+
+  async authLock(params: AuthLockParams): Promise<AuthLockResult> {
+    await this.connect();
+    return this.send<AuthLockResult>("auth.lock", params as unknown as Record<string, unknown>);
+  }
+
   async cloudOfferPrefill(params: PrefillParams): Promise<PrefillResult> {
     await this.connect();
     return this.send<PrefillResult>("cloud_offer.prefill", params as unknown as Record<string, unknown>);
@@ -322,6 +390,21 @@ export class HostClient {
   async convert(params: ConvertParams): Promise<ConvertResult> {
     await this.connect();
     return this.send<ConvertResult>("convert.convert", params as unknown as Record<string, unknown>);
+  }
+
+  async convertListDir(params: ConvertListDirParams): Promise<ConvertListDirResult> {
+    await this.connect();
+    return this.send<ConvertListDirResult>("convert.list_dir", params as unknown as Record<string, unknown>);
+  }
+
+  async listResampleAlgorithms(
+    params: ListResampleAlgorithmsParams = {},
+  ): Promise<ListResampleAlgorithmsResult> {
+    await this.connect();
+    return this.send<ListResampleAlgorithmsResult>(
+      "convert.list_resample_algorithms",
+      params as unknown as Record<string, unknown>,
+    );
   }
 
   async convertBatch(params: ConvertBatchParams): Promise<ConvertBatchResult> {
@@ -357,6 +440,18 @@ export class HostClient {
   async prefsDescribe(account: string): Promise<PrefsDescribeResult> {
     await this.connect();
     return this.send<PrefsDescribeResult>("prefs.describe", { account });
+  }
+
+  /** Read the settings window. Does not open the vault or the log directory. */
+  async prefsGet(account: string): Promise<PrefsGetResult> {
+    await this.connect();
+    return this.send<PrefsGetResult>("prefs.get", { account });
+  }
+
+  /** Write profiles, gallery, logging, and one shortcut override. */
+  async prefsSet(params: PrefsSetParams): Promise<PrefsSetResult> {
+    await this.connect();
+    return this.send<PrefsSetResult>("prefs.set", params as unknown as Record<string, unknown>);
   }
 
   async listLibraryImages(params: ListImagesParams = {}): Promise<ListImagesResult> {
@@ -438,6 +533,11 @@ export class HostClient {
   async wallpaperSlideshowToggle(params: SlideshowToggleParams): Promise<SlideshowToggleResult> {
     await this.connect();
     return this.send<SlideshowToggleResult>("wallpaper.slideshow_toggle", params as unknown as Record<string, unknown>);
+  }
+
+  async wallpaperMonitorGraph(params: WallpaperGraphParams): Promise<WallpaperGraphResult> {
+    await this.connect();
+    return this.send<WallpaperGraphResult>("wallpaper.monitor_graph", params as unknown as Record<string, unknown>);
   }
 
   async crawlerCrawl(params: CrawlParams): Promise<CrawlResult> {

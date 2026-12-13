@@ -55,13 +55,18 @@ class ExtractorExtractionExecutionController(TabBoundController):
         if not self.video_path:
             return
 
-        # Pause player if running
-        if self.use_internal_player and self.media_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
-            self.media_player.pause()
+        player = self._media_player if self.use_internal_player else None
+        if player is not None and player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            player.pause()
             self.btn_play.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
 
-        # Use current player position as starting point if possible
-        start_ms = self.media_player.position() if self.use_internal_player else self.start_time_ms
+        # Open the picker at the watch position; the user adjusts from there.
+        if player is not None:
+            start_ms = player.position()
+        else:  # player not built yet (restored session) or external player
+            start_ms = int(
+                getattr(self, "_pending_media_position", 0) or getattr(self, "start_time_ms", 0) or 0
+            )
 
         dlg = FrameSelectionDialog(self.video_path, start_ms=start_ms, parent=self.tab)
         if dlg.exec() == QDialog.DialogCode.Accepted:
@@ -163,8 +168,6 @@ class ExtractorExtractionExecutionController(TabBoundController):
         # Also disable browsing while extracting to avoid path changes
         self.btn_browse.setEnabled(enabled)
         self.btn_browse_extract.setEnabled(enabled)
-        if hasattr(self, "btn_send_to_train"):
-            self.btn_send_to_train.setEnabled(enabled)
 
         # Show/hide action buttons vs cancel button
         self.btn_extract_range.setVisible(enabled)

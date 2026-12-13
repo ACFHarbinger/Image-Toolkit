@@ -244,13 +244,9 @@ class ExtractorVideoSessionConfigController(TabBoundController):
         self.video_container_widget.setVisible(True)
         self.extract_group.setVisible(True)
 
-        self.btn_snapshot.setEnabled(
-            bool(getattr(self, "start_time_ms", 0))
-        )
-        if not getattr(self, "start_time_ms", 0):
-            self.btn_snapshot.setText("📸 Snapshot (Set Start First)")
-        else:
-            self.btn_snapshot.setText("📸 Snapshot Frame")
+        # Snapshot opens a frame picker at the playback position; no Start needed.
+        self.btn_snapshot.setEnabled(True)
+        self.btn_snapshot.setText("📸 Snapshot Frame")
 
         self.btn_set_start.setEnabled(True)
         self.btn_set_end.setEnabled(True)

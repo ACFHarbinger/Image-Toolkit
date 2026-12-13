@@ -48,9 +48,7 @@ def parse_aspect_ratio(spec: str) -> float:
         generic ``"W:H"`` parser — only the roadmap targets are supported.
     """
     if spec not in _ASPECT_RATIOS:
-        raise ValueError(
-            f"unsupported aspect ratio {spec!r}; only {sorted(_ASPECT_RATIOS)} are valid"
-        )
+        raise ValueError(f"unsupported aspect ratio {spec!r}; only {sorted(_ASPECT_RATIOS)} are valid")
     return _ASPECT_RATIOS[spec]
 
 

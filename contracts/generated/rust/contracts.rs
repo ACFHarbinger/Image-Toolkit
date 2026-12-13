@@ -1,8 +1,49 @@
-// GENERATED — contract hash ea722120ad8fa351bac3b321f84c91a7ef6452903f1eab7771fe53292a7ece8f. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash 8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91. Do not edit; edit the schema and regenerate.
 // `const` fields degrade to their scalar type; the framing layer (#875)
 // enforces exact values.
 
 use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AuthApplyProfileParams {
+    pub account: String,
+    pub profile: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AuthApplyProfileResult {
+    pub success: bool,
+    pub account: String,
+    pub profile: String,
+    pub message: String,
+    pub theme: String,
+    pub tab_configurations: std::collections::HashMap<String, serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AuthGuestParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AuthGuestResult {
+    pub success: bool,
+    pub account: String,
+    pub anonymous: bool,
+    pub message: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AuthLockParams {
+    pub account: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AuthLockResult {
+    pub success: bool,
+    pub account: String,
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AuthStatusParams {
@@ -11,11 +52,26 @@ pub struct AuthStatusParams {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AuthStatusResult {
-    /// must be false (enforced by the framing layer, #875)
     pub unlocked: bool,
     pub account: String,
-    /// must be "unlock stays on the C++ session" (enforced by the framing layer, #875)
     pub reason: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AuthUnlockParams {
+    pub account: String,
+    pub password: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AuthUnlockResult {
+    pub success: bool,
+    pub account: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credentials: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -290,11 +346,38 @@ pub struct ConvertBatchParams {
     pub recursive: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overwrite: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_codec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_codec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crf: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ConvertBatchResult {
     pub job_id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ConvertListDirParams {
+    pub directory: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ConvertListDirResult {
+    pub files: Vec<String>,
+    pub error: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -321,6 +404,37 @@ pub struct ConvertResult {
     pub elapsed_seconds: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<serde_json::Value>,
+}
+
+pub type ListResampleAlgorithmsParams = std::collections::HashMap<String, serde_json::Value>;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ListResampleAlgorithmsResult {
+    pub algorithms: Vec<ResampleAlgorithm>,
+    pub weights_policy: WeightsPolicy,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ResampleAlgorithm {
+    pub id: String,
+    pub content: String,
+    pub kind: String,
+    pub available: bool,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub containers: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum WeightsPolicy {
+    OnDemand,
+    PrefetchAll,
+    Offline,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -821,6 +935,39 @@ pub struct BridgeEvent {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExtractorCutParams {
+    pub path: String,
+    pub output_dir: String,
+    pub arrangement: String,
+    pub frame_width: i64,
+    pub frame_height: i64,
+    pub offset_x: i64,
+    pub offset_y: i64,
+    pub spacing: i64,
+    pub include_partial: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExtractorJobResult {
+    pub job_id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExtractorRangeParams {
+    pub path: String,
+    pub start_seconds: f64,
+    pub end_seconds: f64,
+    pub output_path: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExtractorSnapshotParams {
+    pub path: String,
+    pub time_seconds: f64,
+    pub output_path: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ProbeParams {
     pub path: String,
 }
@@ -876,6 +1023,16 @@ pub struct ExportDocumentResult {
     pub error: Option<serde_json::Value>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct HieLayer {
+    pub id: String,
+    pub name: String,
+    pub visible: bool,
+    pub opacity: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_mode: Option<serde_json::Value>,
+}
+
 pub type ListCapabilitiesParams = std::collections::HashMap<String, serde_json::Value>;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -902,6 +1059,36 @@ pub struct OpenDocumentResult {
     pub frame_count: i64,
     pub width: i64,
     pub height: i64,
+    pub elapsed_seconds: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RenderViewportParams {
+    pub document_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan_x: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan_y: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport_width: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport_height: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RenderViewportResult {
+    pub success: bool,
+    pub document_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Vec<HieLayer>>,
     pub elapsed_seconds: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<serde_json::Value>,
@@ -1105,6 +1292,7 @@ pub struct CatalogResult {
     pub available: bool,
     pub groups: Vec<AdminGroupRecord>,
     pub tags: Vec<TagRecord>,
+    pub tables: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1117,6 +1305,11 @@ pub enum MutateAction {
     RemoveSubgroup,
     RemoveTag,
     MergeTags,
+    RenameGroup,
+    RenameSubgroup,
+    RenameTag,
+    UpdateTag,
+    DeleteImage,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1231,6 +1424,21 @@ pub struct ConcatenateResult {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MergePlaceParams {
+    pub placements: Vec<MergePlacement>,
+    pub output_path: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MergePlacement {
+    pub path: String,
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PrefsDescribeParams {
     pub account: String,
 }
@@ -1242,6 +1450,81 @@ pub struct PrefsDescribeResult {
     pub credentials_changed: bool,
     /// must be "credentials stay on the C++ vault session" (enforced by the framing layer, #875)
     pub reason: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrefsGallery {
+    pub thumbnail_size: i64,
+    pub page_size: i64,
+    pub confirm_deletions: bool,
+    pub recursive_scan: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrefsGetParams {
+    pub account: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrefsGetResult {
+    pub account: String,
+    pub profiles: PrefsProfiles,
+    pub gallery: PrefsGallery,
+    pub logging: PrefsLogging,
+    pub shortcuts: Vec<PrefsShortcut>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrefsLogging {
+    pub level: String,
+    pub file_logging: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrefsProfiles {
+    pub startup_category: String,
+    pub startup_tab: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrefsSetParams {
+    pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_password: Option<String>,
+    pub profiles: PrefsProfiles,
+    pub gallery: PrefsGallery,
+    pub logging: PrefsLogging,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<PrefsShortcutOverride>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrefsSetResult {
+    pub success: bool,
+    pub reason: String,
+    pub credentials_changed: bool,
+    pub account: String,
+    pub profiles: PrefsProfiles,
+    pub gallery: PrefsGallery,
+    pub logging: PrefsLogging,
+    pub shortcuts: Vec<PrefsShortcut>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrefsShortcut {
+    pub id: String,
+    pub description: String,
+    pub scope: String,
+    pub default: String,
+    pub custom: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PrefsShortcutOverride {
+    pub action: String,
+    pub chord: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1482,6 +1765,60 @@ pub struct CompareResult {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SimilarityScanParams {
+    pub directory: String,
+    pub threshold: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct StitchCanvasParams {
+    pub input_dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct StitchCanvasResult {
+    pub success: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
+    pub num_frames: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<Vec<String>>,
+    pub elapsed_seconds: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct StitchRunParams {
+    pub input_dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_mode: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct StitchRunResult {
+    pub success: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_width: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_height: Option<serde_json::Value>,
+    pub frames_processed: i64,
+    pub elapsed_seconds: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct StitchStatusParams {
     pub route: String,
 }
@@ -1489,10 +1826,18 @@ pub struct StitchStatusParams {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct StitchStatusResult {
     pub route: String,
-    /// must be false (enforced by the framing layer, #875)
     pub started: bool,
-    /// must be "stitch pipeline is not started" (enforced by the framing layer, #875)
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_width: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_height: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_count: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1610,6 +1955,43 @@ pub struct SlideshowToggleResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<serde_json::Value>,
     pub message: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct WallpaperGraphEdge {
+    pub source: String,
+    pub target: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct WallpaperGraphNode {
+    pub id: String,
+    pub path: String,
+    pub duration_seconds: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct WallpaperGraphParams {
+    pub update: bool,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nodes: Option<Vec<WallpaperGraphNode>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edges: Option<Vec<WallpaperGraphEdge>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_behavior: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_color: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct WallpaperGraphResult {
+    pub path: String,
+    pub nodes: Vec<WallpaperGraphNode>,
+    pub edges: Vec<WallpaperGraphEdge>,
+    pub end_behavior: String,
+    pub end_color: String,
+    pub error: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

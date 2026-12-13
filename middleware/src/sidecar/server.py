@@ -27,11 +27,17 @@ from middleware.src.bridge import (
     iter_frames,
     write_frame,
 )
+from middleware.src.services.auth.hub import VaultHub
 from middleware.src.services.cloud_jobs.projection import CloudProjection
 from middleware.src.services.crawler.service import CrawlerService
 from middleware.src.services.hie.service import HieService
-from middleware.src.services.stitch.status import stitch_status
-from middleware.src.sidecar.handlers.auth import handle_status
+from middleware.src.sidecar.handlers.auth import (
+    handle_apply_profile,
+    handle_guest,
+    handle_lock,
+    handle_status,
+    handle_unlock,
+)
 from middleware.src.sidecar.handlers.cloud_jobs import (
     BadgeSource,
     JobsSource,
@@ -44,7 +50,12 @@ from middleware.src.sidecar.handlers.cloud_jobs import (
 )
 from middleware.src.sidecar.handlers.cloud_offer import handle_prefill
 from middleware.src.sidecar.handlers.cloud_setup import handle_cloud_setup_providers
-from middleware.src.sidecar.handlers.convert import handle_convert, start_convert_batch
+from middleware.src.sidecar.handlers.convert import (
+    handle_convert,
+    handle_list_dir,
+    handle_list_resample_algorithms,
+    start_convert_batch,
+)
 from middleware.src.sidecar.handlers.crawler import handle_crawl, handle_list_supported
 from middleware.src.sidecar.handlers.csg import (
     csg_service,
@@ -73,12 +84,18 @@ from middleware.src.sidecar.handlers.entity_recon import (
     handle_entity_recon_describe,
     handle_entity_recon_resolve,
 )
-from middleware.src.sidecar.handlers.extractor import handle_probe
+from middleware.src.sidecar.handlers.extractor import (
+    handle_probe,
+    start_extractor_cut_sheet,
+    start_extractor_extract_range,
+    start_extractor_snapshot,
+)
 from middleware.src.sidecar.handlers.hie import (
     handle_execute_edit,
     handle_export_document,
     handle_list_capabilities,
     handle_open_document,
+    handle_render_viewport,
 )
 from middleware.src.sidecar.handlers.library import (
     handle_list_groups,
@@ -96,8 +113,13 @@ from middleware.src.sidecar.handlers.library_preview import (
     handle_frame,
 )
 from middleware.src.sidecar.handlers.media_loader import handle_media_plan
-from middleware.src.sidecar.handlers.merge import handle_concatenate
-from middleware.src.sidecar.handlers.prefs import handle_prefs_describe
+from middleware.src.sidecar.handlers.merge import handle_concatenate, handle_place
+from middleware.src.sidecar.handlers.prefs import bind_vault_session as bind_prefs_vault_session
+from middleware.src.sidecar.handlers.prefs import (
+    handle_prefs_describe,
+    handle_prefs_get,
+    handle_prefs_set,
+)
 from middleware.src.sidecar.handlers.reverse_search import (
     handle_reverse_search,
     handle_reverse_search_engines,
@@ -113,9 +135,15 @@ from middleware.src.sidecar.handlers.settings import (
     handle_settings_set,
     handle_settings_set_many,
 )
-from middleware.src.sidecar.handlers.similarity import handle_compare
+from middleware.src.sidecar.handlers.similarity import handle_compare, handle_scan
+from middleware.src.sidecar.handlers.stitch import (
+    handle_stitch_canvas,
+    handle_stitch_run,
+    handle_stitch_status,
+)
 from middleware.src.sidecar.handlers.wallpaper import (
     handle_get_monitors,
+    handle_monitor_graph,
     handle_set_wallpaper,
     handle_slideshow_config,
     handle_slideshow_toggle,
@@ -128,6 +156,33 @@ from middleware.src.sidecar.jobs import JobRegistry
 
 # Distinct from a handler result: cloud and settings routes may return None.
 _UNHANDLED = object()
+
+
+def _is_live_vault(session: Any) -> bool:
+    """A C++ vault session: open, named, and holding a manager. Not a store."""
+    if session is None:
+        return False
+    from middleware.src.services.library.attach import _is_ready_store
+
+    if _is_ready_store(session):
+        return False
+    return (
+        getattr(session, "open", False) is True
+        and isinstance(getattr(session, "account", None), str)
+        and getattr(session, "_manager", None) is not None
+    )
+
+
+def _live_vault_password(session: Any) -> str | None:
+    """Same pair the Qt helper uses: keystore or raw password, then account."""
+    manager = getattr(session, "_manager", None)
+    if manager is None:
+        return None
+    for name in ("keystore_pass", "raw_password"):
+        value = getattr(manager, name, None)
+        if isinstance(value, str) and value:
+            return value
+    return None
 
 
 class SidecarServer:
@@ -152,6 +207,9 @@ class SidecarServer:
         webreq_service: Any | None = None,
         hie_service: Any | None = None,
         dl_service: Any | None = None,
+        vault_opener: Any | None = None,
+        library_session: Any | None = None,
+        stitch_service: Any | None = None,
     ) -> None:
         self.table = table or catalog()
         self.stdin = stdin or sys.stdin
@@ -169,10 +227,94 @@ class SidecarServer:
         self.webreq_service = webreq_service
         self.hie_service = hie_service or HieService()
         self.dl_service = dl_service
+        self.stitch_service = stitch_service
+        self.auth = VaultHub(vault_opener)
+        self.vault_session = None
+        self._opened_library_session = False
+        if library_session is not None:
+            from middleware.src.services.library.attach import attach_library
+
+            attach_library(self, library_session)
         self.jobs = JobRegistry(table=self.table, event_sink=self._write_event)
         self.cloud_service = None
         self._handshaken = False
         self._write_mu = threading.Lock()
+        from middleware.src.services.library.lifecycle import register_server
+
+        register_server(self)
+
+    def _get_stitch_service(self) -> Any:
+        if self.stitch_service is None:
+            from middleware.src.services.stitch.service import StitchService
+
+            self.stitch_service = StitchService()
+        return self.stitch_service
+
+    def bind_vault_session(self, session: Any) -> None:
+        """Remember an already-open vault session and attach its library stores.
+
+        A ready store or facade is attached as-is. A live vault is not a
+        database handle: open the library with the vault password and account,
+        then attach that handle. Missing credentials or a failed open clear
+        the stores and do not raise.
+        """
+        self.vault_session = session
+        bind_prefs_vault_session(session)
+        from middleware.src.services.library.attach import _is_facade, _is_ready_store, attach_library
+
+        if session is not None and (_is_ready_store(session) or _is_facade(session)):
+            self._close_opened_library()
+            attach_library(self, session)
+            return
+        if _is_live_vault(session):
+            self._attach_live_vault(session)
+            return
+        self._close_opened_library()
+        attach_library(self, session)
+
+    def clear_vault_session(self) -> None:
+        """Drop the vault session. ``attach_library(None)`` clears the three stores."""
+        self.vault_session = None
+        bind_prefs_vault_session(None)
+        self._close_opened_library()
+        from middleware.src.services.library.attach import attach_library
+
+        attach_library(self, None)
+
+    def _close_opened_library(self) -> None:
+        """Close only a library session this server opened."""
+        if not self._opened_library_session:
+            return
+        self._opened_library_session = False
+        try:
+            from middleware.src.database.unified import session as library_session
+
+            library_session.close_session()
+        except Exception:
+            return
+
+    def _attach_live_vault(self, session: Any) -> None:
+        from middleware.src.services.library.attach import attach_library
+
+        password = _live_vault_password(session)
+        account = session.account.strip() if isinstance(session.account, str) else ""
+        if not password or not account:
+            self._close_opened_library()
+            attach_library(self, None)
+            return
+        from middleware.src.database.unified import session as library_session
+
+        try:
+            if self._opened_library_session:
+                library_session.close_session()
+                self._opened_library_session = False
+            handle = library_session.open_session(password, account)
+        except Exception:
+            self._opened_library_session = False
+            attach_library(self, None)
+            return
+        self._opened_library_session = True
+        attach_library(self, handle)
 
     @property
     def handshaken(self) -> bool:
@@ -272,6 +414,10 @@ class SidecarServer:
             return self.jobs.cancel(params)
         if method == "convert.convert":
             return handle_convert(params)
+        if method == "convert.list_dir":
+            return handle_list_dir(params)
+        if method == "convert.list_resample_algorithms":
+            return handle_list_resample_algorithms(params)
         if method == "convert.convert_batch":
             return start_convert_batch(self.jobs, params)
         return _UNHANDLED
@@ -317,6 +463,11 @@ class SidecarServer:
             return handle_settings_set_many(params)
         if method == "prefs.describe":
             return handle_prefs_describe(params)
+        if method == "prefs.get":
+            return handle_prefs_get(params)
+        if method == "prefs.set":
+            bind_prefs_vault_session(self.vault_session)
+            return handle_prefs_set(params)
         return _UNHANDLED
 
     def _dispatch_reverse_search(self, method: str, params: dict[str, Any]) -> Any:
@@ -404,6 +555,8 @@ class SidecarServer:
             return handle_slideshow_config(self.wallpaper_service, params)
         if method == "wallpaper.slideshow_toggle":
             return handle_slideshow_toggle(self.wallpaper_service, params)
+        if method == "wallpaper.monitor_graph":
+            return handle_monitor_graph(params)
         return _UNHANDLED
 
     def _dispatch_crawler(self, method: str, params: dict[str, Any]) -> Any:
@@ -436,17 +589,39 @@ class SidecarServer:
             return handle_export_document(self.hie_service, params)
         if method == "hie.list_capabilities":
             return handle_list_capabilities(self.hie_service, params)
+        if method == "hie.render_viewport":
+            return handle_render_viewport(self.hie_service, params)
+        return _UNHANDLED
+
+    def _dispatch_stitch(self, method: str, params: dict[str, Any]) -> Any:
+        if method == "stitch.status":
+            return handle_stitch_status(self._get_stitch_service(), params)
+        if method == "stitch.run":
+            return handle_stitch_run(self._get_stitch_service(), params)
+        if method == "stitch.canvas":
+            return handle_stitch_canvas(self._get_stitch_service(), params)
         return _UNHANDLED
 
     def _dispatch_system_pages(self, method: str, params: dict[str, Any]) -> Any:
         if method == "merge.concatenate":
             return handle_concatenate(params)
+        if method == "merge.place":
+            return handle_place(params)
         if method == "similarity.compare":
             return handle_compare(params)
+        if method == "similarity.scan":
+            return handle_scan(params)
         if method == "extractor.probe":
             return handle_probe(params)
-        if method == "stitch.status":
-            return stitch_status(params["route"])
+        if method == "extractor.snapshot":
+            return start_extractor_snapshot(self.jobs, params)
+        if method == "extractor.extract_range":
+            return start_extractor_extract_range(self.jobs, params)
+        if method == "extractor.cut_sheet":
+            return start_extractor_cut_sheet(self.jobs, params)
+        stitch_result = self._dispatch_stitch(method, params)
+        if stitch_result is not _UNHANDLED:
+            return stitch_result
         if method == "logs.read":
             return handle_logs_read(params)
         if method == "metadata.describe":
@@ -475,8 +650,15 @@ class SidecarServer:
             return handle_comfy_queue(self._get_dl_service(), params)
         if method == "dl.comfy_run_status":
             return handle_comfy_run_status(self._get_dl_service(), params)
-        if method == "auth.status":
-            return handle_status(params)
+        auth_handler = {
+            "auth.status": handle_status,
+            "auth.unlock": handle_unlock,
+            "auth.lock": handle_lock,
+            "auth.guest": handle_guest,
+            "auth.apply_profile": handle_apply_profile,
+        }.get(method)
+        if auth_handler is not None:
+            return auth_handler(self.auth, params)
         return _UNHANDLED
 
     def _get_dl_service(self) -> Any:

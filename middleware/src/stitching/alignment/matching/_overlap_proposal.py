@@ -29,8 +29,8 @@ import numpy as np
 from ._matchers import _phase_correlate
 from ._pairwise import TemporalPairProposal
 
-_DEFAULT_SCALE = 0.25          # downsample factor for the cheap correlation
-_DEFAULT_MIN_OVERLAP = 0.5     # overlap bridge threshold (fraction of min area)
+_DEFAULT_SCALE = 0.25  # downsample factor for the cheap correlation
+_DEFAULT_MIN_OVERLAP = 0.5  # overlap bridge threshold (fraction of min area)
 _DEFAULT_CONF_THRESHOLD = 0.05  # phaseCorrelate response floor (PC_CONF_THRESHOLD)
 
 
@@ -71,9 +71,7 @@ def estimate_provisional_positions(
     small_masks = [_downsample(m, scale) if m is not None else None for m in masks]
 
     for k in range(N - 1):
-        M, response = _phase_correlate(
-            small[k], small[k + 1], small_masks[k], small_masks[k + 1]
-        )
+        M, response = _phase_correlate(small[k], small[k + 1], small_masks[k], small_masks[k + 1])
         if M is None or response < conf_threshold:
             continue  # shift rejected -> strip k+1 stays unknown
         dx = float(M[0, 2]) / scale
@@ -100,7 +98,7 @@ def _overlap_frac(rect_a: tuple[float, float, float, float], rect_b: tuple[float
     return inter / min(area_a, area_b)
 
 
-def build_overlap_bridge_proposals(
+def build_overlap_bridge_proposals(  # noqa: C901
     N: int,
     positions: list[tuple[float, float] | None],
     W: int,
@@ -131,14 +129,8 @@ def build_overlap_bridge_proposals(
         return [], telemetry
 
     # Overlap for every anchored pair not already in the temporal backbone.
-    existing = {
-        (i, i + span) for span in range(1, min(range_width, N - 1) + 1)
-        for i in range(N - span)
-    }
-    rects = {
-        i: (positions[i][0], positions[i][1], float(W), float(H))
-        for i in anchored_idx
-    }
+    existing = {(i, i + span) for span in range(1, min(range_width, N - 1) + 1) for i in range(N - span)}
+    rects = {i: (positions[i][0], positions[i][1], float(W), float(H)) for i in anchored_idx}
     overlaps: dict[tuple[int, int], float] = {}
     for a_i, i in enumerate(anchored_idx):
         for j in anchored_idx[a_i + 1 :]:
@@ -231,16 +223,24 @@ def propose_overlap_bridge_pairs(
     """Top-level P2 entry: provisional geometry -> bridge proposals + telemetry."""
     N = len(frames)
     if N < 3:
-        return [], {"provisional_anchors": N, "provisional_unknown": 0,
-                    "overlap_bridge_added": 0, "component_bridge_added": 0,
-                    "components": 1, "stopped_reason": "too_few_frames"}
+        return [], {
+            "provisional_anchors": N,
+            "provisional_unknown": 0,
+            "overlap_bridge_added": 0,
+            "component_bridge_added": 0,
+            "components": 1,
+            "stopped_reason": "too_few_frames",
+        }
     H, W = frames[0].shape[:2]
-    positions, anchored, shifts = estimate_provisional_positions(
-        frames, bg_masks, scale=scale
-    )
+    positions, anchored, shifts = estimate_provisional_positions(frames, bg_masks, scale=scale)
     extra, telemetry = build_overlap_bridge_proposals(
-        N, positions, W, H, range_width=range_width,
-        min_overlap=min_overlap, max_bridges=max_bridges,
+        N,
+        positions,
+        W,
+        H,
+        range_width=range_width,
+        min_overlap=min_overlap,
+        max_bridges=max_bridges,
     )
     telemetry["adjacent_shifts_accepted"] = sum(1 for s in shifts if s is not None)
     telemetry["adjacent_shifts_rejected"] = sum(1 for s in shifts if s is None)

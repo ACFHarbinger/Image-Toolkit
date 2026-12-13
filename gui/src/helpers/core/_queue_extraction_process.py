@@ -10,6 +10,7 @@ import contextlib
 import logging
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -65,6 +66,26 @@ def _peak_rss_mb() -> float:
         return kb / 1024.0 if kb > 0 else 0.0
     except Exception:
         return 0.0
+
+
+def _move_no_clobber(src: str, dst: str, alt: str) -> str:
+    """Move *src* to *dst*, or *alt* if *dst* exists. Hard-link first so a
+    parallel worker can't win the exists/rename race; plain rename on
+    filesystems without hard links."""
+    for target in (dst, alt):
+        try:
+            os.link(src, target)
+        except FileExistsError:
+            continue
+        except OSError:
+            if os.path.exists(target):
+                continue
+            os.replace(src, target)
+            return target
+        os.unlink(src)
+        return target
+    os.replace(src, alt)
+    return alt
 
 
 def run_extraction_in_process(config: Union[ExtractionConfig, Dict[str, Any]]) -> Dict[str, Any]:
@@ -174,43 +195,39 @@ def _run_extraction_impl(config: Union[ExtractionConfig, Dict[str, Any]]) -> Dic
                 if encoder_threads > 0:
                     cmd.extend(["-threads", str(encoder_threads)])
 
-                temp_id = int(time.time() * 1000) % 100000
-                out_pattern = os.path.join(output_dir, f"{video_name}_smart_tmp_{temp_id}_%08d.png")
-                cmd.append(out_pattern)
+                # Private temp dir: parallel workers on the same video
+                # shared temp names and renamed each other's frames.
+                tmp_dir = tempfile.mkdtemp(prefix=f".{video_name}_smart_tmp_", dir=output_dir)
+                temp_id = os.path.basename(tmp_dir)[-8:]
+                cmd.append(os.path.join(tmp_dir, "%08d.png"))
+                try:
+                    # Issue #81 crash family: queue workers run on the shared
+                    # thread pool; serialize the ffmpeg fork against the first
+                    # QMediaPlayer construction.
+                    from gui.src.helpers.video.video_thumbnailer import media_backend_spawn_guard
 
-                # Issue #81 crash family: queue workers run on the shared
-                # thread pool; serialize the ffmpeg fork against the first
-                # QMediaPlayer construction.
-                from gui.src.helpers.video.video_thumbnailer import media_backend_spawn_guard
+                    with media_backend_spawn_guard():
+                        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-                with media_backend_spawn_guard():
-                    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-                tmp_files = sorted(
-                    [
-                        f
-                        for f in os.listdir(output_dir)
-                        if f.startswith(f"{video_name}_smart_tmp_{temp_id}_") and f.endswith(".png")
-                    ],
-                    key=natural_sort_key,
-                )
-                saved_files = []
-                for _i, f in enumerate(tmp_files):
-                    match = re.search(r"_(\d+)\.png$", f)
-                    if not match:
-                        continue
-                    pts = int(match.group(1))
-                    current_ms = start_ms + int(pts * 1000.0 / detected_fps)
-                    new_name = f"{video_name}_smart_{current_ms}ms.png"
-                    final_path = os.path.join(output_dir, new_name)
-                    if os.path.exists(final_path):
-                        final_path = os.path.join(
-                            output_dir,
-                            f"{video_name}_smart_{current_ms}ms_{temp_id}.png",
+                    tmp_files = sorted(
+                        [f for f in os.listdir(tmp_dir) if f.endswith(".png")], key=natural_sort_key
+                    )
+                    saved_files = []
+                    for f in tmp_files:
+                        match = re.search(r"(\d+)\.png$", f)
+                        if not match:
+                            continue
+                        pts = int(match.group(1))
+                        current_ms = start_ms + int(pts * 1000.0 / detected_fps)
+                        stem = os.path.join(output_dir, f"{video_name}_smart_{current_ms}ms")
+                        saved_files.append(
+                            _move_no_clobber(
+                                os.path.join(tmp_dir, f), f"{stem}.png", f"{stem}_{temp_id}.png"
+                            )
                         )
-                    os.rename(os.path.join(output_dir, f), final_path)
-                    saved_files.append(final_path)
-                return {"status": "success", "saved_files": saved_files}
+                    return {"status": "success", "saved_files": saved_files}
+                finally:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
             else:
                 cmd = ["ffmpeg", "-y", "-ss", str(t_start)]
                 if t_type == "range" and end_ms != -1:
@@ -246,29 +263,29 @@ def _run_extraction_impl(config: Union[ExtractionConfig, Dict[str, Any]]) -> Dic
                 if encoder_threads > 0:
                     cmd.extend(["-threads", str(encoder_threads)])
 
-                out_pattern = os.path.join(output_dir, f"{video_name}_tmp_%05d.png")
-                cmd.append(out_pattern)
+                # Private temp dir (see the smart path above).
+                tmp_dir = tempfile.mkdtemp(prefix=f".{video_name}_tmp_", dir=output_dir)
+                cmd.append(os.path.join(tmp_dir, "%05d.png"))
+                try:
+                    # Issue #81 crash family (queue worker thread).
+                    from gui.src.helpers.video.video_thumbnailer import media_backend_spawn_guard
 
-                # Issue #81 crash family (queue worker thread).
-                from gui.src.helpers.video.video_thumbnailer import media_backend_spawn_guard
+                    with media_backend_spawn_guard():
+                        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-                with media_backend_spawn_guard():
-                    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-                tmp_files = sorted(
-                    [f for f in os.listdir(output_dir) if f.startswith(f"{video_name}_tmp_") and f.endswith(".png")],
-                    key=natural_sort_key,
-                )
-                saved_files = []
-                for i, f in enumerate(tmp_files):
-                    current_ms = start_ms + int(i * frame_interval * (1000.0 / detected_fps))
-                    new_name = f"{video_name}_{current_ms}ms.png"
-                    final_path = os.path.join(output_dir, new_name)
-                    if os.path.exists(final_path):
-                        final_path = os.path.join(output_dir, f"{video_name}_{current_ms}ms_{i}.png")
-                    os.rename(os.path.join(output_dir, f), final_path)
-                    saved_files.append(final_path)
-                return {"status": "success", "saved_files": saved_files}
+                    tmp_files = sorted(
+                        [f for f in os.listdir(tmp_dir) if f.endswith(".png")], key=natural_sort_key
+                    )
+                    saved_files = []
+                    for i, f in enumerate(tmp_files):
+                        current_ms = start_ms + int(i * frame_interval * (1000.0 / detected_fps))
+                        stem = os.path.join(output_dir, f"{video_name}_{current_ms}ms")
+                        saved_files.append(
+                            _move_no_clobber(os.path.join(tmp_dir, f), f"{stem}.png", f"{stem}_{i}.png")
+                        )
+                    return {"status": "success", "saved_files": saved_files}
+                finally:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
 
         elif t_type == "gif":
             t_start = start_ms / 1000.0

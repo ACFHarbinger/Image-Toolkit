@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """
-Phase 8 / Phase 9 — Hyperparameter sweep over scoring decay parameters.
+Phase 8 / Phase 9 — Hyperparameter sweep over fusion and decay settings.
 
-Runs a grid search over combinations of:
-  - lambda_recency  ∈ [0.02, 0.05, 0.1]
-  - fusion_method   ∈ ["rrf", "dbsf"]
-
-for each combination, evaluates NDCG@K on the golden query set and
-reports a comparison table so you can pick the best config.
+Grid search over lambda_recency x fusion_method x rrf_k x (dense_weight,
+sparse_weight); every value is a cre Settings field. Each combination is
+scored as mean NDCG@K on the golden query set, best marked.
 
 Usage:
-    python scripts/sweep.py [--k 10] [--csv sweep_results.csv]
+    python middleware/scripts/cre_sweep.py [--k 10] [--csv out.csv]
+        [--lambda 0.02,0.05,0.1] [--fusion rrf,dbsf] [--rrf-k 60]
+        [--weights 1:1,1:0.5,0.5:1] [--data FILE ...]
 
-Requires a populated Qdrant collection:
-    recommend ingest --input data/sample.json
-    recommend ingest --input data/sample_books.json  # optional
+Reads the store at SQLITE_PATH (run ``recommend ingest`` first), or embeds
+the --data files into an in-memory store:
+    python middleware/scripts/cre_sweep.py --data data/cre/sample.json --data data/cre/sample_books.json
+
+Bad input (unreadable or invalid --golden/--data, missing or empty store) exits 2.
 """
 
 from __future__ import annotations
@@ -22,95 +23,49 @@ from __future__ import annotations
 import csv
 import itertools
 import json
-import math
 import sys
 from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import click
-from rich.console import Console
-from rich.table import Table
+import click  # noqa: E402
+import cre_evaluate as ev  # noqa: E402
+from rich.console import Console  # noqa: E402
+from rich.markup import escape  # noqa: E402
+from rich.table import Table  # noqa: E402
 
 console = Console()
 
-# Grid dimensions
-LAMBDA_RECENCY_VALUES = [0.02, 0.05, 0.10]
-FUSION_METHODS = ["rrf", "dbsf"]
+GRID_FIELDS = ["lambda_recency", "fusion_method", "rrf_k", "dense_weight", "sparse_weight"]
 
 
-# ------------------------------------------------------------------
-# Metric helpers (shared with evaluate.py)
-# ------------------------------------------------------------------
+def _csv(cast):
+    return lambda ctx, param, value: [cast(v) for v in value.split(",") if v.strip()]
 
 
-def _relevance(
-    item_id: str, expected_top: list[str], expected_absent: list[str]
-) -> int:
-    if item_id in expected_absent:
-        return -1
-    if item_id in expected_top:
-        return 2
-    return 0
-
-
-def ndcg_at_k(result_ids: list[str], golden: dict, k: int) -> float:
-    top = golden["expected_top_ids"]
-    absent = golden["expected_absent_ids"]
-    rels = [max(0, _relevance(rid, top, absent)) for rid in result_ids[:k]]
-    ideal = sorted(
-        [max(0, _relevance(rid, top, absent)) for rid in top + result_ids[:k]],
-        reverse=True,
-    )[:k]
-
-    def dcg(r: list[int]) -> float:
-        return sum(v / math.log2(i + 2) for i, v in enumerate(r))
-
-    idcg = dcg(ideal)
-    return dcg(rels) / idcg if idcg > 0 else 0.0
+def _weights(ctx, param, value: str) -> list[tuple[float, float]]:
+    pairs = []
+    for pair in value.split(","):
+        d, _, s = pair.partition(":")
+        pairs.append((float(d), float(s)))
+    return pairs
 
 
 def _evaluate_config(
-    lambda_recency: float,
-    fusion_method: str,
+    overrides: dict,
     golden_queries: list[dict],
     embedder,
     store,
     k: int,
 ) -> float:
-    """Run all golden queries with given hyperparams; return mean NDCG@K."""
-    from middleware.src.cre.core.config import Settings
-    from middleware.src.cre.core.schema import FilterClause, ParsedQuery
-    from middleware.src.cre.search.query_parser import _build_qdrant_filter
-    from middleware.src.cre.search.retriever import HybridRetriever
-    from middleware.src.cre.search.scorer import Scorer
+    """Run all golden queries with *overrides* applied; return mean NDCG@K."""
+    from middleware.src.cre.core.config import get_settings
 
-    cfg = Settings(
-        qdrant_local_path=store._cfg.qdrant_local_path,
-        lambda_recency=lambda_recency,
-        fusion_method=fusion_method,
-    )
-    retriever = HybridRetriever(store, embedder, cfg)
-    scorer = Scorer(cfg)
-
-    ndcg_scores = []
-    for gq in golden_queries:
-        raw_filters = gq.get("parsed_filters", [])
-        filter_clauses = [FilterClause(**f) for f in raw_filters]
-        parsed = ParsedQuery(
-            semantic_query=gq.get("semantic_query", gq["query"]),
-            filters=filter_clauses,
-        )
-        qdrant_filter = _build_qdrant_filter(filter_clauses)
-        candidates = retriever.retrieve(
-            parsed, top_k=min(k * 4, 200), qdrant_filter=qdrant_filter
-        )
-        ranked = scorer.score(candidates, parsed)[:k]
-        result_ids = [r.item.id for r in ranked]
-        ndcg_scores.append(ndcg_at_k(result_ids, gq, k))
-
-    return sum(ndcg_scores) / len(ndcg_scores) if ndcg_scores else 0.0
+    cfg = get_settings().model_copy(update=overrides)
+    rows = ev.evaluate_queries(golden_queries, store, embedder, cfg, k)
+    return ev.mean([r["ndcg"] for r in rows])
 
 
 # ------------------------------------------------------------------
@@ -119,53 +74,79 @@ def _evaluate_config(
 
 
 @click.command()
-@click.option("--k", default=10, show_default=True)
+@click.option("--k", default=10, show_default=True, type=click.IntRange(min=1), help="Cut-off for NDCG.")
 @click.option(
     "--golden",
     "golden_path",
-    default=str(Path(__file__).parent.parent / "tests" / "golden_queries.json"),
+    default=str(ev.DEFAULT_GOLDEN),
     show_default=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Golden queries JSON.",
+)
+@click.option(
+    "--data",
+    "data_paths",
+    multiple=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Embed this ingest-format file into an in-memory store (repeatable). Default: the SQLITE_PATH store.",
 )
 @click.option("--csv", "csv_path", default=None, help="Write results to this CSV.")
-def sweep(k: int, golden_path: str, csv_path: Optional[str]) -> None:
+@click.option("--lambda", "lambdas", default="0.02,0.05,0.1", callback=_csv(float), help="LAMBDA_RECENCY values.")
+@click.option("--fusion", "fusions", default="rrf,dbsf", callback=_csv(str.lower), help="FUSION_METHOD values.")
+@click.option("--rrf-k", "rrf_ks", default="60", callback=_csv(int), help="RRF_K values (rrf only).")
+@click.option(
+    "--weights",
+    default="1:1",
+    callback=_weights,
+    help="DENSE_WEIGHT:SPARSE_WEIGHT pairs, comma-separated.",
+)
+def sweep(
+    k: int,
+    golden_path: str,
+    data_paths: tuple[str, ...],
+    csv_path: Optional[str],
+    lambdas: list[float],
+    fusions: list[str],
+    rrf_ks: list[int],
+    weights: list[tuple[float, float]],
+) -> None:
     """
-    Grid search over lambda_recency × fusion_method.
+    Grid search over the given Settings values.
     Prints NDCG@K for every combination and marks the best.
     """
     from middleware.src.cre.core.config import get_settings
     from middleware.src.cre.data.embedder import Embedder
-    from middleware.src.cre.data.store import QdrantStore
 
-    golden_queries = json.loads(Path(golden_path).read_text())
+    try:
+        golden_queries = json.loads(Path(golden_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        console.print(f"[red]Error:[/red] {escape(str(e))}")
+        sys.exit(2)
     cfg = get_settings()
-    embedder = Embedder(cfg.embed_model)
-    store = QdrantStore(cfg)
+    embedder = ev.MemoEmbedder(Embedder(cfg.embed_model, cfg.embed_max_length, cfg.sparse_max_length))
+    store = ev.open_store([Path(p) for p in data_paths], embedder, cfg)
+
+    combinations = []
+    for lam, fusion, (dw, sw) in itertools.product(lambdas, fusions, weights):
+        for rk in rrf_ks if fusion == "rrf" else rrf_ks[:1]:
+            combinations.append(dict(zip(GRID_FIELDS, (lam, fusion, rk, dw, sw), strict=True)))
 
     console.rule("[bold cyan]Hyperparameter Sweep[/bold cyan]")
-    console.print(f"  Grid: λ ∈ {LAMBDA_RECENCY_VALUES}  ×  fusion ∈ {FUSION_METHODS}")
-    console.print(f"  Queries: {len(golden_queries)}   K={k}\n")
+    console.print(f"  {len(combinations)} combinations   Queries: {len(golden_queries)}   K={k}\n")
 
-    combinations = list(itertools.product(LAMBDA_RECENCY_VALUES, FUSION_METHODS))
     results: list[dict] = []
-
-    for lam, fusion in combinations:
-        label = f"λ={lam:.2f}  fusion={fusion}"
+    for combo in combinations:
+        label = "  ".join(f"{f}={v}" for f, v in combo.items())
         with console.status(f"  Running {label}…"):
-            score = _evaluate_config(lam, fusion, golden_queries, embedder, store, k)
-        results.append(
-            {
-                "lambda_recency": lam,
-                "fusion_method": fusion,
-                "mean_ndcg": round(score, 4),
-            }
-        )
-        console.print(f"  {label:30s}  NDCG@{k} = {score:.4f}")
+            score = _evaluate_config(combo, golden_queries, embedder, store, k)
+        results.append({**combo, "mean_ndcg": round(score, 4)})
+        console.print(f"  {label}  NDCG@{k} = {score:.4f}")
 
     best = max(results, key=lambda r: r["mean_ndcg"])
 
     table = Table(show_header=True, header_style="bold cyan", border_style="dim")
-    table.add_column("λ recency", justify="center", width=12)
-    table.add_column("Fusion", justify="center", width=10)
+    for f in GRID_FIELDS:
+        table.add_column(f, justify="center")
     table.add_column(f"NDCG@{k}", justify="right", width=10)
     table.add_column("", width=6)
 
@@ -174,8 +155,7 @@ def sweep(k: int, golden_path: str, csv_path: Optional[str]) -> None:
         tag = "[bold green]★ best[/bold green]" if is_best else ""
         color = "green" if is_best else ("yellow" if r["mean_ndcg"] >= 0.4 else "red")
         table.add_row(
-            str(r["lambda_recency"]),
-            r["fusion_method"].upper(),
+            *(str(r[f]) for f in GRID_FIELDS),
             f"[{color}]{r['mean_ndcg']:.4f}[/{color}]",
             tag,
         )
@@ -183,19 +163,16 @@ def sweep(k: int, golden_path: str, csv_path: Optional[str]) -> None:
     console.print()
     console.print(table)
     console.print(
-        f"\n[bold green]Best config:[/bold green] "
-        f"λ_recency={best['lambda_recency']}  "
-        f"fusion_method={best['fusion_method']}  "
-        f"NDCG@{k}={best['mean_ndcg']:.4f}"
+        "\n[bold green]Best config:[/bold green] "
+        + "  ".join(f"{f.upper()}={best[f]}" for f in GRID_FIELDS)
+        + f"  NDCG@{k}={best['mean_ndcg']:.4f}"
     )
 
     if csv_path:
         out = Path(csv_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         with open(out, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(
-                f, fieldnames=["lambda_recency", "fusion_method", "mean_ndcg"]
-            )
+            writer = csv.DictWriter(f, fieldnames=[*GRID_FIELDS, "mean_ndcg"])
             writer.writeheader()
             writer.writerows(results)
         console.print(f"[dim]Sweep results saved to {out}[/dim]")

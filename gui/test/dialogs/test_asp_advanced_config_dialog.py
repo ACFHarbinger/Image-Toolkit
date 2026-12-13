@@ -21,6 +21,11 @@ class TestAspAdvancedConfigDialog:
         for key in PRIMARY_CURATED_KEYS:
             assert key in schema
 
+    def test_schema_is_the_live_pipeline_schema(self):
+        from middleware.src.stitching.core.config import _CONFIG_SCHEMA
+
+        assert get_active_schema() == dict(_CONFIG_SCHEMA)
+
     def test_dialog_creation_and_widget_mapping(self, q_app):
         dlg = AspAdvancedConfigDialog()
         # Every rendered widget must map to a real schema entry...
@@ -53,8 +58,7 @@ class TestAspAdvancedConfigDialog:
             exposed.update(keys)
         orphans = sorted(set(get_active_schema()) - exposed)
         assert not orphans, (
-            f"{len(orphans)} ASP schema flag(s) are in no dialog category and "
-            f"cannot be edited in the UI: {orphans}"
+            f"{len(orphans)} ASP schema flag(s) are in no dialog category and cannot be edited in the UI: {orphans}"
         )
 
     def test_primary_curated_keys_in_primary_tab(self, q_app):
@@ -90,7 +94,6 @@ class TestAspAdvancedConfigDialog:
         dlg._filter_parameters("SAM2")
         assert not dlg.widgets["ASP_USE_SAM2"].isHidden()
         assert dlg.widgets["ASP_HOLD_THRESHOLD"].isHidden()
-
 
     def test_load_and_extract_custom_config(self, q_app):
         custom = {

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
+import io
 import json
 import multiprocessing as mp
 import os
+import pickle
+import sys
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -39,13 +43,46 @@ class Operation(StrEnum):
     _TEST_HANG = "_test_hang"
 
 
+@dataclass(frozen=True, slots=True)
+class PluginTarget:
+    """Where a worker finds a plugin operation; only strings and flags cross the pipe."""
+
+    plugin_id: str
+    plugin_version: str
+    root: str
+    entry: str
+    callable_name: str
+    timeout_seconds: float | None = None
+    filesystem: tuple[str, ...] = ()
+    gpu: bool = False
+    subprocess: bool = False
+
+
 @dataclass(slots=True)
 class JobRequest:
     """Serializable, GUI-independent native job contract."""
 
-    operation: Operation
+    operation: Operation | str
     inputs: dict[str, Any] = field(default_factory=dict)
     options: dict[str, Any] = field(default_factory=dict)
+    plugin: PluginTarget | None = None
+
+    def __post_init__(self) -> None:
+        if self.plugin is not None:
+            self.operation = str(self.operation)
+            return
+        try:
+            self.operation = Operation(self.operation)
+        except ValueError:
+            raise ValueError(
+                f"unknown built-in operation {self.operation!r}; plugin operations run through PluginRegistry.run"
+            ) from None
+
+    @property
+    def label(self) -> str:
+        """Operation name for messages, qualified by plugin id for plugin jobs."""
+        name = str(self.operation)
+        return f"{self.plugin.plugin_id}:{name}" if self.plugin is not None else name
 
 
 class WorkerFailure(RuntimeError):
@@ -76,9 +113,9 @@ class _StoppableProcess(Protocol):
 
 def adaptive_timeout(request: JobRequest, maximum_seconds: float) -> float:
     """Estimate an operation timeout from input size, capped by user policy."""
-    pixels = sum(
-        int(value.size) for value in request.inputs.values() if isinstance(value, np.ndarray)
-    )
+    pixels = sum(int(value.size) for value in request.inputs.values() if isinstance(value, np.ndarray))
+    if request.plugin is not None and request.plugin.timeout_seconds is not None:
+        return min(maximum_seconds, request.plugin.timeout_seconds + pixels / 250_000)
     base = {
         Operation.SCRIBBLE_COLORIZE: 5.0,
         Operation.SCREENTONE_COLORIZE: 8.0,
@@ -90,6 +127,8 @@ def adaptive_timeout(request: JobRequest, maximum_seconds: float) -> float:
 
 
 def _dispatch(request: JobRequest) -> Any:
+    if request.plugin is not None or _BOUND_TARGET is not None:
+        return _dispatch_plugin(request)
     from middleware.src.csg.colorization.colorization import colorize_scribble
     from middleware.src.csg.colorization.graph_cut import graph_cut_temporal_refine
     from middleware.src.csg.colorization.optimal_transport import colorize_reference
@@ -123,6 +162,104 @@ def _dispatch(request: JobRequest) -> Any:
     if request.operation == Operation._TEST_HANG:
         time.sleep(60)
     raise ValueError(f"unsupported operation: {request.operation}")
+
+
+# Child-only: a worker that ran a plugin job serves only that target afterwards.
+_BOUND_TARGET: PluginTarget | None = None
+_BOUND_MODULE: Any = None
+
+# Plain data a plugin may return; exact types so no subclass brings its own reduce.
+_PLAIN_SCALARS = (type(None), bool, int, float, str, bytes)
+_PLAIN_ARRAY_KINDS = frozenset("biufcmMSU")
+
+
+def _load_plugin(target: PluginTarget) -> Any:
+    sys.dont_write_bytecode = True
+    if target.root not in sys.path:
+        sys.path.insert(0, target.root)
+    name = "csg_plugin_" + "".join(ch if ch.isalnum() else "_" for ch in target.plugin_id)
+    spec = importlib.util.spec_from_file_location(name, target.entry)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load the entry module of plugin {target.plugin_id}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _dispatch_plugin(request: JobRequest) -> Any:
+    global _BOUND_TARGET, _BOUND_MODULE
+    if _BOUND_TARGET is None and request.plugin is not None:
+        from middleware.src.csg.plugins.permissions import install_guard
+
+        install_guard(request.plugin)
+        _BOUND_TARGET = request.plugin
+    if request.plugin != _BOUND_TARGET:
+        assert _BOUND_TARGET is not None
+        raise RuntimeError(f"worker is bound to {_BOUND_TARGET.plugin_id}:{_BOUND_TARGET.callable_name}")
+    target = _BOUND_TARGET
+    if _BOUND_MODULE is None:
+        _BOUND_MODULE = _load_plugin(target)
+    function = getattr(_BOUND_MODULE, target.callable_name, None)
+    if not callable(function):
+        raise AttributeError(f"plugin {target.plugin_id} has no callable {target.callable_name!r} in its entry module")
+    return plain_result(function(**request.inputs, **request.options))
+
+
+def plain_result(value: Any, subject: str = "plugin returned") -> Any:
+    """Copy a value into builtins and plain ndarrays, rejecting anything else.
+
+    Guards both directions of the plugin pipe; ``subject`` prefixes the error.
+    """
+    if type(value) in _PLAIN_SCALARS:
+        return value
+    if isinstance(value, np.generic):
+        return plain_result(value.item(), subject)
+    if isinstance(value, np.ndarray):
+        array = np.asarray(value)
+        if array.dtype.kind not in _PLAIN_ARRAY_KINDS or array.dtype.fields is not None:
+            raise TypeError(f"{subject} an array of unsupported dtype {array.dtype}")
+        return array
+    if type(value) in (list, tuple):
+        return type(value)(plain_result(item, subject) for item in value)
+    if type(value) is dict:
+        if not all(type(key) is str for key in value):
+            raise TypeError(f"{subject} a dict with non-string keys")
+        return {key: plain_result(item, subject) for key, item in value.items()}
+    raise TypeError(
+        f"{subject} {type(value).__name__}; values must be numbers, strings, "
+        "bytes, lists, tuples, string-keyed dicts or numeric ndarrays"
+    )
+
+
+class _PlainUnpickler(pickle.Unpickler):
+    _ALLOWED = frozenset(
+        {
+            ("numpy._core.multiarray", "_reconstruct"),
+            ("numpy.core.multiarray", "_reconstruct"),
+            ("numpy", "ndarray"),
+            ("numpy", "dtype"),
+        }
+    )
+
+    def find_class(self, module: str, name: str) -> Any:
+        if (module, name) not in self._ALLOWED:
+            raise pickle.UnpicklingError(f"plugin result references {module}.{name}")
+        return super().find_class(module, name)
+
+
+def _receive(connection: Any, request: JobRequest) -> Any:
+    """Read a worker reply; plugin replies may only rebuild plain data in the host."""
+    if request.plugin is None:
+        return connection.recv()
+    data = connection.recv_bytes()
+    try:
+        ok, payload = _PlainUnpickler(io.BytesIO(data)).load()
+        fields = ("type", "message", "traceback")
+        payload = plain_result(payload) if ok else {key: str(payload[key]) for key in fields}
+    except Exception as error:
+        raise WorkerFailure(f"{request.label} sent a disallowed result: {error}") from None
+    return ok, payload
 
 
 def _worker(connection: Any, request: JobRequest) -> None:
@@ -166,12 +303,25 @@ def _persistent_worker(connection: Any) -> None:
         connection.close()
 
 
+def append_diagnostic(
+    path: Path,
+    record: dict[str, Any],
+    max_bytes: int = DEFAULT_DIAGNOSTIC_MAX_BYTES,
+    max_age_days: int = DEFAULT_DIAGNOSTIC_MAX_AGE_DAYS,
+) -> None:
+    """Append one metadata-only JSONL record, rotating the file by size or age first."""
+    if path.exists():
+        too_large = path.stat().st_size >= max_bytes
+        too_old = time.time() - path.stat().st_mtime >= max_age_days * 86400
+        if too_large or too_old:
+            os.replace(path, path.with_suffix(".jsonl.previous"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+
 def _dimensions(request: JobRequest) -> dict[str, list[int]]:
-    return {
-        name: list(value.shape)
-        for name, value in request.inputs.items()
-        if isinstance(value, np.ndarray)
-    }
+    return {name: list(value.shape) for name, value in request.inputs.items() if isinstance(value, np.ndarray)}
 
 
 class IsolatedRunner:
@@ -197,31 +347,20 @@ class IsolatedRunner:
         self.diagnostic_max_age_days = diagnostic_max_age_days
         self._context = mp.get_context("spawn")
 
-    def _rotate_diagnostics(self) -> None:
-        path = self.diagnostics_path
-        if path is None or not path.exists():
-            return
-        too_large = path.stat().st_size >= self.diagnostic_max_bytes
-        too_old = time.time() - path.stat().st_mtime >= self.diagnostic_max_age_days * 86400
-        if too_large or too_old:
-            os.replace(path, path.with_suffix(".jsonl.previous"))
-
-    def _log(
-        self, request: JobRequest, outcome: str, elapsed: float, detail: str | None = None
-    ) -> None:
+    def _log(self, request: JobRequest, outcome: str, elapsed: float, detail: str | None = None) -> None:
         if self.diagnostics_path is None:
             return
-        self._rotate_diagnostics()
-        record = {
-            "operation": request.operation.value,
+        record: dict[str, Any] = {
+            "operation": str(request.operation),
             "dimensions": _dimensions(request),
             "elapsed_ms": round(elapsed * 1000, 3),
             "outcome": outcome,
             "detail": detail,
         }
-        self.diagnostics_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.diagnostics_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, sort_keys=True) + "\n")
+        if request.plugin is not None:
+            record["plugin_id"] = request.plugin.plugin_id
+            record["plugin_version"] = request.plugin.plugin_version
+        append_diagnostic(self.diagnostics_path, record, self.diagnostic_max_bytes, self.diagnostic_max_age_days)
 
     @staticmethod
     def _stop(process: _StoppableProcess) -> None:
@@ -241,37 +380,46 @@ class IsolatedRunner:
         child.close()
         timeout = adaptive_timeout(request, self.maximum_timeout_seconds)
         try:
-            while process.is_alive():
+            # Drain while the worker lives: a reply larger than the pipe buffer
+            # blocks the worker's send until the host reads it.
+            while not parent.poll(0.01):
                 elapsed = time.monotonic() - started
+                if not process.is_alive() and not parent.poll():
+                    self._log(request, "crashed", elapsed, f"exit code {process.exitcode}")
+                    raise WorkerCrashed(f"{request.label} worker exited with code {process.exitcode}")
                 if cancel is not None and cancel.is_set():
                     self._stop(process)
                     self._log(request, "cancelled", elapsed)
-                    raise JobCancelled(f"{request.operation.value} was cancelled")
+                    raise JobCancelled(f"{request.label} was cancelled")
                 if elapsed >= timeout:
                     self._stop(process)
                     self._log(request, "timeout", elapsed)
-                    raise JobTimedOut(f"{request.operation.value} exceeded {timeout:.2f}s")
-                process.join(0.01)
+                    raise JobTimedOut(f"{request.label} exceeded {timeout:.2f}s")
             elapsed = time.monotonic() - started
-            if parent.poll():
-                try:
-                    ok, payload = parent.recv()
-                except EOFError:
-                    self._log(request, "crashed", elapsed, f"exit code {process.exitcode}")
-                    raise WorkerCrashed(
-                        f"{request.operation.value} worker exited with code {process.exitcode}"
-                    ) from None
-                if ok:
-                    self._log(request, "ok", elapsed)
-                    return payload
-                self._log(request, "error", elapsed, payload["traceback"])
-                raise WorkerFailure(f"{payload['type']}: {payload['message']}")
-            self._log(request, "crashed", elapsed, f"exit code {process.exitcode}")
-            raise WorkerCrashed(
-                f"{request.operation.value} worker exited with code {process.exitcode}"
-            )
+            try:
+                ok, payload = _receive(parent, request)
+            except EOFError:
+                self._reap(process)
+                self._log(request, "crashed", elapsed, f"exit code {process.exitcode}")
+                raise WorkerCrashed(f"{request.label} worker exited with code {process.exitcode}") from None
+            except WorkerFailure as error:
+                self._log(request, "error", elapsed, str(error))
+                raise
+            finally:
+                self._reap(process)
+            if ok:
+                self._log(request, "ok", elapsed)
+                return payload
+            self._log(request, "error", elapsed, payload["traceback"])
+            raise WorkerFailure(f"{payload['type']}: {payload['message']}")
         finally:
             parent.close()
+
+    @classmethod
+    def _reap(cls, process: _StoppableProcess) -> None:
+        process.join(0.5)
+        if process.is_alive():
+            cls._stop(process)
 
 
 class PersistentIsolatedRunner(IsolatedRunner):
@@ -319,13 +467,15 @@ class PersistentIsolatedRunner(IsolatedRunner):
                 elapsed = time.monotonic() - started
                 if connection.poll(0.01):
                     try:
-                        ok, payload = connection.recv()
+                        ok, payload = _receive(connection, request)
                     except EOFError:
-                        self._discard()
+                        process.join(0.5)
+                        self._discard(stop=True)
                         self._log(request, "crashed", elapsed, f"exit code {process.exitcode}")
-                        raise WorkerCrashed(
-                            f"{request.operation.value} worker exited with code {process.exitcode}"
-                        ) from None
+                        raise WorkerCrashed(f"{request.label} worker exited with code {process.exitcode}") from None
+                    except WorkerFailure as error:
+                        self._log(request, "error", elapsed, str(error))
+                        raise
                     if ok:
                         self._log(request, "ok", elapsed)
                         return payload
@@ -334,17 +484,15 @@ class PersistentIsolatedRunner(IsolatedRunner):
                 if not process.is_alive():
                     self._discard()
                     self._log(request, "crashed", elapsed, f"exit code {process.exitcode}")
-                    raise WorkerCrashed(
-                        f"{request.operation.value} worker exited with code {process.exitcode}"
-                    )
+                    raise WorkerCrashed(f"{request.label} worker exited with code {process.exitcode}")
                 if cancel is not None and cancel.is_set():
                     self._discard(stop=True)
                     self._log(request, "cancelled", elapsed)
-                    raise JobCancelled(f"{request.operation.value} was cancelled")
+                    raise JobCancelled(f"{request.label} was cancelled")
                 if elapsed >= timeout:
                     self._discard(stop=True)
                     self._log(request, "timeout", elapsed)
-                    raise JobTimedOut(f"{request.operation.value} exceeded {timeout:.2f}s")
+                    raise JobTimedOut(f"{request.label} exceeded {timeout:.2f}s")
 
     def close(self) -> None:
         """Gracefully stop the persistent worker."""

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 import numpy as np
+
 from middleware.src.stitching.core.stateless import _laplacian_blend
 
 from ._fg_pose import _seam_color_match, _single_pose_soft_edge
@@ -67,12 +68,8 @@ def _fill_single_pose(
 
     _eff_sp_soft_px = int(os.environ.get("ASP_SP_SOFT_PX", "6"))
     _band_px_sp = _eff_sp_soft_px + 4
-    _oth_matched = _seam_color_match(
-        dom_zone, oth_zone, path_local, _band_px_sp
-    )
-    _sp_zone = _single_pose_soft_edge(
-        dom_zone, _oth_matched, path_local, fg_apply, _eff_sp_soft_px
-    )
+    _oth_matched = _seam_color_match(dom_zone, oth_zone, path_local, _band_px_sp)
+    _sp_zone = _single_pose_soft_edge(dom_zone, _oth_matched, path_local, fg_apply, _eff_sp_soft_px)
     _both_for_sp = dom_has & (oth_zone.max(axis=2) > 0) & fg_apply
     if _both_for_sp.any():
         result[y0_f:y1_f][_both_for_sp] = _sp_zone[_both_for_sp]
@@ -110,8 +107,19 @@ def _blend_or_single_pose_fill(
     _single = seam_single_pose.get(k)
     if _single is not None and is_fg is not None:
         _fill_single_pose(
-            k, y0_f, y1_f, zone_h, result, fi_a, fi_b, warped_norm,
-            _single, seam_post_diffs, path_local, apply_mask, feather
+            k,
+            y0_f,
+            y1_f,
+            zone_h,
+            result,
+            fi_a,
+            fi_b,
+            warped_norm,
+            _single,
+            seam_post_diffs,
+            path_local,
+            apply_mask,
+            feather,
         )
     else:
         has_a = fa_zone.max(axis=2) > 0
@@ -169,8 +177,19 @@ def _process_single_seam(
     bg_b_zone = _bg_b[y0_f:y1_f] if _bg_b is not None else None
 
     path_local, sem_cost = _get_or_compute_path_local(
-        k, y0_f, y1_f, zone_h, W, fa_zone, fb_zone, bg_a_zone, bg_b_zone, result[y0_f:y1_f],
-        _precomp_paths, _eff_exclusion, seam_overrides
+        k,
+        y0_f,
+        y1_f,
+        zone_h,
+        W,
+        fa_zone,
+        fb_zone,
+        bg_a_zone,
+        bg_b_zone,
+        result[y0_f:y1_f],
+        _precomp_paths,
+        _eff_exclusion,
+        seam_overrides,
     )
 
     mask_float = _soft_seam_weight(
@@ -204,10 +223,27 @@ def _process_single_seam(
         apply_mask = has_any
 
     _blend_or_single_pose_fill(
-        k, y0_f, y1_f, zone_h, W, result, fa_zone, fb_zone, fi_a, fi_b,
-        warped_norm, warped_bg, seam_single_pose, seam_post_diffs,
-        seam_synthesized, seam_canonical_crops, path_local, blended,
-        apply_mask, is_fg, feather
+        k,
+        y0_f,
+        y1_f,
+        zone_h,
+        W,
+        result,
+        fa_zone,
+        fb_zone,
+        fi_a,
+        fi_b,
+        warped_norm,
+        warped_bg,
+        seam_single_pose,
+        seam_post_diffs,
+        seam_synthesized,
+        seam_canonical_crops,
+        path_local,
+        blended,
+        apply_mask,
+        is_fg,
+        feather,
     )
 
 

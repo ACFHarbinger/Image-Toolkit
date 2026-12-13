@@ -4,7 +4,17 @@ See `README.md` in this directory for the package plan, and `base.py` for the
 `Job`/`CancelToken`/`JobHandle` contract every solver wrapper here builds on.
 """
 
-from .base import CancelToken, JobCancelled, JobHandle, JobProgress, JobResult, JobStatus, submit_job
+from .base import (
+    SOLVER_CONFIG_VERSION,
+    CancelToken,
+    JobCancelled,
+    JobHandle,
+    JobProgress,
+    JobResult,
+    JobStatus,
+    solver_metadata,
+    submit_job,
+)
 from .cpu_restoration import (
     cpu_deblur_preview,
     cpu_deblur_runner,
@@ -30,6 +40,7 @@ from .restoration import RestorationResult, submit_restoration_job
 from .restoration_report import generate_restoration_report
 
 __all__ = [
+    "SOLVER_CONFIG_VERSION",
     "AlignmentResult",
     "CancelToken",
     "ColorHarmonizationResult",
@@ -56,6 +67,7 @@ __all__ = [
     "call_hie_exact_solver",
     "call_hie_de",
     "call_hie_pso",
+    "solver_metadata",
     "submit_restoration_job",
     "submit_job",
 ]

@@ -1,3 +1,4 @@
+import contextlib
 import os
 from typing import Any, Dict, List, Union
 
@@ -66,6 +67,9 @@ class MergeWorker(BaseQThreadWorker):
             engine_kwargs=self.config.get("engine_kwargs"),
         )
 
+        if self._discard_if_cancelled(output_path):
+            return None
+
         self.progress.emit(len(image_files), len(image_files))
         return output_path
 
@@ -103,6 +107,20 @@ class MergeWorker(BaseQThreadWorker):
 
         self.progress.emit(total, total)
 
+        if self._cancelled or self.isInterruptionRequested():
+            return None
+
         os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
         result.save(output_path, "PNG")
+        if self._discard_if_cancelled(output_path):
+            return None
         return output_path
+
+    def _discard_if_cancelled(self, output_path: str) -> bool:
+        """Drop a completed merge if cancel landed during the stitch."""
+        if not (self._cancelled or self.isInterruptionRequested()):
+            return False
+        if output_path and os.path.isfile(output_path):
+            with contextlib.suppress(OSError):
+                os.remove(output_path)
+        return True

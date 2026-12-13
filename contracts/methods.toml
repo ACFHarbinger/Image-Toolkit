@@ -148,6 +148,30 @@ stability = "experimental"
 owner = 894
 
 [[method]]
+name = "convert.list_dir"
+capability = "convert"
+summary = "List image and video files in one directory for the convert, resample, and re-encode selection (#1107)."
+params = "convert.ConvertListDirParams"
+result = "convert.ConvertListDirResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1107
+
+[[method]]
+name = "convert.list_resample_algorithms"
+capability = "convert"
+summary = "List GIF and still resample backends with availability reasons and gif_upscale.weights_policy (#1144). The policy defaults to on_demand."
+params = "convert.ListResampleAlgorithmsParams"
+result = "convert.ListResampleAlgorithmsResult"
+errors = ["convert.failed"]
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1144
+
+[[method]]
 name = "cloud_jobs.preview"
 capability = "cloud_jobs"
 summary = "Run CloudJobService.preview and return the Plan & cost sheet (#850). Does not submit."
@@ -270,7 +294,7 @@ owner = 851
 [[method]]
 name = "prefs.describe"
 capability = "prefs"
-summary = "Describe the settings window without opening the vault (#917). Credentials stay on the C++ vault session."
+summary = "List settings-window sections without opening the vault (#917). Credentials stay on the C++ vault session."
 params = "prefs.PrefsDescribeParams"
 result = "prefs.PrefsDescribeResult"
 errors = []
@@ -278,6 +302,30 @@ cancelable = false
 emits = []
 stability = "experimental"
 owner = 917
+
+[[method]]
+name = "prefs.get"
+capability = "prefs"
+summary = "Read account, profiles, gallery, logging, and shortcut actions (#1112). Does not open the vault or the log directory."
+params = "prefs.PrefsGetParams"
+result = "prefs.PrefsGetResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1112
+
+[[method]]
+name = "prefs.set"
+capability = "prefs"
+summary = "Store profiles, gallery, logging, and one shortcut override (#1112). A master-password change is refused unless the current password is passed and a vault session is injected."
+params = "prefs.PrefsSetParams"
+result = "prefs.PrefsSetResult"
+errors = ["prefs.unknown_action"]
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1112
 
 [[method]]
 name = "library_preview.describe"
@@ -441,6 +489,18 @@ stability = "experimental"
 owner = 903
 
 [[method]]
+name = "merge.place"
+capability = "merge"
+summary = "Paste caller images at stored rectangles and write the canvas (#1107). Does not open library.db."
+params = "merge.MergePlaceParams"
+result = "merge.ConcatenateResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1107
+
+[[method]]
 name = "similarity.compare"
 capability = "similarity"
 summary = "Average-hash pairs for caller images (#904). Does not open library.db or delete files."
@@ -451,6 +511,18 @@ cancelable = false
 emits = []
 stability = "experimental"
 owner = 904
+
+[[method]]
+name = "similarity.scan"
+capability = "similarity"
+summary = "Average-hash a directory of images and list pairs under a threshold (#1107). Does not delete files."
+params = "similarity.SimilarityScanParams"
+result = "similarity.CompareResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1107
 
 [[method]]
 name = "extractor.probe"
@@ -465,11 +537,95 @@ stability = "experimental"
 owner = 905
 
 [[method]]
+name = "extractor.snapshot"
+capability = "extractor"
+summary = "Write one video frame with ffmpeg (#1107). Missing ffmpeg is an error and does not invent a frame."
+params = "extractor.ExtractorSnapshotParams"
+result = "extractor.ExtractorJobResult"
+errors = []
+cancelable = true
+emits = []
+stability = "experimental"
+owner = 1107
+
+[[method]]
+name = "extractor.extract_range"
+capability = "extractor"
+summary = "Write a time range with ffmpeg (#1107). Missing ffmpeg is an error and does not invent media."
+params = "extractor.ExtractorRangeParams"
+result = "extractor.ExtractorJobResult"
+errors = []
+cancelable = true
+emits = []
+stability = "experimental"
+owner = 1107
+
+[[method]]
+name = "extractor.cut_sheet"
+capability = "extractor"
+summary = "Cut an image sheet using offset, spacing, and optional partial last frames (#1107)."
+params = "extractor.ExtractorCutParams"
+result = "extractor.ExtractorJobResult"
+errors = []
+cancelable = true
+emits = []
+stability = "experimental"
+owner = 1107
+
+[[method]]
 name = "auth.status"
 capability = "auth"
-summary = "Report a locked session (#918). Unlocked stays false and the vault is not opened."
+summary = "Report the sidecar's live C++ vault session (#1106). Does not return a key or password."
 params = "auth.AuthStatusParams"
 result = "auth.AuthStatusResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1106
+
+[[method]]
+name = "auth.unlock"
+capability = "auth"
+summary = "Open the C++ vault session in this sidecar process (#1106). The password is a parameter only."
+params = "auth.AuthUnlockParams"
+result = "auth.AuthUnlockResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1106
+
+[[method]]
+name = "auth.lock"
+capability = "auth"
+summary = "Lock the sidecar's C++ vault session and drop it (#1106)."
+params = "auth.AuthLockParams"
+result = "auth.AuthLockResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1106
+
+[[method]]
+name = "auth.guest"
+capability = "auth"
+summary = "Open a volatile guest session. Account settings stay in memory and are not saved. An empty name makes an anonymous guest account."
+params = "auth.AuthGuestParams"
+result = "auth.AuthGuestResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 918
+
+[[method]]
+name = "auth.apply_profile"
+capability = "auth"
+summary = "Apply a saved system preference profile (Default, Previous Profile, or a saved name) to the open account vault and return the theme and tab configurations to use."
+params = "auth.AuthApplyProfileParams"
+result = "auth.AuthApplyProfileResult"
 errors = []
 cancelable = false
 emits = []
@@ -784,6 +940,30 @@ stability = "experimental"
 owner = 914
 
 [[method]]
+name = "stitch.run"
+capability = "stitch"
+summary = "Run headless stitch pipeline over an input directory (#914 / #1110)."
+params = "stitch.StitchRunParams"
+result = "stitch.StitchRunResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 914
+
+[[method]]
+name = "stitch.canvas"
+capability = "stitch"
+summary = "Compute stitched canvas layout and frame geometry (#914 / #1110)."
+params = "stitch.StitchCanvasParams"
+result = "stitch.StitchCanvasResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 914
+
+[[method]]
 name = "hie.open_document"
 capability = "hie"
 summary = "Open or initialize an image document session (E-02 / #915)."
@@ -825,6 +1005,18 @@ capability = "hie"
 summary = "Query supported operations and available neural model adapters (E-02 / #915)."
 params = "hie.ListCapabilitiesParams"
 result = "hie.ListCapabilitiesResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 915
+
+[[method]]
+name = "hie.render_viewport"
+capability = "hie"
+summary = "Query layer and viewport rendering data for canvas display (E-02 / #915 / #1110)."
+params = "hie.RenderViewportParams"
+result = "hie.RenderViewportResult"
 errors = []
 cancelable = false
 emits = []
@@ -950,3 +1142,15 @@ cancelable = false
 emits = []
 stability = "experimental"
 owner = 913
+
+[[method]]
+name = "wallpaper.monitor_graph"
+capability = "wallpaper"
+summary = "Save or load a monitor-display graph at a caller path (#1107). Does not start the slideshow daemon."
+params = "wallpaper.WallpaperGraphParams"
+result = "wallpaper.WallpaperGraphResult"
+errors = []
+cancelable = false
+emits = []
+stability = "experimental"
+owner = 1107

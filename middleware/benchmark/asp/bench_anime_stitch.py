@@ -30,9 +30,7 @@ from pathlib import Path
 if __name__ == "__main__" and not os.environ.get("ASP_BENCH_SUPERVISED"):
     from resource_guard import results_directory, supervise
 
-    raise SystemExit(
-        supervise([sys.executable, "-u", __file__, *sys.argv[1:]], results_directory())
-    )
+    raise SystemExit(supervise([sys.executable, "-u", __file__, *sys.argv[1:]], results_directory()))
 
 # Native thread pools read these settings at import time. Keep this before
 # NumPy/OpenCV/Torch so a deterministic benchmark does not inherit host-wide
@@ -54,39 +52,33 @@ import psutil  # noqa: E402
 import torch  # noqa: E402
 
 # Same NVIDIA GPU as PyTorch CUDA. Must be off before BaSiC/BiRefNet (#49).
-try:
+with contextlib.suppress(Exception):
     cv2.ocl.setUseOpenCL(False)
-except Exception:
-    pass
 
 
-def _load_package(alias: str, src_dir: Path) -> None:
-    """Register ``src_dir`` under ``alias`` in ``sys.modules``, the same
-    collision-avoiding pattern ``backend/test/conftest.py`` uses for
-    ``asp_backend`` (see issue #3: this repo's and Image-Toolkit's
-    top-level ``backend`` packages share a name, so a raw absolute
-    ``backend.X`` import resolves inconsistently depending on which repo's
-    package Python's import system finds first — this script needs to be
-    run by file path (``python backend/benchmark/bench_anime_stitch.py``),
-    not ``-m backend.benchmark.bench_anime_stitch``, for the same reason).
-    A no-op when the alias is already registered (e.g. by Image-Toolkit's
-    own bootstrap)."""
+def _load_benchmark_aliases() -> None:
+    """Bind ``asp_backend`` to ``middleware/src/stitching``.
+
+    The pre-move relative path ``parents[1] / "src"`` pointed at the ASP
+    submodule's ``backend/src``. This file now lives under
+    ``middleware/benchmark/asp/``, so that relative path is
+    ``middleware/benchmark/src``, which is not a package. ``bootstrap.py``
+    is loaded by file location so this works when the script is executed
+    directly (``just asp-benchmark-verify``) and when pytest has already
+    registered the alias.
+    """
     import importlib.util
 
-    if alias in sys.modules or not src_dir.is_dir():
-        return
-    spec = importlib.util.spec_from_file_location(
-        alias, src_dir / "__init__.py", submodule_search_locations=[str(src_dir)]
-    )
+    boot_path = Path(__file__).resolve().parent / "bootstrap.py"
+    spec = importlib.util.spec_from_file_location("_asp_bench_bootstrap", boot_path)
     if spec is None or spec.loader is None:
-        return
+        raise RuntimeError(f"missing ASP benchmark bootstrap: {boot_path}")
     module = importlib.util.module_from_spec(spec)
-    sys.modules[alias] = module
     spec.loader.exec_module(module)
+    module.load_benchmark_aliases()
 
 
-_load_package("asp_backend", Path(__file__).resolve().parents[1] / "src")
-_load_package("asp_backend_benchmark", Path(__file__).resolve().parent)
+_load_benchmark_aliases()
 
 from asp_backend.alignment.bundle_adjust import _bundle_adjust_affine  # noqa: E402
 from asp_backend.alignment.canvas import (  # noqa: E402
@@ -100,16 +92,22 @@ from asp_backend.alignment.ecc import _ecc_refine  # noqa: E402
 from asp_backend.alignment.matching import _pairwise_match  # noqa: E402
 from asp_backend.core.pipeline import AnimeStitchPipeline  # noqa: E402
 from asp_backend.core.pipeline._probes import _USE_SAM2  # noqa: E402
-from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
-    ghosting_score_v2 as _ghosting_score_v2,
-    seam_coherence as _seam_coherence,
-    seam_visibility_score as _seam_visibility_score,
-    strip_banding_score as _strip_banding_score,
-)
 from asp_backend.core.pipeline.bench_adapter import (  # noqa: E402
     apply_ungated_gate_env,
     bench_legacy_enabled,
     run_canonical_asp,
+)
+from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
+    ghosting_score_v2 as _ghosting_score_v2,
+)
+from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
+    seam_coherence as _seam_coherence,
+)
+from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
+    seam_visibility_score as _seam_visibility_score,
+)
+from asp_backend.core.pipeline.safety_metrics import (  # noqa: E402
+    strip_banding_score as _strip_banding_score,
 )
 from asp_backend.core.pipeline.safety_policy import (  # noqa: E402
     default_benchmark_policy,
@@ -127,6 +125,7 @@ from asp_backend.ingestion.masking import (  # noqa: E402
 )
 from asp_backend.rendering.compositing import _composite_foreground  # noqa: E402
 from asp_backend.rendering.rendering import _render_median  # noqa: E402
+from asp_backend_benchmark.fair_gt import fair_gt_score  # noqa: E402
 
 # §2.6 (2026-07-27): repeated benchmark runs have frozen the host hard enough
 # to force a restart, and the user independently observed the benchmark
@@ -151,7 +150,19 @@ except RuntimeError:
     pass
 torch.set_num_threads(int(_THREAD_CAP))
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+# Benchmark recipes export ASP_DETERMINISTIC before this process starts.
+# Pin kernels here, before any conv autotune; PipelineSession.create()
+# reseeds at run(). Importing the bench module from pytest must not reseed
+# that process, so this is limited to the script entry point. The product
+# path leaves the flag unset: thread pin and cuDNN autotune-off are a
+# reference-run cost (refs #654).
+if __name__ == "__main__":
+    from middleware.src.stitching.core.pipeline.manifest import (  # noqa: E402
+        configure_reproducibility,
+    )
+
+    configure_reproducibility()
+
 os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 
@@ -249,15 +260,9 @@ def _resource_snapshot() -> dict:
 def _resource_danger(snap: dict) -> str | None:
     """Reason string if the snapshot crosses an abort threshold, else None."""
     if snap["sys_ram_used_pct"] >= _RAM_ABORT_PCT:
-        return (
-            f"system RAM at {snap['sys_ram_used_pct']:.0f}% "
-            f"(abort >= {_RAM_ABORT_PCT:.0f}%)"
-        )
+        return f"system RAM at {snap['sys_ram_used_pct']:.0f}% (abort >= {_RAM_ABORT_PCT:.0f}%)"
     if snap["vram_used_pct"] is not None and snap["vram_used_pct"] >= _VRAM_ABORT_PCT:
-        return (
-            f"GPU VRAM at {snap['vram_used_pct']:.0f}% "
-            f"(abort >= {_VRAM_ABORT_PCT:.0f}%)"
-        )
+        return f"GPU VRAM at {snap['vram_used_pct']:.0f}% (abort >= {_VRAM_ABORT_PCT:.0f}%)"
     return None
 
 
@@ -322,9 +327,7 @@ def _coverage(img: np.ndarray) -> float:
     return float(mask.sum()) / max(mask.size, 1)
 
 
-def _mean_seam_gradient(
-    img: np.ndarray, affines: list[np.ndarray] | None = None
-) -> float:
+def _mean_seam_gradient(img: np.ndarray, affines: list[np.ndarray] | None = None) -> float:
     """
     Average gradient magnitude along horizontal seam boundaries.
     Without affines, samples the whole image and returns mean gradient.
@@ -609,14 +612,17 @@ def _compute_aligned_ssim(output_img: np.ndarray, gt_img: np.ndarray) -> float:
         # Warp the validity mask with the *same* transform but zero-fill
         # borders (not replicate) — replicated padding must never count as
         # "real" content regardless of how the image itself was padded.
-        aligned_valid = cv2.warpAffine(
-            valid_out.astype(np.uint8) * 255,
-            warp_matrix,
-            (w, h),
-            flags=cv2.INTER_NEAREST,
-            borderMode=cv2.BORDER_CONSTANT,
-            borderValue=0,
-        ) > 127
+        aligned_valid = (
+            cv2.warpAffine(
+                valid_out.astype(np.uint8) * 255,
+                warp_matrix,
+                (w, h),
+                flags=cv2.INTER_NEAREST,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=0,
+            )
+            > 127
+        )
         overlap = aligned_valid & valid_gt
 
         gray_aligned = cv2.cvtColor(aligned_out, cv2.COLOR_BGR2GRAY)
@@ -645,11 +651,13 @@ def _compute_gt_metrics(
     aligned_ssim = _compute_aligned_ssim(output_img, gt_img)
     psnr_val = _psnr(output_img, gt_img)
     sc_val = _seam_coherence(output_img)
+    fair = fair_gt_score(output_img, gt_img)
     return {
+        # Framing-independent (fair_gt.py); the verdict prefers it.
+        "fair_ssim_vs_gt": fair["ssim"],
+        "fair_cov_vs_gt": fair["cov"],
         "ssim_vs_gt": round(ssim_val, 4) if not math.isnan(ssim_val) else None,
-        "aligned_ssim_vs_gt": round(aligned_ssim, 4)
-        if not math.isnan(aligned_ssim)
-        else None,
+        "aligned_ssim_vs_gt": round(aligned_ssim, 4) if not math.isnan(aligned_ssim) else None,
         "psnr_vs_gt": round(psnr_val, 2) if not math.isnan(psnr_val) else None,
         "seam_coherence": round(sc_val, 2),
     }
@@ -668,7 +676,8 @@ def _load_human_evaluations() -> dict:
         return _HUMAN_RATINGS_CACHE
     evaluations_dir = os.path.join(
         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        "data", "benchmarks",
+        "data",
+        "benchmarks",
     )
     files = sorted(glob.glob(os.path.join(evaluations_dir, "asp_evaluations_*.json")))
     if not files:
@@ -693,8 +702,14 @@ def _gt_verdict(
     it measures structural similarity to the *intended* output, not the presence
     of high-frequency edge artifacts introduced by banding or misalignment.
     """
-    asp_ssim = asp_gt.get("aligned_ssim_vs_gt", asp_gt.get("ssim_vs_gt"))
-    sim_ssim = sim_gt.get("aligned_ssim_vs_gt", sim_gt.get("ssim_vs_gt"))
+    asp_ssim, sim_ssim = asp_gt.get("fair_ssim_vs_gt"), sim_gt.get("fair_ssim_vs_gt")
+    if asp_ssim is not None and sim_ssim is None:
+        return "asp_better"  # OpenCV output does not register to the GT
+    if asp_ssim is None and sim_ssim is not None:
+        return "simple_better"
+    if asp_ssim is None and sim_ssim is None:
+        asp_ssim = asp_gt.get("aligned_ssim_vs_gt", asp_gt.get("ssim_vs_gt"))
+        sim_ssim = sim_gt.get("aligned_ssim_vs_gt", sim_gt.get("ssim_vs_gt"))
     if asp_ssim is None or sim_ssim is None:
         return None
     if asp_ssim > sim_ssim * 1.03:  # 3 % margin to avoid noise-driven flips
@@ -769,8 +784,14 @@ def _save_affine_path_plot(
 
 
 _PHASE_PALETTE = [
-    (78, 205, 196), (107, 107, 255), (102, 209, 255), (160, 214, 6),
-    (178, 138, 17), (111, 71, 239), (76, 59, 7), (150, 96, 131),
+    (78, 205, 196),
+    (107, 107, 255),
+    (102, 209, 255),
+    (160, 214, 6),
+    (178, 138, 17),
+    (111, 71, 239),
+    (76, 59, 7),
+    (150, 96, 131),
 ]
 
 
@@ -856,9 +877,7 @@ def _save_gains_plot(
     ax0, ax1 = axes
     ax0.bar(range(N), valid, color="#4ecdc4", alpha=0.8)
     ax0.axhline(
-        float(np.median([v for v in valid if v > 0]))
-        if any(v > 0 for v in valid)
-        else 0,
+        float(np.median([v for v in valid if v > 0])) if any(v > 0 for v in valid) else 0,
         color="#ff6b6b",
         linestyle="--",
         label="median",
@@ -1045,9 +1064,7 @@ def _save_metrics_bar(metrics_asp: dict, metrics_simple: dict, out_path: str) ->
     width = 0.35
     fig, ax = plt.subplots(figsize=(9, 4))
     b1 = ax.bar(x - width / 2, asp_n, width, label="ASP", color="#4ecdc4", alpha=0.85)
-    b2 = ax.bar(
-        x + width / 2, sim_n, width, label="Simple", color="#ff6b6b", alpha=0.85
-    )
+    b2 = ax.bar(x + width / 2, sim_n, width, label="Simple", color="#ff6b6b", alpha=0.85)
     ax.set_xticks(x)
     ax.set_xticklabels(labels, color="white", fontsize=9)
     ax.set_ylabel("Normalised value", color="white")
@@ -1165,12 +1182,8 @@ def _process_dataset_canonical(
     _log_resource("after_canonical_run", store=stage_memory_rss_mb)
 
     shutil.copy2(result.safe_asp_path, central_anime_path)
-    central_raw = os.path.join(
-        os.path.dirname(central_anime_path), f"{dataset_name}_raw_asp.png"
-    )
-    if result.raw_asp_available and result.raw_asp_path and os.path.isfile(
-        result.raw_asp_path
-    ):
+    central_raw = os.path.join(os.path.dirname(central_anime_path), f"{dataset_name}_raw_asp.png")
+    if result.raw_asp_available and result.raw_asp_path and os.path.isfile(result.raw_asp_path):
         shutil.copy2(result.raw_asp_path, central_raw)
 
     session = result.session
@@ -1244,6 +1257,9 @@ def _process_dataset_canonical(
     built["safe_asp_counterfactual"] = result.extra.get("safe_asp_counterfactual")
     built["ungated_gate_config"] = result.extra.get("ungated_gate_config")
     built["observability"] = result.extra.get("observability") or session.observability()
+    # Per-stage routing (2026-11-05): which pose source and renderer ran.
+    built["registration_route"] = session.artifacts.get("registration_route")
+    built["render_route"] = session.artifacts.get("render_route")
     return built
 
 
@@ -1279,12 +1295,8 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
     # Central output
     central_out_dir = os.path.join(os.path.dirname(dataset_dir), "output")
     os.makedirs(central_out_dir, exist_ok=True)
-    central_anime_path = os.path.join(
-        central_out_dir, f"{dataset_name}_anime_stitch.png"
-    )
-    central_simple_path = os.path.join(
-        central_out_dir, f"{dataset_name}_opencv_stitch.png"
-    )
+    central_anime_path = os.path.join(central_out_dir, f"{dataset_name}_anime_stitch.png")
+    central_simple_path = os.path.join(central_out_dir, f"{dataset_name}_opencv_stitch.png")
 
     # Ground truth (if available)
     gt_dir = os.path.join(os.path.dirname(dataset_dir), "ground_truth")
@@ -1318,10 +1330,7 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
     os.makedirs(plots_dir, exist_ok=True)
 
     # Collect frames
-    all_pngs = sorted(
-        glob.glob(os.path.join(dataset_dir, "*.png"))
-        + glob.glob(os.path.join(dataset_dir, "*.jpg"))
-    )
+    all_pngs = sorted(glob.glob(os.path.join(dataset_dir, "*.png")) + glob.glob(os.path.join(dataset_dir, "*.jpg")))
     frames_paths = [
         p
         for p in all_pngs
@@ -1419,8 +1428,8 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
             # this benchmark previously called the raw BiRefNet-only
             # _compute_fg_masks() unconditionally, silently ignoring the
             # flag (see docs/moon/ROADMAP.md's 2026-08-07 entry, issue #10).
-            bg_masks, _sam2_pred, _sam2_state, _sam2_tmp, _, _ = (
-                _compute_fg_masks_sam2_stateful(frames, birefnet, use_birefnet=True)
+            bg_masks, _sam2_pred, _sam2_state, _sam2_tmp, _, _ = _compute_fg_masks_sam2_stateful(
+                frames, birefnet, use_birefnet=True
             )
             _cleanup_sam2_state(_sam2_pred, _sam2_state, _sam2_tmp)
         else:
@@ -1472,7 +1481,7 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
             if bg_frame_lums[i] is None:
                 continue
             gain = float(
-                np.clip(ref_lum / max(bg_frame_lums[i], 1.0), _gain_lo, _gain_hi) # pyrefly: ignore [bad-specialization, unsupported-operation]
+                np.clip(ref_lum / max(bg_frame_lums[i], 1.0), _gain_lo, _gain_hi)  # pyrefly: ignore [bad-specialization, unsupported-operation]
             )
             applied_gains[i] = gain
             if abs(gain - 1.0) > 0.01:
@@ -1482,9 +1491,7 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
 
     # Save stage 3 corrected frames
     for i, f in enumerate(frames):
-        cv2.imwrite(
-            os.path.join(stage_dir, f"stage03_basic_corrected_frame{i:02d}.png"), f
-        )
+        cv2.imwrite(os.path.join(stage_dir, f"stage03_basic_corrected_frame{i:02d}.png"), f)
 
     # Gains plot
     _save_gains_plot(
@@ -1507,7 +1514,7 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
     except Exception:
         loftr = None
 
-    edges = _pairwise_match(frames, bg_masks, loftr_wrapper=loftr) # pyrefly: ignore [bad-argument-type]
+    edges = _pairwise_match(frames, bg_masks, loftr_wrapper=loftr)  # pyrefly: ignore [bad-argument-type]
     if loftr is not None:
         if torch.cuda.is_available():
             with contextlib.suppress(Exception):
@@ -1564,14 +1571,10 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
             N = len(frames)
             H, W = frames[0].shape[:2]
             if N < 2:
-                print(
-                    f"  Spatial dedup removed too many frames; skipping {dataset_dir}."
-                )
+                print(f"  Spatial dedup removed too many frames; skipping {dataset_dir}.")
                 return None
     if _total_spa_dropped:
-        print(
-            f"  Spatial dedup complete: {_total_spa_dropped} frames removed, {N} remain."
-        )
+        print(f"  Spatial dedup complete: {_total_spa_dropped} frames removed, {N} remain.")
 
     # §2.2: animation-phase clustering — measurement-only unless
     # ASP_PHASE_COMPOSITE=1 (compositing.py reads that flag itself). Computed
@@ -1587,16 +1590,12 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
         f"{len(frames_paths)} selected frames "
         f"(spans={[(p, a, b) for p, a, b in _phase_spans]})"
     )
-    _save_phase_strip_plot(
-        frames_paths, _phase_ids, os.path.join(plots_dir, "animation_phases.png")
-    )
+    _save_phase_strip_plot(frames_paths, _phase_ids, os.path.join(plots_dir, "animation_phases.png"))
 
     t0 = time.perf_counter()
-    pipe = AnimeStitchPipeline(
-        use_basic=False, use_birefnet=False, use_loftr=False, use_ecc=False
-    )
+    pipe = AnimeStitchPipeline(use_basic=False, use_birefnet=False, use_loftr=False, use_ecc=False)
     print(f"  [PostMatch] filtering {len(edges)} edges and starting bundle adjustment...")
-    edges = pipe._filter_edges(edges, frames_paths, H, W, frames, bg_masks) # pyrefly: ignore [bad-argument-type]
+    edges = pipe._filter_edges(edges, frames_paths, H, W, frames, bg_masks)  # pyrefly: ignore [bad-argument-type]
     affines = _bundle_adjust_affine(edges, N)
     timings["bundle_adjust_sec"] = round(time.perf_counter() - t0, 3)
     print(f"  [PostMatch] bundle adjustment complete ({timings['bundle_adjust_sec']:.1f}s).")
@@ -1636,16 +1635,8 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
         # Retry 2: smart sequential + fill
         if not health.valid:
             _adj_only_r2 = [e for e in edges if e["j"] == e["i"] + 1]
-            _step_dx = (
-                float(np.median([float(e["M"][0, 2]) for e in _adj_only_r2]))
-                if _adj_only_r2
-                else 0.0
-            )
-            _step_dy = (
-                float(np.median([float(e["M"][1, 2]) for e in _adj_only_r2]))
-                if _adj_only_r2
-                else 0.0
-            )
+            _step_dx = float(np.median([float(e["M"][0, 2]) for e in _adj_only_r2])) if _adj_only_r2 else 0.0
+            _step_dy = float(np.median([float(e["M"][1, 2]) for e in _adj_only_r2])) if _adj_only_r2 else 0.0
             _has_adj_src = {e["j"] for e in _adj_only_r2}
             _seq = [np.eye(2, 3, dtype=np.float32) for _ in range(N)]
             _anchored: set = {0}
@@ -1656,12 +1647,8 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
                         _best_span = _f - _e["i"]
                         _best_e = _e
                 if _best_e is not None:
-                    _seq[_f][0, 2] = _seq[_best_e["i"]][0, 2] - float(
-                        _best_e["M"][0, 2]
-                    )
-                    _seq[_f][1, 2] = _seq[_best_e["i"]][1, 2] - float(
-                        _best_e["M"][1, 2]
-                    )
+                    _seq[_f][0, 2] = _seq[_best_e["i"]][0, 2] - float(_best_e["M"][0, 2])
+                    _seq[_f][1, 2] = _seq[_best_e["i"]][1, 2] - float(_best_e["M"][1, 2])
                     _anchored.add(_f)
             for _uf in sorted(i for i in range(N) if i not in _anchored):
                 if _uf in _has_adj_src:
@@ -1670,12 +1657,8 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
                 _rgt = min((a for a in _anchored if a > _uf), default=None)
                 if _lft is not None and _rgt is not None:
                     _t = (_uf - _lft) / (_rgt - _lft)
-                    _seq[_uf][0, 2] = (
-                        _seq[_lft][0, 2] * (1 - _t) + _seq[_rgt][0, 2] * _t
-                    )
-                    _seq[_uf][1, 2] = (
-                        _seq[_lft][1, 2] * (1 - _t) + _seq[_rgt][1, 2] * _t
-                    )
+                    _seq[_uf][0, 2] = _seq[_lft][0, 2] * (1 - _t) + _seq[_rgt][0, 2] * _t
+                    _seq[_uf][1, 2] = _seq[_lft][1, 2] * (1 - _t) + _seq[_rgt][1, 2] * _t
                 elif _lft is not None:
                     _n = _uf - _lft
                     _seq[_uf][0, 2] = _seq[_lft][0, 2] - _n * _step_dx
@@ -1693,12 +1676,8 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
                             _best_span = _f - _e["i"]
                             _best_e = _e
                     if _best_e is not None:
-                        _seq[_f][0, 2] = _seq[_best_e["i"]][0, 2] - float(
-                            _best_e["M"][0, 2]
-                        )
-                        _seq[_f][1, 2] = _seq[_best_e["i"]][1, 2] - float(
-                            _best_e["M"][1, 2]
-                        )
+                        _seq[_f][0, 2] = _seq[_best_e["i"]][0, 2] - float(_best_e["M"][0, 2])
+                        _seq[_f][1, 2] = _seq[_best_e["i"]][1, 2] - float(_best_e["M"][1, 2])
                         _anchored.add(_f)
                         _chg = True
             health_r2 = _validate_affines(_seq)
@@ -1723,9 +1702,7 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
                     )
                     if health_r4.valid:
                         affines, health = _seq, health_r4
-                        print(
-                            f"  Recovery Retry 4 (permissive) succeeded: {health.reason}"
-                        )
+                        print(f"  Recovery Retry 4 (permissive) succeeded: {health.reason}")
                     else:
                         print(
                             f"  Recovery Retry 4 failed: {health_r4.reason} "
@@ -1741,9 +1718,7 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
                         )
                         if health_r5.valid:
                             affines, health = _seq, health_r5
-                            print(
-                                f"  Recovery Retry 5 (final) succeeded: {health.reason}"
-                            )
+                            print(f"  Recovery Retry 5 (final) succeeded: {health.reason}")
 
     if not health.valid:
         _fallback_reason = f"alignment_failed:{health.reason}"
@@ -1799,7 +1774,7 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
         # ECC refinement
         t0 = time.perf_counter()
         print("  [PostMatch] starting ECC refinement...")
-        affines = _ecc_refine(frames, affines, bg_masks) # pyrefly: ignore [bad-argument-type]
+        affines = _ecc_refine(frames, affines, bg_masks)  # pyrefly: ignore [bad-argument-type]
         timings["ecc_sec"] = round(time.perf_counter() - t0, 3)
         print(f"  [PostMatch] ECC refinement complete ({timings['ecc_sec']:.1f}s).")
 
@@ -1868,7 +1843,11 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
         _log_resource("before_render_median", store=stage_memory_rss_mb)
         print("  [PostMatch] starting temporal median render...")
         canvas, valid_mask, _, _ = _render_median(
-            frames, affines, bg_masks, canvas_h, canvas_w # pyrefly: ignore [bad-argument-type]
+            frames,
+            affines,
+            bg_masks,
+            canvas_h,
+            canvas_w,  # pyrefly: ignore [bad-argument-type]
         )
         timings["render_sec"] = round(time.perf_counter() - t0, 3)
         print(f"  [PostMatch] temporal median render complete ({timings['render_sec']:.1f}s).")
@@ -1882,8 +1861,16 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
         _seam_meta: dict = {}
         print("  [PostMatch] starting foreground composite...")
         canvas = _composite_foreground(
-            [], [], canvas, canvas_h, canvas_w, frames, affines, bg_masks, # pyrefly: ignore [bad-argument-type]
-            phase_ids=_phase_ids, seam_meta_out=_seam_meta,
+            [],
+            [],
+            canvas,
+            canvas_h,
+            canvas_w,
+            frames,
+            affines,
+            bg_masks,  # pyrefly: ignore [bad-argument-type]
+            phase_ids=_phase_ids,
+            seam_meta_out=_seam_meta,
         )
         timings["composite_sec"] = round(time.perf_counter() - t0, 3)
         print(f"  [PostMatch] foreground composite complete ({timings['composite_sec']:.1f}s).")
@@ -1897,9 +1884,7 @@ def process_dataset(dataset_dir: str) -> dict | None:  # noqa: C901
         # reflects genuine re-posing difficulty, not escalation counts.
         _seam_diffs = _seam_meta.get("seam_post_diffs", {}) or {}
         _real_diffs = [v for v in _seam_diffs.values() if v < 90.0]
-        _mean_post_warp_diff = (
-            float(np.mean(_real_diffs)) if _real_diffs else None
-        )
+        _mean_post_warp_diff = float(np.mean(_real_diffs)) if _real_diffs else None
         cv2.imwrite(os.path.join(stage_dir, "stage11_fg_composite.png"), canvas)
 
         # ── Composite / Ghost / SeamVis gates (M1b injectable policy) ─────
@@ -2115,11 +2100,7 @@ def _production_photometric_result(payload: dict) -> dict:
     for existing benchmark readers while retaining the per-frame production
     record. No gain is recomputed in the benchmark adapter."""
     rows = list(payload.get("frames") or [])
-    scalar_gains = [
-        round(float(np.mean(row["gain_bgr"])), 4)
-        for row in rows
-        if isinstance(row.get("gain_bgr"), list)
-    ]
+    scalar_gains = [round(float(np.mean(row["gain_bgr"])), 4) for row in rows if isinstance(row.get("gain_bgr"), list)]
     return {
         "source": "production_stage",
         "ref_lum": payload.get("reference_luminance"),
@@ -2188,18 +2169,15 @@ def _build_result(
         psnr_val = _psnr(asp_img, sim_img)
 
     # Ground truth comparison
-    gt_metrics_asp: dict = (
-        _compute_gt_metrics(asp_img, gt_img) if gt_img is not None else {}
-    )
-    gt_metrics_sim: dict = (
-        _compute_gt_metrics(sim_img, gt_img) if gt_img is not None else {}
-    )
+    gt_metrics_asp: dict = _compute_gt_metrics(asp_img, gt_img) if gt_img is not None else {}
+    gt_metrics_sim: dict = _compute_gt_metrics(sim_img, gt_img) if gt_img is not None else {}
     gt_ver = _gt_verdict(gt_metrics_asp, gt_metrics_sim)
     has_gt = gt_img is not None
 
     if not has_gt:
         try:
             from evaluation.si_fid import compute_si_fid
+
             if asp_img is not None:
                 gt_metrics_asp["si_fid"] = compute_si_fid(asp_img)
             if sim_img is not None:
@@ -2221,12 +2199,7 @@ def _build_result(
     if human_coherence is not None:
         h_asp = human_coherence.get("asp")
         h_sim = human_coherence.get("simple")
-        if (
-            h_asp is not None
-            and h_sim is not None
-            and h_asp < h_sim
-            and verdict == "asp_better"
-        ):
+        if h_asp is not None and h_sim is not None and h_asp < h_sim and verdict == "asp_better":
             verdict = "simple_better"
             verdict_source = "human_coherence_veto"
 
@@ -2247,12 +2220,8 @@ def _build_result(
     txs = [float(M[0, 2]) for M in affines]
     dy_steps = [round(tys[i + 1] - tys[i], 2) for i in range(len(tys) - 1)]
     dx_steps = [round(txs[i + 1] - txs[i], 2) for i in range(len(txs) - 1)]
-    dy_cv = (
-        float(np.std(dy_steps) / (abs(np.mean(dy_steps)) + 1e-6)) if dy_steps else 0.0
-    )
-    dx_cv = (
-        float(np.std(dx_steps) / (abs(np.mean(dx_steps)) + 1e-6)) if dx_steps else 0.0
-    )
+    dy_cv = float(np.std(dy_steps) / (abs(np.mean(dy_steps)) + 1e-6)) if dy_steps else 0.0
+    dx_cv = float(np.std(dx_steps) / (abs(np.mean(dx_steps)) + 1e-6)) if dx_steps else 0.0
 
     # Background luminance stats
     valid_lums = [lum for lum in bg_frame_lums if lum is not None]
@@ -2262,16 +2231,10 @@ def _build_result(
     photometric = {
         "source": "legacy_harness",
         "ref_lum": ref_lum,
-        "bg_lums": [
-            round(lum, 2) if lum is not None else None for lum in bg_frame_lums
-        ],
+        "bg_lums": [round(lum, 2) if lum is not None else None for lum in bg_frame_lums],
         "applied_gains": [round(g, 4) for g in applied_gains],
         "frames_corrected": non_trivial_gains,
-        "gain_range": (
-            [round(min(applied_gains), 4), round(max(applied_gains), 4)]
-            if applied_gains
-            else None
-        ),
+        "gain_range": ([round(min(applied_gains), 4), round(max(applied_gains), 4)] if applied_gains else None),
     }
     if photometric_telemetry is not None:
         photometric = _production_photometric_result(photometric_telemetry)
@@ -2291,10 +2254,7 @@ def _build_result(
         # --- §2.2 animation-phase diagnostics (measurement-only) ---
         "phases": {
             "count": phase_count,
-            "spans": [
-                {"phase": p, "start": a, "end": b}
-                for p, a, b in (phase_spans_list or [])
-            ],
+            "spans": [{"phase": p, "start": a, "end": b} for p, a, b in (phase_spans_list or [])],
         },
         # --- §0.4 seam-band pose-residual (mean post_warp_diff, excludes
         # single-pose-escalation sentinels) — lower means an easier
@@ -2333,9 +2293,7 @@ def _build_result(
             "ratio": round(float(getattr(health, "ratio", 0.0) or 0.0), 3),
             "min_gap_px": round(float(getattr(health, "min_gap", 0.0) or 0.0), 1),
             "max_rotation": round(float(getattr(health, "max_rotation", 0.0) or 0.0), 4),
-            "max_scale_dev": round(
-                float(getattr(health, "max_scale_dev", 0.0) or 0.0), 4
-            ),
+            "max_scale_dev": round(float(getattr(health, "max_scale_dev", 0.0) or 0.0), 4),
             "reason": getattr(health, "reason", "canonical_adapter"),
         },
         # --- photometric correction ---
@@ -2365,6 +2323,8 @@ def _build_result(
             "available": has_gt,
             "metrics_asp": gt_metrics_asp,
             "metrics_simple": gt_metrics_sim,
+            "metrics_overmix": (_compute_gt_metrics(overmix_img, gt_img) if has_gt else {}),
+            "metrics_hugin": _compute_gt_metrics(hugin_img, gt_img) if has_gt else {},
             "verdict": gt_ver,
         },
         # --- §0.1/0.2 human coherence evaluations (None if this dataset hasn't
@@ -2381,11 +2341,7 @@ def _build_result(
             "final_count": frame_count,
             "frames_dropped_smart": max(0, orig_frame_count - smart_select_count),
             "frames_dropped_dedup": max(0, smart_select_count - spatial_dedup_count),
-            "selection_mode": (
-                "dinov2"
-                if os.environ.get("ASP_POSE_WINDOW_PX", "0") != "0"
-                else "phase_correlation"
-            ),
+            "selection_mode": ("dinov2" if os.environ.get("ASP_POSE_WINDOW_PX", "0") != "0" else "phase_correlation"),
         },
         # --- paths (for the notebook to locate files) ---
         "paths": {
@@ -2425,30 +2381,12 @@ def generate_json_results(results: list[dict], suite_start_time: float) -> str:
     out_path = os.path.join(results_dir, f"anime_stitch_{ts_str}.json")
 
     # Aggregate summary stats
-    asp_sharpness = [
-        r["metrics_asp"].get("sharpness", 0.0) for r in results if r["metrics_asp"]
-    ]
-    sim_sharpness = [
-        r["metrics_simple"].get("sharpness", 0.0)
-        for r in results
-        if r["metrics_simple"]
-    ]
-    asp_ghosting = [
-        r["metrics_asp"].get("ghosting_siqe", 0.0) for r in results if r["metrics_asp"]
-    ]
-    sim_ghosting = [
-        r["metrics_simple"].get("ghosting_siqe", 0.0)
-        for r in results
-        if r["metrics_simple"]
-    ]
-    asp_coverage = [
-        r["metrics_asp"].get("coverage", 0.0) for r in results if r["metrics_asp"]
-    ]
-    ssim_vals = [
-        r["comparison"]["ssim"]
-        for r in results
-        if r["comparison"].get("ssim") is not None
-    ]
+    asp_sharpness = [r["metrics_asp"].get("sharpness", 0.0) for r in results if r["metrics_asp"]]
+    sim_sharpness = [r["metrics_simple"].get("sharpness", 0.0) for r in results if r["metrics_simple"]]
+    asp_ghosting = [r["metrics_asp"].get("ghosting_siqe", 0.0) for r in results if r["metrics_asp"]]
+    sim_ghosting = [r["metrics_simple"].get("ghosting_siqe", 0.0) for r in results if r["metrics_simple"]]
+    asp_coverage = [r["metrics_asp"].get("coverage", 0.0) for r in results if r["metrics_asp"]]
+    ssim_vals = [r["comparison"]["ssim"] for r in results if r["comparison"].get("ssim") is not None]
     dataset_times = [r["time"].get("total_sec", 0.0) for r in results]
     fallback_count = sum(1 for r in results if r["used_fallback"])
     verdicts = [r["comparison"]["verdict"] for r in results]
@@ -2462,21 +2400,15 @@ def generate_json_results(results: list[dict], suite_start_time: float) -> str:
         return {"name": ranked[0][0], "value": round(ranked[0][1], 4)}
 
     best_asp = _rank_by(lambda r: r["metrics_asp"].get("sharpness"), results)
-    worst_asp = _rank_by(
-        lambda r: r["metrics_asp"].get("sharpness"), results, top=False
-    )
+    worst_asp = _rank_by(lambda r: r["metrics_asp"].get("sharpness"), results, top=False)
     slowest = _rank_by(lambda r: r["time"].get("total_sec"), results)
     fastest = _rank_by(
-        lambda r: r["time"].get("total_sec")
-        if r["time"].get("total_sec", 0) > 0
-        else None,
+        lambda r: r["time"].get("total_sec") if r["time"].get("total_sec", 0) > 0 else None,
         results,
         top=False,
     )
     most_ghosting = _rank_by(lambda r: r["metrics_asp"].get("ghosting_siqe"), results)
-    least_ghosting = _rank_by(
-        lambda r: r["metrics_asp"].get("ghosting_siqe"), results, top=False
-    )
+    least_ghosting = _rank_by(lambda r: r["metrics_asp"].get("ghosting_siqe"), results, top=False)
 
     doc = {
         "metadata": {
@@ -2493,24 +2425,12 @@ def generate_json_results(results: list[dict], suite_start_time: float) -> str:
             "datasets_passed": len(results) - fallback_count,
             "datasets_fallback": fallback_count,
             "total_time_sec": total_sec,
-            "avg_time_per_dataset_sec": round(
-                sum(dataset_times) / max(len(dataset_times), 1), 3
-            ),
-            "avg_sharpness_asp": round(float(np.mean(asp_sharpness)), 3)
-            if asp_sharpness
-            else None,
-            "avg_sharpness_simple": round(float(np.mean(sim_sharpness)), 3)
-            if sim_sharpness
-            else None,
-            "avg_ghosting_asp": round(float(np.mean(asp_ghosting)), 4)
-            if asp_ghosting
-            else None,
-            "avg_ghosting_simple": round(float(np.mean(sim_ghosting)), 4)
-            if sim_ghosting
-            else None,
-            "avg_coverage_asp": round(float(np.mean(asp_coverage)), 4)
-            if asp_coverage
-            else None,
+            "avg_time_per_dataset_sec": round(sum(dataset_times) / max(len(dataset_times), 1), 3),
+            "avg_sharpness_asp": round(float(np.mean(asp_sharpness)), 3) if asp_sharpness else None,
+            "avg_sharpness_simple": round(float(np.mean(sim_sharpness)), 3) if sim_sharpness else None,
+            "avg_ghosting_asp": round(float(np.mean(asp_ghosting)), 4) if asp_ghosting else None,
+            "avg_ghosting_simple": round(float(np.mean(sim_ghosting)), 4) if sim_ghosting else None,
+            "avg_coverage_asp": round(float(np.mean(asp_coverage)), 4) if asp_coverage else None,
             "avg_ssim": round(float(np.mean(ssim_vals)), 4) if ssim_vals else None,
             "verdict_counts": {
                 "asp_better": verdicts.count("asp_better"),
@@ -2519,25 +2439,11 @@ def generate_json_results(results: list[dict], suite_start_time: float) -> str:
                 "insufficient_data": verdicts.count("insufficient_data"),
             },
             # Ground truth summary
-            "datasets_with_ground_truth": sum(
-                1 for r in results if r.get("ground_truth", {}).get("available")
-            ),
+            "datasets_with_ground_truth": sum(1 for r in results if r.get("ground_truth", {}).get("available")),
             "gt_verdict_counts": {
-                "asp_better": sum(
-                    1
-                    for r in results
-                    if r.get("ground_truth", {}).get("verdict") == "asp_better"
-                ),
-                "simple_better": sum(
-                    1
-                    for r in results
-                    if r.get("ground_truth", {}).get("verdict") == "simple_better"
-                ),
-                "comparable": sum(
-                    1
-                    for r in results
-                    if r.get("ground_truth", {}).get("verdict") == "comparable"
-                ),
+                "asp_better": sum(1 for r in results if r.get("ground_truth", {}).get("verdict") == "asp_better"),
+                "simple_better": sum(1 for r in results if r.get("ground_truth", {}).get("verdict") == "simple_better"),
+                "comparable": sum(1 for r in results if r.get("ground_truth", {}).get("verdict") == "comparable"),
             },
             "avg_ssim_asp_vs_gt": round(
                 float(
@@ -2546,8 +2452,7 @@ def generate_json_results(results: list[dict], suite_start_time: float) -> str:
                             r["ground_truth"]["metrics_asp"]["ssim_vs_gt"]
                             for r in results
                             if r.get("ground_truth", {}).get("available")
-                            and r["ground_truth"]["metrics_asp"].get("ssim_vs_gt")
-                            is not None
+                            and r["ground_truth"]["metrics_asp"].get("ssim_vs_gt") is not None
                         ]
                     )
                 ),
@@ -2562,8 +2467,7 @@ def generate_json_results(results: list[dict], suite_start_time: float) -> str:
                             r["ground_truth"]["metrics_simple"]["ssim_vs_gt"]
                             for r in results
                             if r.get("ground_truth", {}).get("available")
-                            and r["ground_truth"]["metrics_simple"].get("ssim_vs_gt")
-                            is not None
+                            and r["ground_truth"]["metrics_simple"].get("ssim_vs_gt") is not None
                         ]
                     )
                 ),
@@ -2572,14 +2476,9 @@ def generate_json_results(results: list[dict], suite_start_time: float) -> str:
             if any(r.get("ground_truth", {}).get("available") for r in results)
             else None,
             # §0.1/0.2 — human coherence evaluation coverage for this run
-            "human_coherence_rated": sum(
-                1 for r in results if r.get("human_coherence") is not None
-            ),
+            "human_coherence_rated": sum(1 for r in results if r.get("human_coherence") is not None),
             "human_coherence_veto_count": sum(
-                1
-                for r in results
-                if r.get("comparison", {}).get("verdict_source")
-                == "human_coherence_veto"
+                1 for r in results if r.get("comparison", {}).get("verdict_source") == "human_coherence_veto"
             ),
         },
         "datasets": results,
@@ -2594,13 +2493,9 @@ def generate_json_results(results: list[dict], suite_start_time: float) -> str:
                 r["name"] for r in results if r["comparison"]["verdict"] == "asp_better"
             ],
             "datasets_simple_better_than_asp": [
-                r["name"]
-                for r in results
-                if r["comparison"]["verdict"] == "simple_better"
+                r["name"] for r in results if r["comparison"]["verdict"] == "simple_better"
             ],
-            "datasets_alignment_failed": [
-                r["name"] for r in results if not r["affine_health"]["valid"]
-            ],
+            "datasets_alignment_failed": [r["name"] for r in results if not r["affine_health"]["valid"]],
         },
     }
 
@@ -2758,26 +2653,18 @@ def _auto_issues(metrics: dict, is_asp: bool) -> list[str]:
         return ["- no_image"]
     cov = metrics.get("coverage", 1.0)
     if cov < 0.70:
-        issues.append(
-            f"  - low_coverage: {cov:.2%} (image heavily cropped or malformed)"
-        )
+        issues.append(f"  - low_coverage: {cov:.2%} (image heavily cropped or malformed)")
     ghost = metrics.get("ghosting_siqe", 0)
     if ghost > 30:
         issues.append(f"  - high_ghosting: siqe={ghost:.2f} (periodic double-edges)")
     seam = metrics.get("seam_gradient", 0)
     if seam > 20:
-        issues.append(
-            f"  - seam_discontinuity: gradient={seam:.2f} (abrupt transitions)"
-        )
+        issues.append(f"  - seam_discontinuity: gradient={seam:.2f} (abrupt transitions)")
     sc = metrics.get("seam_coherence", 0.0)
     if sc > 28.0:
-        issues.append(
-            f"  - color_banding: seam_coherence={sc:.1f} (severe horizontal strip color mismatch)"
-        )
+        issues.append(f"  - color_banding: seam_coherence={sc:.1f} (severe horizontal strip color mismatch)")
     elif sc > 18.0:
-        issues.append(
-            f"  - mild_banding: seam_coherence={sc:.1f} (visible color variation between strips)"
-        )
+        issues.append(f"  - mild_banding: seam_coherence={sc:.1f} (visible color variation between strips)")
     if not issues:
         issues.append("  - none_detected")
     return issues
@@ -2864,9 +2751,7 @@ def _report_fail_breakdown(results: list[dict], lines: list[str]) -> None:
 _FRAME_SELECT_DROP_FLAG_PCT = 40.0
 
 
-def _report_frame_selection_telemetry(
-    results: list[dict], output_dir: str, lines: list[str]
-) -> None:
+def _report_frame_selection_telemetry(results: list[dict], output_dir: str, lines: list[str]) -> None:
     """
     §11.7 dashboard — Frame Selection Telemetry.
 
@@ -2919,24 +2804,42 @@ def _report_frame_selection_telemetry(
             x = np.arange(len(rows))
             width = 0.35
             ax.bar(
-                x - width / 2, kept_smart, width,
-                label="kept (smart-select)", color="#2a78d6",
-                edgecolor="white", linewidth=1,
+                x - width / 2,
+                kept_smart,
+                width,
+                label="kept (smart-select)",
+                color="#2a78d6",
+                edgecolor="white",
+                linewidth=1,
             )
             ax.bar(
-                x - width / 2, dropped_smart, width, bottom=kept_smart,
-                label="dropped (smart-select)", color="#eb6834",
-                edgecolor="white", linewidth=1,
+                x - width / 2,
+                dropped_smart,
+                width,
+                bottom=kept_smart,
+                label="dropped (smart-select)",
+                color="#eb6834",
+                edgecolor="white",
+                linewidth=1,
             )
             ax.bar(
-                x + width / 2, kept_dedup, width,
-                label="kept (spatial-dedup)", color="#1baf7a",
-                edgecolor="white", linewidth=1,
+                x + width / 2,
+                kept_dedup,
+                width,
+                label="kept (spatial-dedup)",
+                color="#1baf7a",
+                edgecolor="white",
+                linewidth=1,
             )
             ax.bar(
-                x + width / 2, dropped_dedup, width, bottom=kept_dedup,
-                label="dropped (spatial-dedup)", color="#eda100",
-                edgecolor="white", linewidth=1,
+                x + width / 2,
+                dropped_dedup,
+                width,
+                bottom=kept_dedup,
+                label="dropped (spatial-dedup)",
+                color="#eda100",
+                edgecolor="white",
+                linewidth=1,
             )
             ax.set_xticks(x)
             ax.set_xticklabels(names, rotation=45, ha="right", fontsize=7)
@@ -2983,8 +2886,7 @@ def _report_frame_selection_telemetry(
         )
     else:
         lines.append(
-            f"> No dataset drops more than {_FRAME_SELECT_DROP_FLAG_PCT:.0f}% "
-            "of frames at the smart-select stage.\n\n"
+            f"> No dataset drops more than {_FRAME_SELECT_DROP_FLAG_PCT:.0f}% of frames at the smart-select stage.\n\n"
         )
 
 
@@ -3027,9 +2929,7 @@ def _report_fallback_breakdown(results: list[dict], lines: list[str]) -> None:
         if gate not in all_gates:
             all_gates.append(gate)
 
-    lines.append(
-        f"Total fallbacks in this run: **{total_fallbacks}** / {len(results)} datasets.\n\n"
-    )
+    lines.append(f"Total fallbacks in this run: **{total_fallbacks}** / {len(results)} datasets.\n\n")
     lines.append("| Gate | Count |\n|------|------:|\n")
     for gate in all_gates:
         lines.append(f"| `{gate}` | {len(by_gate.get(gate, []))} |\n")
@@ -3049,9 +2949,7 @@ def _report_fallback_breakdown(results: list[dict], lines: list[str]) -> None:
     lines.append("\n")
 
 
-def _report_stage_memory_waterfall(
-    results: list[dict], output_dir: str, lines: list[str]
-) -> None:
+def _report_stage_memory_waterfall(results: list[dict], output_dir: str, lines: list[str]) -> None:
     """
     §11.6 dashboard — Stage-Level Memory Profiling.
 
@@ -3078,8 +2976,7 @@ def _report_stage_memory_waterfall(
     tags_present = [t for t in STAGE_MEMORY_ORDER if per_tag_values[t]]
     if not tags_present:
         lines.append(
-            "_No stage_memory_rss_mb data in this run (older results predate "
-            "issue #69's §11.6 instrumentation)._\n\n"
+            "_No stage_memory_rss_mb data in this run (older results predate issue #69's §11.6 instrumentation)._\n\n"
         )
         return
 
@@ -3090,26 +2987,30 @@ def _report_stage_memory_waterfall(
         try:
             chart_path = os.path.join(output_dir, "stage_memory_waterfall.png")
             fig, ax = plt.subplots(figsize=(max(6.0, len(tags_present) * 1.1), 5))
-            deltas = [avg_rss[0]] + [
-                avg_rss[i] - avg_rss[i - 1] for i in range(1, len(avg_rss))
-            ]
+            deltas = [avg_rss[0]] + [avg_rss[i] - avg_rss[i - 1] for i in range(1, len(avg_rss))]
             bottoms = [0.0] + avg_rss[:-1]
             colors = ["#2a78d6" if d >= 0 else "#eb6834" for d in deltas]
             ax.bar(
-                range(len(tags_present)), deltas, bottom=bottoms,
-                color=colors, edgecolor="white", linewidth=1,
+                range(len(tags_present)),
+                deltas,
+                bottom=bottoms,
+                color=colors,
+                edgecolor="white",
+                linewidth=1,
             )
             for i, (b, d) in enumerate(zip(bottoms, deltas, strict=False)):
                 ax.text(
-                    i, b + d + (3 if d >= 0 else -3), f"{d:+.0f}",
-                    ha="center", va="bottom" if d >= 0 else "top", fontsize=7,
+                    i,
+                    b + d + (3 if d >= 0 else -3),
+                    f"{d:+.0f}",
+                    ha="center",
+                    va="bottom" if d >= 0 else "top",
+                    fontsize=7,
                 )
             ax.set_xticks(range(len(tags_present)))
             ax.set_xticklabels(tags_present, rotation=45, ha="right", fontsize=7)
             ax.set_ylabel("RSS (MB)")
-            ax.set_title(
-                f"Stage-Level Memory Waterfall — averaged across {len(results)} dataset(s)"
-            )
+            ax.set_title(f"Stage-Level Memory Waterfall — averaged across {len(results)} dataset(s)")
             plt.tight_layout()
             fig.savefig(chart_path, dpi=100, bbox_inches="tight")
             plt.close(fig)
@@ -3224,9 +3125,7 @@ def detect_regressions(
     return regressions
 
 
-def _report_regression_dashboard(
-    current: list[dict], baseline: list[dict] | None, lines: list[str]
-) -> None:
+def _report_regression_dashboard(current: list[dict], baseline: list[dict] | None, lines: list[str]) -> None:
     """
     §11.9 dashboard — Cross-Run Regression Dashboard.
 
@@ -3278,10 +3177,7 @@ def _report_regression_dashboard(
         )
 
     if not any_row:
-        lines.append(
-            "_No dataset names overlap between this run and the baseline "
-            "— nothing to compare._\n\n"
-        )
+        lines.append("_No dataset names overlap between this run and the baseline — nothing to compare._\n\n")
         return
     lines.append("\n")
 
@@ -3336,9 +3232,7 @@ def _report_experiment_comparison(results: list[dict], lines: list[str]) -> None
             if (r.get("metrics_asp") or {}).get("composite_quality") is not None
         ]
         times = [
-            (r.get("time") or {}).get("total_sec")
-            for r in rows
-            if (r.get("time") or {}).get("total_sec") is not None
+            (r.get("time") or {}).get("total_sec") for r in rows if (r.get("time") or {}).get("total_sec") is not None
         ]
         avg_q = sum(quals) / len(quals) if quals else None
         avg_t = sum(times) / len(times) if times else None
@@ -3369,16 +3263,8 @@ def _report_single_test_outputs(
     lines.append("### Final Outputs\n\n")
     lines.append("| Anime Stitch Pipeline | OpenCV Simple Stitch | Overmix (reference) | Hugin (reference) |\n")
     lines.append("|:---------------------:|:--------------------:|:--------------------:|:--------------------:|\n")
-    asp_cell = (
-        f"![ASP]({anime_rel})"
-        if os.path.exists(r["anime_path"])
-        else "_not generated_"
-    )
-    simple_cell = (
-        f"![Simple]({simple_rel})"
-        if simple_rel and os.path.exists(r["simple_path"])
-        else "_not generated_"
-    )
+    asp_cell = f"![ASP]({anime_rel})" if os.path.exists(r["anime_path"]) else "_not generated_"
+    simple_cell = f"![Simple]({simple_rel})" if simple_rel and os.path.exists(r["simple_path"]) else "_not generated_"
     overmix_path = r.get("overmix_path")
     overmix_cell = (
         f"![Overmix]({overmix_rel})"
@@ -3387,9 +3273,7 @@ def _report_single_test_outputs(
     )
     hugin_path = r.get("hugin_path")
     hugin_cell = (
-        f"![Hugin]({hugin_rel})"
-        if hugin_rel and hugin_path and os.path.exists(hugin_path)
-        else "_not generated_"
+        f"![Hugin]({hugin_rel})" if hugin_rel and hugin_path and os.path.exists(hugin_path) else "_not generated_"
     )
     lines.append(f"| {asp_cell} | {simple_cell} | {overmix_cell} | {hugin_cell} |\n\n")
 
@@ -3432,22 +3316,10 @@ def _report_single_test_cv_metrics(
         om_val = f"{om.get(key, '—')}" if om else "—"
         hg_val = f"{hg.get(key, '—')}" if hg else "—"
         lines.append(f"| `{key}` | {a_val} | {s_val} | {om_val} | {hg_val} | {note} |\n")
-    ssim_v = (
-        f"{r['comparison']['ssim']:.3f}"
-        if r["comparison"]["ssim"] is not None
-        else "—"
-    )
-    psnr_v = (
-        f"{r['comparison']['psnr_db']:.1f} dB"
-        if r["comparison"]["psnr_db"] is not None
-        else "—"
-    )
-    lines.append(
-        f"| `ssim (asp vs simple)` | {ssim_v} | — | — | — | Structural similarity between the two outputs |\n"
-    )
-    lines.append(
-        f"| `psnr (asp vs simple)` | {psnr_v} | — | — | — | Peak SNR between the two outputs |\n"
-    )
+    ssim_v = f"{r['comparison']['ssim']:.3f}" if r["comparison"]["ssim"] is not None else "—"
+    psnr_v = f"{r['comparison']['psnr_db']:.1f} dB" if r["comparison"]["psnr_db"] is not None else "—"
+    lines.append(f"| `ssim (asp vs simple)` | {ssim_v} | — | — | — | Structural similarity between the two outputs |\n")
+    lines.append(f"| `psnr (asp vs simple)` | {psnr_v} | — | — | — | Peak SNR between the two outputs |\n")
     lines.append(
         f"| `seam_coherence` | {am.get('seam_coherence', '—') if am else '—'} | "
         f"{sm.get('seam_coherence', '—') if sm else '—'} | "
@@ -3483,9 +3355,7 @@ def _report_single_test_gt(r: dict, lines: list[str]) -> None:
             f"{f'{sim_psnr_gt:.1f} dB' if sim_psnr_gt is not None else '—'} | "
             f"Higher = closer to reference |\n"
         )
-        lines.append(
-            f"| **GT-based verdict** | **{gt_ver}** | — | Most reliable quality signal |\n"
-        )
+        lines.append(f"| **GT-based verdict** | **{gt_ver}** | — | Most reliable quality signal |\n")
         lines.append("\n")
 
 
@@ -3507,12 +3377,9 @@ def _report_single_test_align(r: dict, lines: list[str]) -> None:
     phases = r.get("phases") or {}
     if phases.get("spans"):
         lines.append("### Animation Phases (§2.2, measurement-only)\n\n")
-        lines.append(f"- Detected **{phases['count']}** phase(s) across "
-                      f"{r['frames']['count']} selected frames.\n")
+        lines.append(f"- Detected **{phases['count']}** phase(s) across {r['frames']['count']} selected frames.\n")
         for span in phases["spans"]:
-            lines.append(
-                f"  - Phase {span['phase']}: frames {span['start']}–{span['end']}\n"
-            )
+            lines.append(f"  - Phase {span['phase']}: frames {span['start']}–{span['end']}\n")
         lines.append("\n")
 
     _mpwd = r.get("mean_post_warp_diff")
@@ -3529,13 +3396,9 @@ def _report_single_test_photo(r: dict, lines: list[str]) -> None:
     non_trivial = [g for g in gains if abs(g - 1.0) > 0.01]
     lines.append("### Photometric Correction\n\n")
     lines.append(f"- Frames: **{len(gains)}**  \n")
-    lines.append(
-        f"- Frames corrected (|gain − 1| > 0.01): **{len(non_trivial)}**  \n"
-    )
+    lines.append(f"- Frames corrected (|gain − 1| > 0.01): **{len(non_trivial)}**  \n")
     if non_trivial:
-        lines.append(
-            f"- Gain range: [{min(non_trivial):.4f}, {max(non_trivial):.4f}]  \n"
-        )
+        lines.append(f"- Gain range: [{min(non_trivial):.4f}, {max(non_trivial):.4f}]  \n")
     lines.append("\n")
 
 
@@ -3550,9 +3413,7 @@ def _report_single_test_visualizations_plots(pd: str, rd: str, lines: list[str])
     # Metrics comparison bar
     bar_path = os.path.join(pd, "metrics_comparison.png")
     if os.path.exists(bar_path):
-        lines.append(
-            _img_row("CV Metrics Comparison (normalised)", "metrics_comparison.png")
-        )
+        lines.append(_img_row("CV Metrics Comparison (normalised)", "metrics_comparison.png"))
 
     # Gains
     gains_path = os.path.join(pd, "gains.png")
@@ -3572,15 +3433,11 @@ def _report_single_test_visualizations_plots(pd: str, rd: str, lines: list[str])
     # 2D canvas and overlap
     cp = os.path.join(pd, "canvas_frame_placement.png")
     if os.path.exists(cp):
-        lines.append(
-            _img_row("Canvas Frame Placement (2D)", "canvas_frame_placement.png")
-        )
+        lines.append(_img_row("Canvas Frame Placement (2D)", "canvas_frame_placement.png"))
 
     tv = os.path.join(pd, "translation_vectors.png")
     if os.path.exists(tv):
-        lines.append(
-            _img_row("Translation Vectors (2D)", "translation_vectors.png")
-        )
+        lines.append(_img_row("Translation Vectors (2D)", "translation_vectors.png"))
 
     om = os.path.join(pd, "overlap_map.png")
     if os.path.exists(om):
@@ -3617,12 +3474,8 @@ def _report_single_test_visualizations_masks(pd: str, rd: str, lines: list[str])
     for i in range(3):
         mp = os.path.join(pd, f"mask_overlay_frame{i:02d}.png")
         if os.path.exists(mp) and not mask_any:
-            lines.append(
-                "**BiRefNet Foreground Mask Overlays (first 3 frames)**\n\n"
-            )
-            lines.append(
-                "| Frame 0 | Frame 1 | Frame 2 |\n|:---:|:---:|:---:|\n| "
-            )
+            lines.append("**BiRefNet Foreground Mask Overlays (first 3 frames)**\n\n")
+            lines.append("| Frame 0 | Frame 1 | Frame 2 |\n|:---:|:---:|:---:|\n| ")
             mask_any = True
     if mask_any:
         cells = []
@@ -3641,17 +3494,12 @@ def _report_single_test_visualizations_stages(sd: str, rd: str, r: dict, lines: 
     _n_frames = min(r.get("frames", {}).get("count", 4), 4)
     stage_imgs = {
         "Stage 2 Normalised Frames": [
-            os.path.join(sd, f"stage02_normalised_frame{i:02d}.png")
-            for i in range(_n_frames)
+            os.path.join(sd, f"stage02_normalised_frame{i:02d}.png") for i in range(_n_frames)
         ],
         "Stage 3 Corrected Frames": [
-            os.path.join(sd, f"stage03_basic_corrected_frame{i:02d}.png")
-            for i in range(_n_frames)
+            os.path.join(sd, f"stage03_basic_corrected_frame{i:02d}.png") for i in range(_n_frames)
         ],
-        "Stage 4 BG Masks": [
-            os.path.join(sd, f"stage04_bgmask_frame{i:02d}.png")
-            for i in range(_n_frames)
-        ],
+        "Stage 4 BG Masks": [os.path.join(sd, f"stage04_bgmask_frame{i:02d}.png") for i in range(_n_frames)],
     }
     for stage_label, paths in stage_imgs.items():
         existing = [p for p in paths if os.path.exists(p)]
@@ -3661,16 +3509,7 @@ def _report_single_test_visualizations_stages(sd: str, rd: str, r: dict, lines: 
         cols = min(4, len(existing))
         header = "| " + " | ".join([f"Frame {i}" for i in range(cols)]) + " |\n"
         sep = "|" + "---|" * cols + "\n"
-        row = (
-            "| "
-            + " | ".join(
-                [
-                    f"![f{i}]({_rel_path(p, rd)})"
-                    for i, p in enumerate(existing[:cols])
-                ]
-            )
-            + " |\n\n"
-        )
+        row = "| " + " | ".join([f"![f{i}]({_rel_path(p, rd)})" for i, p in enumerate(existing[:cols])]) + " |\n\n"
         lines.append(header + sep + row)
 
     # Temporal render and composite
@@ -3684,18 +3523,14 @@ def _report_single_test_visualizations_stages(sd: str, rd: str, r: dict, lines: 
             lines.append(f"**{label}**  \n![{label}]({rel})\n\n")
 
 
-def _report_single_test_visualizations(
-    r: dict, pd: str, sd: str, rd: str, lines: list[str]
-) -> None:
+def _report_single_test_visualizations(r: dict, pd: str, sd: str, rd: str, lines: list[str]) -> None:
     lines.append("### Intermediate Output Visualizations\n\n")
     _report_single_test_visualizations_plots(pd, rd, lines)
     _report_single_test_visualizations_masks(pd, rd, lines)
     _report_single_test_visualizations_stages(sd, rd, r, lines)
 
 
-def _report_single_test_analysis(
-    r: dict, am: dict | None, sm: dict | None, lines: list[str]
-) -> None:
+def _report_single_test_analysis(r: dict, am: dict | None, sm: dict | None, lines: list[str]) -> None:
     lines.append("### Automated Analysis\n\n")
     verdict = _auto_verdict(am, sm)
     verdict_map = {
@@ -3715,9 +3550,7 @@ def _report_single_test_analysis(
     lines.append("\n")
 
     if r["used_fallback"]:
-        lines.append(
-            "> ⚠️ **SCANS Fallback used** — Alignment failed, ASP result is identical to Simple Stitch.\n\n"
-        )
+        lines.append("> ⚠️ **SCANS Fallback used** — Alignment failed, ASP result is identical to Simple Stitch.\n\n")
 
     # Human feedback block
     asp_issues_yaml = "\n".join(_auto_issues(am, True))
@@ -3735,28 +3568,16 @@ def _report_per_test_details(results: list[dict], rd: str, lines: list[str]) -> 
     for r in results:
         name = r["name"]
         anime_rel = _rel_path(r["anime_path"], rd)
-        simple_rel = (
-            _rel_path(r["simple_path"], rd)
-            if os.path.exists(r["simple_path"])
-            else None
-        )
+        simple_rel = _rel_path(r["simple_path"], rd) if os.path.exists(r["simple_path"]) else None
         pd = r["paths"]["plots_dir"]
         sd = r["paths"]["stage_dir"]
         am, sm = r["metrics_asp"], r["metrics_simple"]
         om = r.get("metrics_overmix") or {}
         overmix_path = r.get("overmix_path")
-        overmix_rel = (
-            _rel_path(overmix_path, rd)
-            if overmix_path and os.path.exists(overmix_path)
-            else None
-        )
+        overmix_rel = _rel_path(overmix_path, rd) if overmix_path and os.path.exists(overmix_path) else None
         hg = r.get("metrics_hugin") or {}
         hugin_path = r.get("hugin_path")
-        hugin_rel = (
-            _rel_path(hugin_path, rd)
-            if hugin_path and os.path.exists(hugin_path)
-            else None
-        )
+        hugin_rel = _rel_path(hugin_path, rd) if hugin_path and os.path.exists(hugin_path) else None
 
         lines.append(f"---\n\n## {name}\n\n")
 
@@ -3832,19 +3653,36 @@ def default_checkpoint_path() -> str:
     return str(results_directory() / "_checkpoint.json")
 
 
-def _process_isolated(dataset: str) -> dict | None:
-    """Release all native/model allocations by exiting after each dataset."""
+def _process_isolated(dataset: str, gpu: int | None = None) -> dict | None:
+    """Release all native/model allocations by exiting after each dataset.
+
+    ``gpu`` pins the worker to one CUDA device (``--workers`` round-robin).
+    """
     directory = Path(default_checkpoint_path()).parent
     directory.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    # BiRefNet sizes its batch from free VRAM: batch 3 peaks at ~21 GB on a
+    # 24 GB card, which alone trips the 85% VRAM guard. Masks don't depend
+    # on the batch size.
+    env.setdefault("ASP_BIREFNET_MAX_BATCH_SIZE", "1")
+    if gpu is not None:
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu)
     with tempfile.TemporaryDirectory(dir=directory, prefix="worker-") as temporary:
         result_path = Path(temporary) / "result.json"
-        subprocess.run(
-            [sys.executable, "-u", __file__, "--worker-dataset", dataset,
-             "--worker-result", str(result_path)],
-            check=True,
-        )
+        log_path = Path(temporary) / "worker.log"
+        cmd = [sys.executable, "-u", __file__, "--worker-dataset", dataset, "--worker-result", str(result_path)]
+        if gpu is None:
+            subprocess.run(cmd, check=True, env=env)
+        else:
+            # Parallel workers would interleave on stdout; keep each log whole.
+            with log_path.open("w") as log:
+                proc = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT)
+            tail = log_path.read_text(errors="replace").splitlines()[-15:]
+            print(f"  [worker gpu{gpu}] {os.path.basename(dataset)} rc={proc.returncode}")
+            if proc.returncode != 0:
+                print("\n".join("    " + t for t in tail))
+                proc.check_returncode()
         return json.loads(result_path.read_text(encoding="utf-8"))
-
 
 
 def _checkpoint_done_names() -> set[str]:
@@ -3859,11 +3697,17 @@ def _checkpoint_done_names() -> set[str]:
         return set()
     if not isinstance(rows, list):
         return set()
-    return {
-        str(row["name"])
-        for row in rows
-        if isinstance(row, dict) and row.get("name")
-    }
+    return {str(row["name"]) for row in rows if isinstance(row, dict) and row.get("name")}
+
+
+def missing_requested_datasets(requested: list[str], selected: list[str]) -> list[str]:
+    """Names passed to ``--tests`` that are not directories under the data root.
+
+    ``just asp-benchmark-verify`` names five datasets explicitly. A missing
+    corpus used to fall through to "No datasets matched" and exit 0.
+    """
+    found = {os.path.basename(path) for path in selected}
+    return [name for name in requested if name not in found]
 
 
 def _resolve_datasets(base_dir: str, args) -> list[str]:
@@ -3881,11 +3725,15 @@ def _resolve_datasets(base_dir: str, args) -> list[str]:
       --skip-done   skip any dataset whose output panorama.png already exists
       --resume-checkpoint   skip names already recorded in _checkpoint.json
     """
-    all_dirs = sorted(
-        d for d in glob.glob(os.path.join(base_dir, "asp_test*")) if os.path.isdir(d)
-    )
+    all_dirs = sorted(d for d in glob.glob(os.path.join(base_dir, "asp_test*")) if os.path.isdir(d))
 
-    if args.tests:
+    if getattr(args, "slice", None):
+        from asp_backend_benchmark.slices import get_slice_cases
+
+        wanted = get_slice_cases(args.slice)
+        by_name = {os.path.basename(d): d for d in all_dirs}
+        selected = [by_name[n] for n in wanted if n in by_name]
+    elif args.tests:
         # Explicit names, e.g. asp_test04 asp_test27
         name_set = set(args.tests)
         selected = [d for d in all_dirs if os.path.basename(d) in name_set]
@@ -3906,11 +3754,7 @@ def _resolve_datasets(base_dir: str, args) -> list[str]:
         selected = [
             d
             for d in all_dirs
-            if any(
-                os.path.basename(d) == f"asp_test{n:02d}"
-                or os.path.basename(d) == f"asp_test{n}"
-                for n in nums
-            )
+            if any(os.path.basename(d) == f"asp_test{n:02d}" or os.path.basename(d) == f"asp_test{n}" for n in nums)
         ]
     elif args.first:
         selected = all_dirs[: args.first]
@@ -3924,9 +3768,7 @@ def _resolve_datasets(base_dir: str, args) -> list[str]:
 
         before = len(selected)
         selected = [d for d in selected if not _is_done(d)]
-        print(
-            f"[skip-done] Skipped {before - len(selected)} already-processed datasets."
-        )
+        print(f"[skip-done] Skipped {before - len(selected)} already-processed datasets.")
 
     if getattr(args, "resume_checkpoint", False):
         done = _checkpoint_done_names()
@@ -4007,6 +3849,34 @@ Examples:
         metavar="DIR",
         help="Root data directory containing asp_testXX subdirectories",
     )
+    parser.add_argument(
+        "--slice",
+        metavar="NAME",
+        help="Run a named dev slice from slices.py (e.g. asp_dev_v1, smoke_v1)",
+    )
+    parser.add_argument(
+        "--label",
+        metavar="TEXT",
+        help="Tag this run in the run history (also sets ASP_EXPERIMENT_LABEL)",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        metavar="N",
+        help="Datasets in parallel, round-robin over the CUDA devices (default 1)",
+    )
+    parser.add_argument(
+        "--resume-run",
+        metavar="ID",
+        help="Continue an archived run (e.g. one the resource guard stopped): "
+        "skip its archived cases and add the rest to it",
+    )
+    parser.add_argument(
+        "--no-history",
+        action="store_true",
+        help="Do not archive this run under <results dir>/runs/",
+    )
     parser.add_argument("--worker-dataset", help=argparse.SUPPRESS)
     parser.add_argument("--worker-result", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -4021,6 +3891,14 @@ Examples:
 
     base_dir = args.data_dir
     datasets = _resolve_datasets(base_dir, args)
+    if args.tests:
+        missing = missing_requested_datasets(args.tests, datasets)
+        if missing:
+            print(
+                f"ASP benchmark: requested dataset(s) not found under {base_dir}: {', '.join(missing)}",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
 
     if not datasets:
         print("No datasets matched the selection criteria.")
@@ -4043,10 +3921,48 @@ Examples:
     results = []
     if args.resume_checkpoint and Path(_checkpoint_path).is_file():
         results = json.loads(Path(_checkpoint_path).read_text(encoding="utf-8"))
+    if args.label:
+        os.environ["ASP_EXPERIMENT_LABEL"] = args.label
+    from asp_backend_benchmark import run_history
+
+    _run_dir = None
+    if args.resume_run:
+        _prior = run_history.resolve_run(args.resume_run)
+        if _prior is None:
+            parser.error(f"no archived run matches {args.resume_run!r}")
+        _run_dir = _prior.path
+        _done = set(_prior.cases())
+        datasets = [d for d in datasets if os.path.basename(d) not in _done]
+        print(f"[History] Resuming {_run_dir} ({len(_done)} archived, {len(datasets)} to run)")
+    elif not args.no_history:
+        _run_dir = run_history.new_run([os.path.basename(d) for d in datasets], label=args.label, slice_name=args.slice)
+        print(f"[History] Archiving this run to {_run_dir}")
+    _n_gpu = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    _workers = max(1, int(args.workers or 1))
+    if _workers > 1:
+        import concurrent.futures as _cf
+
+        _pool = _cf.ThreadPoolExecutor(max_workers=_workers)
+        _futures = [
+            _pool.submit(_process_isolated, ds, (i % _n_gpu) if _n_gpu else None) for i, ds in enumerate(datasets)
+        ]
+
+        def _ordered():
+            # Completion order, so the guardrail and checkpoint see progress.
+            fut_to_ds = dict(zip(_futures, datasets, strict=True))
+            for fut in _cf.as_completed(_futures):
+                yield fut_to_ds[fut], fut
+    else:
+        _pool = None
+
+        def _ordered():
+            for ds in datasets:
+                yield ds, None
+
     failed = False
-    for ds in datasets:
+    for ds, _fut in _ordered():
         try:
-            result = _process_isolated(ds)
+            result = _fut.result() if _fut is not None else _process_isolated(ds)
         except Exception as _ds_exc:
             # A single dataset's uncaught exception (e.g. SCANS fallback
             # failure inside process_dataset's own fallback path) must not
@@ -4063,6 +3979,11 @@ Examples:
             # crashes. Persist progress after every dataset so a killed run
             # loses at most the in-flight dataset, not the whole batch.
             write_json_atomic(Path(_checkpoint_path), results)
+            if _run_dir is not None:
+                try:
+                    run_history.archive_case(_run_dir, result)
+                except Exception as _arch_exc:  # history must never fail a run
+                    print(f"  [History] archive failed for {result.get('name')}: {_arch_exc!r}")
         gc.collect()
         # Unconditional (unlike _log_resource's internal per-stage flush,
         # still gated behind ASP_RESOURCE_FLUSH_CUDA): this fires once per
@@ -4090,15 +4011,23 @@ Examples:
                 f"{len(results)} dataset(s) already completed are still written out below."
             )
             failed = True
+            if _pool is not None:
+                _pool.shutdown(wait=False, cancel_futures=True)
             break
+    if _pool is not None:
+        _pool.shutdown(wait=True)
 
     if results:
         output_dir = os.path.join(base_dir, "output")
         os.makedirs(output_dir, exist_ok=True)
         generate_report(results, output_dir)
-        generate_json_results(results, suite_start)
+        _json_path = generate_json_results(results, suite_start)
         print(f"\nAll done. {len(results)} datasets processed.")
     else:
+        _json_path = None
         print("No results to report.")
+    if _run_dir is not None:
+        run_history.finish_run(_run_dir, status="failed" if failed else "done", results_json=_json_path)
+        print(f"[History] {_run_dir}  —  compare: python {Path(__file__).parent / 'run_history.py'} compare")
 
     raise SystemExit(1 if failed else 0)

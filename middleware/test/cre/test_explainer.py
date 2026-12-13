@@ -72,9 +72,7 @@ class TestFallbackReason:
         """matched_tags in ExplainedResult must be subset of item's actual tags+genres."""
         from middleware.src.cre.core.schema import ExplainedResult
 
-        item = sample_items[
-            0
-        ]  # Ghost in the Shell — tags: cyberpunk, AI, consciousness
+        item = sample_items[0]  # Ghost in the Shell — tags: cyberpunk, AI, consciousness
         ranked = _make_ranked(item)
         result = ExplainedResult(
             **ranked.model_dump(),
@@ -88,9 +86,7 @@ class TestFallbackReason:
 class TestExplainerWithMock:
     """Tests that go through the async path with a mocked anthropic client."""
 
-    def test_mocked_api_returns_structured_result(
-        self, anthropic_mock, cfg, scored_candidates
-    ):
+    def test_mocked_api_returns_structured_result(self, anthropic_mock, cfg, scored_candidates):
         from middleware.src.cre.core.config import Settings
         from middleware.src.cre.search.explainer import Explainer
         from middleware.src.cre.search.scorer import Scorer
@@ -124,3 +120,95 @@ class TestExplainerWithMock:
         results = explainer.explain_batch(ranked, "test")
         ranks = [r.rank for r in results]
         assert ranks == sorted(ranks)  # ranks are in ascending order (1, 2, 3, ...)
+
+
+# ------------------------------------------------------------------
+# Hallucination guard on reasons
+# ------------------------------------------------------------------
+
+
+def _explain_with_reply(monkeypatch, item: MediaItem, reply: dict, query: str = "cyberpunk"):
+    import json
+    import sys
+
+    from middleware.src.cre.core.config import Settings
+    from middleware.src.cre.search.explainer import Explainer
+    from middleware.test.cre.conftest import _build_anthropic_module
+
+    monkeypatch.setitem(sys.modules, "anthropic", _build_anthropic_module(json.dumps(reply)))
+    cfg = Settings(anthropic_api_key="sk-fake", sqlite_path=":memory:")
+    return Explainer(cfg).explain_batch([_make_ranked(item)], query)[0]
+
+
+class TestReasonGuard:
+    def test_reason_naming_fake_tag_is_dropped(self, monkeypatch, sample_items):
+        gits = sample_items[0]  # tags: cyberpunk, AI, consciousness
+        reply = {
+            "reasons": [
+                "Its mecha battles match what you asked for.",
+                "Tagged cyberpunk, the theme you searched for.",
+            ],
+            "matched_tags": ["mecha", "cyberpunk"],
+        }
+        r = _explain_with_reply(monkeypatch, gits, reply)
+        assert r.reasons == ["Tagged cyberpunk, the theme you searched for."]
+        assert r.matched_tags == ["cyberpunk"]
+
+    def test_quoted_phrase_not_on_item_is_dropped(self, monkeypatch, sample_items):
+        gits = sample_items[0]
+        reply = {
+            "reasons": [
+                'Shares the "space western" mood of your query, as a Sci-Fi film.',
+                "Rated 9.0, a Sci-Fi classic from 1995.",
+                "Ghost in the Shell's take on AI fits your query.",
+            ],
+            "matched_tags": [],
+        }
+        r = _explain_with_reply(monkeypatch, gits, reply)
+        assert r.reasons == reply["reasons"][1:]
+
+    def test_reason_citing_no_field_is_dropped(self, monkeypatch, sample_items):
+        reply = {"reasons": ["A great pick for tonight.", "Rated 9/10."], "matched_tags": []}
+        r = _explain_with_reply(monkeypatch, sample_items[0], reply)
+        assert r.reasons == ["Rated 9/10."]
+
+    def test_no_surviving_reason_uses_fallback(self, monkeypatch, sample_items):
+        reply = {"reasons": ["Great match"], "matched_tags": ["mecha"]}
+        r = _explain_with_reply(monkeypatch, sample_items[0], reply, query="cyberpunk AI")
+        assert r.reasons[0].startswith("Recommended based on your query")
+        assert r.matched_tags == ["cyberpunk", "AI"]
+
+    def test_at_most_four_reasons(self, monkeypatch, sample_items):
+        reply = {"reasons": [f"Tagged cyberpunk ({i})." for i in range(6)], "matched_tags": []}
+        r = _explain_with_reply(monkeypatch, sample_items[0], reply)
+        assert len(r.reasons) == 4
+
+
+class TestFallbackMatchedTags:
+    def test_only_tags_the_query_mentions(self, sample_items):
+        from middleware.src.cre.search.explainer import _fallback_reason
+
+        akira = sample_items[1]  # tags: cyberpunk, post-apocalyptic, psychic
+        r = _fallback_reason(_make_ranked(akira), "post apocalyptic action")
+        assert r.matched_tags == ["post-apocalyptic", "Action"]
+
+    def test_unrelated_query_matches_nothing(self, sample_items):
+        from middleware.src.cre.search.explainer import _fallback_reason
+
+        r = _fallback_reason(_make_ranked(sample_items[1]), "cozy romance")
+        assert r.matched_tags == []
+
+
+def test_stripped_tags_are_logged(caplog, sample_items):
+    import logging
+
+    from middleware.src.cre.core.schema import ExplainedResult
+
+    with caplog.at_level(logging.WARNING, logger="middleware.src.cre.core.schema"):
+        ExplainedResult(**_make_ranked(sample_items[0]).model_dump(), matched_tags=["mecha"])
+    assert "mecha" in caplog.text
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="middleware.src.cre.core.schema"):
+        ExplainedResult(**_make_ranked(sample_items[0]).model_dump(), matched_tags=["AI"])
+    assert caplog.text == ""

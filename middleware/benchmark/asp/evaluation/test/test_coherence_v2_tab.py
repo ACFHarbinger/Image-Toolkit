@@ -2,19 +2,10 @@
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
-from unittest.mock import MagicMock, patch
-
 import numpy as np
 import pytest
 
-try:
-    from benchmark.evaluation.ui.coherence_v2_tab import CoherenceV2Tab
-except ImportError:
-    from submodules.ASP.backend.benchmark.evaluation.ui.coherence_v2_tab import (
-        CoherenceV2Tab,
-    )
+from middleware.benchmark.asp.evaluation.ui.coherence_v2_tab import CoherenceV2Tab
 
 
 @pytest.mark.inspector_ui

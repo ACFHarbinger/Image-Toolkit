@@ -30,6 +30,7 @@ import os
 
 import cv2
 import numpy as np
+
 from middleware.src.constants import (
     FG_REG_MAX_RESIDUAL as _FG_REG_MAX_RESIDUAL_DEFAULT,
 )
@@ -48,9 +49,7 @@ from ._geometry import _remap_by_displacement, _seam_taper
 # coherent character pose, no blend) instead of an imperfect re-pose+blend that
 # can leave faint edge doubling.
 try:
-    FG_REG_MAX_RESIDUAL = float(
-        os.environ.get("ASP_FG_MAX_RESIDUAL", _FG_REG_MAX_RESIDUAL_DEFAULT)
-    )
+    FG_REG_MAX_RESIDUAL = float(os.environ.get("ASP_FG_MAX_RESIDUAL", _FG_REG_MAX_RESIDUAL_DEFAULT))
 except ValueError:
     FG_REG_MAX_RESIDUAL = _FG_REG_MAX_RESIDUAL_DEFAULT
 
@@ -197,9 +196,7 @@ def register_foreground_at_seam(  # noqa: C901
             # ARAP Push uses flow_crop as the initial estimate centre for block
             # matching.  If SGM ran above, flow_crop already has better initial
             # estimates for fg cells → Push refines from a better starting point.
-            pushed = _arap_push(
-                crop_a, crop_b, crop_fg, flow_crop, cell_size=16, search_range=24
-            )
+            pushed = _arap_push(crop_a, crop_b, crop_fg, flow_crop, cell_size=16, search_range=24)
             if axis == 0:
                 flow[y0_crop:y1_crop, :] = pushed
             else:

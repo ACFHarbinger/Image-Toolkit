@@ -312,7 +312,6 @@ def run() -> None:  # noqa: C901
 
     elapsed = 0.0
     reset_token = config.get("timer_reset_token")
-    last_config_mtime = DAEMON_CONFIG_PATH.stat().st_mtime
 
     try:
         while True:
@@ -338,21 +337,17 @@ def run() -> None:  # noqa: C901
 
             elapsed += 1.0
 
-            # ---- Detect config changes (GUI edited settings) --------------
+            # Poll the GUI config every tick. mtime-only detection misses
+            # Reset Timer writes that land in the same second as the last
+            # stamp (tmp_path tests, and a GUI click during a busy second).
             try:
-                mtime = DAEMON_CONFIG_PATH.stat().st_mtime
-            except OSError:
-                mtime = last_config_mtime
+                with open(DAEMON_CONFIG_PATH) as f:
+                    gui_cfg = json.load(f)
+            except Exception as exc:
+                logging.warning(f"Config re-read failed: {exc}")
+                gui_cfg = None
 
-            if mtime != last_config_mtime:
-                last_config_mtime = mtime
-                try:
-                    with open(DAEMON_CONFIG_PATH) as f:
-                        gui_cfg = json.load(f)
-                except Exception as exc:
-                    logging.warning(f"Config re-read failed: {exc}")
-                    gui_cfg = {}
-
+            if gui_cfg is not None:
                 decision = apply_runtime_config(
                     gui_cfg,
                     interval=interval,

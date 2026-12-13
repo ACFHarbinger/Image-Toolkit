@@ -826,3 +826,20 @@ def test_dual_gallery_selected_marks_survive_found_refresh():
     dual.set_found_paths(["/a.png", "/b.png", "/c.png"])
     assert dual.found_gallery.model.is_selected("/b.png") is True
     dual.close()
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_blank_click_clears_only_outside_multiselection(q_app, multi):
+    """Blank click = deselect all, except in MultiSelection (Merge tab)."""
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractItemView
+
+    owner, view, model = _wallpaper_view(q_app, n_paths=2)
+    if multi:
+        view.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+    view.select_all()
+    blank = QPoint(view.viewport().width() - 6, view.viewport().height() - 6)
+    assert not view.indexAt(blank).isValid()
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, blank)
+    assert len(view.selected_paths()) == (2 if multi else 0)
+    owner.close()

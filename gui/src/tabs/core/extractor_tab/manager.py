@@ -137,6 +137,7 @@ class VideoExtractorSubTab(AbstractClassSingleGallery):
         self._storyboard_builder: Optional[StoryboardBuilder] = None
         self._storyboard_pages: List[QPixmap] = []
         self._storyboard_meta: Optional[StoryboardMeta] = None
+        self._storyboard_video_path: Optional[str] = None  # video the pages belong to
         self._scrub_popup: Optional[ScrubPreviewPopup] = None
         self._drag_settle_timer = QTimer(self)
         self._drag_settle_timer.setSingleShot(True)

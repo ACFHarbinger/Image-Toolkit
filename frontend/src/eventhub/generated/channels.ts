@@ -1,4 +1,4 @@
-// GENERATED — contract hash ea722120ad8fa351bac3b321f84c91a7ef6452903f1eab7771fe53292a7ece8f. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash 8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91. Do not edit; edit the schema and regenerate.
 import type { JobEventPayload, JobListSnapshot } from "../../../../contracts/generated/ts/jobs";
 import type { BridgeStatePayload, BridgeStateSnapshot } from "../../../../contracts/generated/ts/system";
 

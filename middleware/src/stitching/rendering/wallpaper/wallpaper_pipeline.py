@@ -35,6 +35,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+
 from middleware.src.stitching.core.pipeline.session import PipelineSession, PipelineStage
 from middleware.src.stitching.rendering.wallpaper._aspect_framer import FramedWallpaper, frame_wallpaper
 from middleware.src.stitching.rendering.wallpaper._cel_compositor import CelCompositeResult, composite_hero_cel
@@ -58,9 +59,9 @@ MAX_SAMPLED_FRAMES = 60
 # Rough empirical constants; refined once #430's telemetry lands.
 _ESTIMATE_COST = {
     STAGE_HERO_SELECT: 0.010,  # per frame
-    STAGE_PLATE: 0.020,       # per frame
-    "composite": 0.050,       # flat
-    "crop": 0.010,            # flat
+    STAGE_PLATE: 0.020,  # per frame
+    "composite": 0.050,  # flat
+    "crop": 0.010,  # flat
 }
 
 
@@ -186,10 +187,9 @@ def run_wallpaper_pipeline(
     session.record_artifact("routing_engine", decision.selected_engine)
     session.record_artifact("routing_reason", decision.reason)
     session.record_artifact("routing_confidence", decision.confidence)
-    session.complete_stage("wallpaper_route",
-                           engine=decision.selected_engine,
-                           reason=decision.reason,
-                           confidence=decision.confidence)
+    session.complete_stage(
+        "wallpaper_route", engine=decision.selected_engine, reason=decision.reason, confidence=decision.confidence
+    )
 
     if decision.selected_engine == "hugin":
         # Hugin route: select the hero cel first (the wrapper anchors it onto
@@ -200,9 +200,12 @@ def run_wallpaper_pipeline(
         if fg_masks is None:
             fg_masks = _fallback_fg_masks(frames)
         hero = select_hero_cel(frames, fg_masks, override_frame_idx=override_frame_idx)
-        session.complete_stage(STAGE_HERO_SELECT, hero_frame=hero.frame_idx,
-                               score=hero.score,
-                               fallback="threshold-mask" if used_fallback_masks else None)
+        session.complete_stage(
+            STAGE_HERO_SELECT,
+            hero_frame=hero.frame_idx,
+            score=hero.score,
+            fallback="threshold-mask" if used_fallback_masks else None,
+        )
 
         from ._engine_router import run_hugin_with_asp_wrappers
 
@@ -212,8 +215,7 @@ def run_wallpaper_pipeline(
         session.record_artifact("hugin_stitch_shape", list(routed.stitch.shape[:2]))
         session.record_artifact("hugin_normalized_frames", routed.n_normalized_frames)
         session.record_artifact("hugin_hero_anchored", routed.composite is not None)
-        session.complete_stage("wallpaper_hugin", engine="hugin",
-                               anchored=routed.composite is not None)
+        session.complete_stage("wallpaper_hugin", engine="hugin", anchored=routed.composite is not None)
 
         session.start_stage(PipelineStage.SAVE, path=str(out_path))
         cv2.imwrite(str(out_path), framed.wallpaper)
@@ -263,7 +265,11 @@ def run_wallpaper_pipeline(
         else:
             footprint[hy0:hy1, hx0:hx1] = True
     plate = build_background_plate(
-        frames, affines, list(fg_masks), footprint, (canvas_h, canvas_w),
+        frames,
+        affines,
+        list(fg_masks),
+        footprint,
+        (canvas_h, canvas_w),
         hero_frame_idx=hero.frame_idx,
     )
     session.note_geometry(STAGE_PLATE, width=canvas_w, height=canvas_h, n_frames=len(frames))

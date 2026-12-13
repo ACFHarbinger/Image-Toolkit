@@ -3,6 +3,7 @@ import time
 
 import pytest
 from middleware.src.hie.jobs import (
+    SOLVER_CONFIG_VERSION,
     Correspondence,
     JobStatus,
     LayerColorStats,
@@ -142,8 +143,12 @@ def test_de_minimizes_simple_quadratic_bowl():
         return (x - 1.5) ** 2 + (y + 2.5) ** 2
 
     result = call_hie_de(
-        params={}, objective_fn=objective, bounds=[(-5.0, 5.0), (-5.0, 5.0)],
-        population_size=20, max_iter=80, seed=123,
+        params={},
+        objective_fn=objective,
+        bounds=[(-5.0, 5.0), (-5.0, 5.0)],
+        population_size=20,
+        max_iter=80,
+        seed=123,
     ).result(timeout=10)
     assert result.ok
     assert result.value[0] == pytest.approx(1.5, abs=0.35)
@@ -152,8 +157,12 @@ def test_de_minimizes_simple_quadratic_bowl():
 
 def test_de_reports_generations_and_rejects_small_population():
     handle = call_hie_de(
-        params={}, objective_fn=lambda p: p[0] ** 2, bounds=[(-2.0, 2.0)],
-        population_size=6, max_iter=4, seed=2,
+        params={},
+        objective_fn=lambda p: p[0] ** 2,
+        bounds=[(-2.0, 2.0)],
+        population_size=6,
+        max_iter=4,
+        seed=2,
     )
     handle.result(timeout=10)
     assert len(handle.drain_progress()) == 4
@@ -167,10 +176,7 @@ def test_de_reports_generations_and_rejects_small_population():
 def test_exact_solver_seam_avoids_masked_column():
     # 3x3 grid where the middle column is masked at every row; the DP seam
     # must route entirely through columns 0 or 2.
-    grid = [
-        [SeamPixel(energy=1.0), SeamPixel(energy=0.0, masked=True), SeamPixel(energy=1.0)]
-        for _ in range(3)
-    ]
+    grid = [[SeamPixel(energy=1.0), SeamPixel(energy=0.0, masked=True), SeamPixel(energy=1.0)] for _ in range(3)]
     handle = call_hie_exact_solver("seam", energy_grid=grid)
     result = handle.result(timeout=5)
     seam = result.value
@@ -223,9 +229,7 @@ def test_exact_solver_color_harmonization_enforce_bounds_clamps_beta():
     default_result = default_handle.result(timeout=5).value
     assert default_result.beta_l == pytest.approx(-20.0)  # unclamped: 60 - 2*40
 
-    clamped_handle = call_hie_exact_solver(
-        "color_harmonization", source=source, target=target, enforce_bounds=True
-    )
+    clamped_handle = call_hie_exact_solver("color_harmonization", source=source, target=target, enforce_bounds=True)
     clamped_result = clamped_handle.result(timeout=5).value
     assert clamped_result.success
     assert clamped_result.alpha_l == pytest.approx(2.0)
@@ -245,9 +249,11 @@ def test_exact_solver_color_harmonization_enforce_bounds_matches_native():
     source = LayerColorStats(mean_l=40.0, mean_a=1.0, mean_b=2.0, std_l=10.0, std_a=5.0, std_b=5.0)
     target = LayerColorStats(mean_l=60.0, mean_a=3.0, mean_b=-2.0, std_l=20.0, std_a=15.0, std_b=10.0)
 
-    result = call_hie_exact_solver(
-        "color_harmonization", source=source, target=target, enforce_bounds=True
-    ).result(timeout=5).value
+    result = (
+        call_hie_exact_solver("color_harmonization", source=source, target=target, enforce_bounds=True)
+        .result(timeout=5)
+        .value
+    )
     assert result.success
     assert result.beta_l == pytest.approx(-100.0)
     assert result.alpha_l * 100.0 + result.beta_l == pytest.approx(100.0)
@@ -282,3 +288,74 @@ def test_alignment_gnc_raises_without_native_extension(monkeypatch):
     monkeypatch.setattr("middleware.src.hie.jobs.exact_dp.HAVE_NATIVE_HIE", False)
     with pytest.raises(RuntimeError):
         call_hie_alignment_gnc([Correspondence(0.0, 0.0, 1.0, 1.0)])
+
+
+# ─── Versioned solver metadata ─────────────────────────────────────────────
+
+
+def _meta(solver, backend, seed=None, **params):
+    return {
+        "solver": solver,
+        "config_version": SOLVER_CONFIG_VERSION,
+        "backend": backend,
+        "seed": seed,
+        "params": params,
+    }
+
+
+def test_submit_job_copies_metadata_onto_every_terminal_result():
+    meta = _meta("pso", "reference", seed=1, n_particles=2)
+
+    def cancel_self(token, _report):
+        token.cancel()
+        token.raise_if_cancelled()
+
+    def fail(_token, _report):
+        raise RuntimeError("boom")
+
+    for body, status in [
+        (lambda _t, _r: "ok", JobStatus.SUCCEEDED),
+        (fail, JobStatus.FAILED),
+        (cancel_self, JobStatus.CANCELLED),
+    ]:
+        handle = submit_job(body, metadata=meta)
+        assert handle.metadata == meta
+        result = handle.result(timeout=5)
+        assert result.status is status
+        assert result.metadata == meta
+    assert submit_job(lambda _t, _r: None).result(timeout=5).metadata == {}
+
+
+def test_pso_and_de_results_carry_versioned_config():
+    pso = call_hie_pso({}, lambda p: p[0] ** 2, [(-1.0, 1.0)], n_particles=4, max_iter=2, seed=9).result(timeout=5)
+    assert pso.metadata == _meta("pso", "reference", seed=9, n_particles=4, max_iter=2)
+
+    de = call_hie_de({}, lambda p: p[0] ** 2, [(-1.0, 1.0)], population_size=5, max_iter=2).result(timeout=5)
+    assert de.metadata == _meta(
+        "de",
+        "reference",
+        population_size=5,
+        max_iter=2,
+        differential_weight=0.8,
+        crossover_rate=0.9,
+    )
+
+
+def test_exact_solver_results_carry_versioned_config():
+    seam = call_hie_exact_solver("seam", energy_grid=[[SeamPixel(energy=1.0)]]).result(timeout=5)
+    assert seam.metadata == _meta("seam", "reference")
+
+    stats = LayerColorStats(mean_l=50.0, mean_a=0.0, mean_b=0.0, std_l=10.0, std_a=5.0, std_b=5.0)
+    color = call_hie_exact_solver("color_harmonization", source=stats, target=stats).result(timeout=5)
+    assert color.metadata == _meta("color_harmonization", "reference", enforce_bounds=False)
+
+    bounded = call_hie_exact_solver("color_harmonization", source=stats, target=stats, enforce_bounds=True)
+    expected_backend = "native" if HAVE_NATIVE_HIE else "reference"
+    assert bounded.result(timeout=5).metadata == _meta("color_harmonization", expected_backend, enforce_bounds=True)
+
+
+@pytest.mark.skipif(not HAVE_NATIVE_HIE, reason="compiled base.hie extension not available")
+def test_alignment_gnc_result_carries_versioned_config():
+    correspondences = [Correspondence(float(i), float(i), float(i) + 1.0, float(i)) for i in range(4)]
+    result = call_hie_alignment_gnc(correspondences, gnc_iterations=4, inlier_threshold=2.0).result(timeout=5)
+    assert result.metadata == _meta("alignment_gnc", "native", gnc_iterations=4, inlier_threshold=2.0)

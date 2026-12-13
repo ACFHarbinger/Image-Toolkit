@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
+
 from middleware.src.stitching.rendering.compositing._flags import (
     _JOINT_GAIN_SIGMA_G,
     _JOINT_GAIN_SIGMA_N,
@@ -88,11 +89,7 @@ def _contribution_masks(
     for i, wf in enumerate(warped_frames):
         presence = wf.max(axis=2) > 10
         if warped_bg[i] is not None:
-            bg_bool = (
-                warped_bg[i] > 127
-                if warped_bg[i].dtype == np.uint8
-                else warped_bg[i].astype(bool)
-            )
+            bg_bool = warped_bg[i] > 127 if warped_bg[i].dtype == np.uint8 else warped_bg[i].astype(bool)
         else:
             bg_bool = presence
         m = bg_bool & presence
@@ -119,7 +116,7 @@ def _temporal_median_plate(
     black with ``sample_count == 0``.
     """
     N = len(warped_frames)
-    if N > max_samples:
+    if N > max_samples:  # noqa: SIM300 - N is a local count, not a constant
         idx = np.unique(np.linspace(0, N - 1, max_samples).astype(np.int64))
         warped_frames = [warped_frames[i] for i in idx]
         contribution = [contribution[i] for i in idx]
@@ -239,9 +236,7 @@ def build_background_plate(
         raise ValueError(f"hero_frame_idx {hero_frame_idx} out of range for {len(frames)} frames")
     H, W = canvas_size
     if hero_cel_footprint.shape != (H, W):
-        raise ValueError(
-            f"hero_cel_footprint shape {hero_cel_footprint.shape} != canvas {canvas_size}"
-        )
+        raise ValueError(f"hero_cel_footprint shape {hero_cel_footprint.shape} != canvas {canvas_size}")
 
     warped_frames, warped_bg = _warp_inputs(frames, affines, bg_masks, H, W, len(frames))
     gains = _joint_gain_solve(
@@ -254,9 +249,7 @@ def build_background_plate(
     corrected = _apply_joint_gain_solve(warped_frames, warped_bg, robust=robust)
 
     contribution = _contribution_masks(corrected, warped_bg, hero_cel_footprint, hero_frame_idx)
-    plate, sample_count = _temporal_median_plate(
-        corrected, contribution, band_rows=band_rows, max_samples=max_samples
-    )
+    plate, sample_count = _temporal_median_plate(corrected, contribution, band_rows=band_rows, max_samples=max_samples)
 
     scene = np.zeros((H, W), dtype=bool)
     for wf in warped_frames:
@@ -267,8 +260,7 @@ def build_background_plate(
 
     if void_ratio > max_inpaint_fraction:
         logger.warning(
-            "plate void %.1f%% exceeds Tier-1 cap %.1f%% — aspect framer may route to "
-            "Tier-2 generative outpaint",
+            "plate void %.1f%% exceeds Tier-1 cap %.1f%% — aspect framer may route to Tier-2 generative outpaint",
             void_ratio * 100,
             max_inpaint_fraction * 100,
         )

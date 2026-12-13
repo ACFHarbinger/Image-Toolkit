@@ -6,12 +6,12 @@
 | **Service Package** | `middleware/src/services/asp/service.py` |
 | **Frontend View** | `gui/src/modules/stitch_workspace.py` (migrating to Wave 8 #914 E-01 `frontend/src/views/stitch/`) |
 | **Contract Schema** | `contracts/CONTRACTS.sha256` |
-| **Contract SHA-256** | `ea722120ad8fa351bac3b321f84c91a7ef6452903f1eab7771fe53292a7ece8f` |
-| **Contract SHA-256** | `6a45b8f32749068100d96710e9ad83f596745d32b6cb9702fc61e1997c228ea4` |
+| **Contract SHA-256** | `8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91` |
+| **Contract SHA-256** | `8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91` |
 
 ## Overview
 
-The Anime Stitch Pipeline (ASP) provides high-performance multi-frame panorama and continuous anime sequence stitching. Backed by C++ pybind11 matching/bundle-adjustment engines in `backend/src/asp/` and Python orchestration in `middleware/src/stitching/` (`AnimeStitchPipeline`), it executes feature matching (LoFTR, ALIKED, ECC), photometric gain compensation, seam carving, and multi-band Poisson/Laplacian compositing. Absorbed in W0-03 (#867 Phase E) and unblocking Wave 8 editor #914 (E-01). Extended documentation lives in `docs/asp/`.
+The Anime Stitch Pipeline (ASP) provides high-performance multi-frame panorama and continuous anime sequence stitching. Backed by C++ pybind11 matching/bundle-adjustment engines in `backend/src/asp/` and Python orchestration in `middleware/src/stitching/` (`AnimeStitchPipeline`), it executes feature matching (LoFTR, ALIKED, ECC), photometric gain compensation, seam carving, and multi-band Poisson/Laplacian compositing. Absorbed in W0-03 (#867 Phase E) and unblocking Wave 8 editor #914 (E-01). Extended documentation lives in [docs/guides/stitching.md](../guides/stitching.md).
 
 ## Public Surface
 
@@ -23,7 +23,7 @@ The Anime Stitch Pipeline (ASP) provides high-performance multi-frame panorama a
 
 ## Contract & Routing
 
-- **Contract Manifest:** `contracts/CONTRACTS.sha256` (`ea722120ad8fa351bac3b321f84c91a7ef6452903f1eab7771fe53292a7ece8f`).
+- **Contract Manifest:** `contracts/CONTRACTS.sha256` (`a4f0fd0f3b4e540630dddc3eaec3ec0e11e1e32419cff02dda892fb79373d8d4`).
 - **Contract Manifest:** `contracts/CONTRACTS.sha256` (`6a45b8f32749068100d96710e9ad83f596745d32b6cb9702fc61e1997c228ea4`).
 - **Feature Ledger Routing:** Tracks feature row `stitch` (Issue #914, wave-8) with routes `stitch.stitch`, `stitch.graph`, `stitch.adjust`, `stitch.canvas`, `stitch.statistics`, `stitch.sequence-builder`, `stitch.hybrid`, `stitch.animation-clusters`.
 - **Boundary Enforcement:**

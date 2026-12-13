@@ -1,10 +1,64 @@
-// GENERATED — contract hash ea722120ad8fa351bac3b321f84c91a7ef6452903f1eab7771fe53292a7ece8f. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash 8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91. Do not edit; edit the schema and regenerate.
 
 export interface PrefsDescribeParams {
   readonly account: string;
 }
 export interface PrefsDescribeResult {
-  readonly sections: Array<"appearance" | "profiles" | "shortcuts" | "tab_config" | "credentials" | "reset">;
+  readonly sections: Array<"account" | "profiles" | "gallery" | "logging" | "shortcuts">;
   readonly credentials_changed: false;
   readonly reason: "credentials stay on the C++ vault session";
+}
+export interface PrefsGallery {
+  readonly thumbnail_size: number;
+  readonly page_size: number;
+  readonly confirm_deletions: boolean;
+  readonly recursive_scan: boolean;
+}
+export interface PrefsGetParams {
+  readonly account: string;
+}
+export interface PrefsGetResult {
+  readonly account: string;
+  readonly profiles: PrefsProfiles;
+  readonly gallery: PrefsGallery;
+  readonly logging: PrefsLogging;
+  readonly shortcuts: Array<PrefsShortcut>;
+}
+export interface PrefsLogging {
+  readonly level: "DEBUG" | "INFO" | "WARNING" | "ERROR";
+  readonly file_logging: boolean;
+}
+export interface PrefsProfiles {
+  readonly startup_category: string;
+  readonly startup_tab: string;
+}
+export interface PrefsSetParams {
+  readonly account: string;
+  readonly current_password?: string;
+  readonly new_password?: string;
+  readonly profiles: PrefsProfiles;
+  readonly gallery: PrefsGallery;
+  readonly logging: PrefsLogging;
+  readonly shortcut?: PrefsShortcutOverride;
+}
+export interface PrefsSetResult {
+  readonly success: boolean;
+  readonly reason: string;
+  readonly credentials_changed: boolean;
+  readonly account: string;
+  readonly profiles: PrefsProfiles;
+  readonly gallery: PrefsGallery;
+  readonly logging: PrefsLogging;
+  readonly shortcuts: Array<PrefsShortcut>;
+}
+export interface PrefsShortcut {
+  readonly id: string;
+  readonly description: string;
+  readonly scope: string;
+  readonly default: string;
+  readonly custom: string;
+}
+export interface PrefsShortcutOverride {
+  readonly action: string;
+  readonly chord: string;
 }
