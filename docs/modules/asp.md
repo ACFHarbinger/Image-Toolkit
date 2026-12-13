@@ -6,8 +6,8 @@
 | **Service Package** | `middleware/src/services/asp/service.py` |
 | **Frontend View** | `gui/src/modules/stitch_workspace.py` (migrating to Wave 8 #914 E-01 `frontend/src/views/stitch/`) |
 | **Contract Schema** | `contracts/CONTRACTS.sha256` |
-| **Contract SHA-256** | `8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91` |
-| **Contract SHA-256** | `8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91` |
+| **Contract SHA-256** | `ba4a1b73ac92e72a50e06075637051607d9a1579549d5e72cfb2f294976507e5` |
+| **Contract SHA-256** | `ba4a1b73ac92e72a50e06075637051607d9a1579549d5e72cfb2f294976507e5` |
 
 ## Overview
 

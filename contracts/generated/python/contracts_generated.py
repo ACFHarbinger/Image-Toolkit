@@ -1,4 +1,4 @@
-# GENERATED — contract hash 8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91. Do not edit; edit the schema and regenerate.
+# GENERATED — contract hash ba4a1b73ac92e72a50e06075637051607d9a1579549d5e72cfb2f294976507e5. Do not edit; edit the schema and regenerate.
 """Generated bridge-contract types. Typing-only: boundary validation of
 envelopes is the bridge package's job (#875).
 """
@@ -717,6 +717,23 @@ class DlTrainResult:
 
 
 @dataclass(frozen=True)
+class DriveSyncExecuteParams:
+    provider: str
+    paths: list[str]
+    remote_folder: str | None = None
+    dry_run: bool | None = None
+
+
+@dataclass(frozen=True)
+class DriveSyncExecuteResult:
+    success: bool
+    provider: str
+    synced_count: int
+    elapsed_seconds: float
+    errors: list[str]
+
+
+@dataclass(frozen=True)
 class DriveSyncPlanParams:
     provider: str
     paths: list[str]
@@ -1212,6 +1229,22 @@ class FrameResult:
     height: int
     png_base64: str
     error: str
+
+
+@dataclass(frozen=True)
+class MediaFetchParams:
+    url: str
+    destination: str
+
+
+@dataclass(frozen=True)
+class MediaFetchResult:
+    success: bool
+    url: str
+    destination_path: str
+    bytes_downloaded: int
+    elapsed_seconds: float
+    error: (str | None) | None = None
 
 
 @dataclass(frozen=True)

@@ -8,7 +8,7 @@
 | **Service Package** | `middleware/src/services/<feature>/` (`api.py`) |
 | **Frontend View** | `frontend/src/features/<feature>/` |
 | **Contract Schema** | `contracts/CONTRACTS.sha256` |
-| **Contract SHA-256** | `8ea627e619bbf155be50c67f74ebee4ec3925303992afd807b6b44182cccfa91` |
+| **Contract SHA-256** | `ba4a1b73ac92e72a50e06075637051607d9a1579549d5e72cfb2f294976507e5` |
 
 ## Overview
 
