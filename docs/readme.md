@@ -370,7 +370,7 @@ xcode-select --install
 ```
 
 #### Windows
-- Install [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+- Install [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/downloads/)
 - Install [WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
 
 ### Install Rust

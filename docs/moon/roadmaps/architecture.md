@@ -150,7 +150,7 @@ Run the 22-test benchmark on every PR and fail if any metric regresses beyond a 
 - Ghosting increase > 10% → fail
 - Success rate decrease → fail
 - Runtime increase > 20% → warning
-- Reference: [pytest-benchmark](https://github.com/ionelmc/pytest-benchmark); [benchmarking with CI](https://towardsdatascience.com/benchmarking-pytest-with-cicd-using-github-action-17af32b4a30b/)
+- Reference: [pytest-benchmark](https://github.com/ionelmc/pytest-benchmark); [benchmarking with CI](https://web.archive.org/web/20240312073513/https://towardsdatascience.com/benchmarking-pytest-with-cicd-using-github-action-17af32b4a30b)
 - Pros: Catches integration-level quality regressions. Ground truth is the 22-test corpus.
 - Cons: Slow (~20 min). Best run only on main branch merges, not every commit.
 
