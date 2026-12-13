@@ -76,8 +76,10 @@ from middleware.src.sidecar.handlers.dl import (
     handle_generate,
     handle_infer,
     handle_inspect,
-    handle_status as handle_dl_status,
     handle_train,
+)
+from middleware.src.sidecar.handlers.dl import (
+    handle_status as handle_dl_status,
 )
 from middleware.src.sidecar.handlers.drive_sync import handle_drive_plan
 from middleware.src.sidecar.handlers.entity_recon import (
@@ -626,6 +628,21 @@ class SidecarServer:
             return handle_logs_read(params)
         if method == "metadata.describe":
             return handle_metadata_describe(params)
+        dl_result = self._dispatch_dl(method, params)
+        if dl_result is not _UNHANDLED:
+            return dl_result
+        auth_handler = {
+            "auth.status": handle_status,
+            "auth.unlock": handle_unlock,
+            "auth.lock": handle_lock,
+            "auth.guest": handle_guest,
+            "auth.apply_profile": handle_apply_profile,
+        }.get(method)
+        if auth_handler is not None:
+            return auth_handler(self.auth, params)
+        return _UNHANDLED
+
+    def _dispatch_dl(self, method: str, params: dict[str, Any]) -> Any:
         if method == "dl.inspect":
             return handle_inspect(params)
         if method == "dl.train":
@@ -650,15 +667,6 @@ class SidecarServer:
             return handle_comfy_queue(self._get_dl_service(), params)
         if method == "dl.comfy_run_status":
             return handle_comfy_run_status(self._get_dl_service(), params)
-        auth_handler = {
-            "auth.status": handle_status,
-            "auth.unlock": handle_unlock,
-            "auth.lock": handle_lock,
-            "auth.guest": handle_guest,
-            "auth.apply_profile": handle_apply_profile,
-        }.get(method)
-        if auth_handler is not None:
-            return auth_handler(self.auth, params)
         return _UNHANDLED
 
     def _get_dl_service(self) -> Any:
