@@ -122,26 +122,50 @@ class _StoreDictKeyPair(argparse.Action):
 # --- Argument Builder Functions ---
 
 
-def add_core_args(parser):
-    core_subparsers = parser.add_subparsers(dest="core_command", required=True)
-
-    # Convert
-    conv = core_subparsers.add_parser("convert", help="Convert image formats")
-    conv.add_argument(
-        "-i", "--input", nargs="+", required=True, help="Input file(s) or directory"
+def add_convert_flags(parser):
+    """Flags shared by `core convert` and the documented top-level `convert`."""
+    parser.add_argument(
+        "-i",
+        "--input",
+        "--input_path",
+        dest="input",
+        nargs="+",
+        required=True,
+        help="Input file(s) or directory",
     )
-    conv.add_argument("-o", "--output", help="Output directory or file")
-    conv.add_argument(
+    parser.add_argument(
+        "-o",
+        "--output",
+        "--output_path",
+        dest="output",
+        help="Output directory or file",
+    )
+    parser.add_argument(
         "-f",
         "--format",
+        "--output_format",
+        dest="format",
         default="png",
         choices=SUPPORTED_IMG_FORMATS,
         help="Target format",
     )
-    conv.add_argument(
+    parser.add_argument(
+        "--input_formats",
+        nargs="+",
+        default=None,
+        help="When the input is a directory, only convert these extensions",
+    )
+    parser.add_argument(
         "-q", "--quality", type=int, default=95, help="JPEG/WebP quality (0-100)"
     )
-    conv.add_argument("-r", "--recursive", action="store_true", help="Recursive search")
+    parser.add_argument("-r", "--recursive", action="store_true", help="Recursive search")
+    return parser
+
+
+def add_core_args(parser):
+    core_subparsers = parser.add_subparsers(dest="core_command", required=True)
+
+    add_convert_flags(core_subparsers.add_parser("convert", help="Convert image formats"))
 
     # Merge
     merge = core_subparsers.add_parser("merge", help="Merge multiple images")
@@ -338,6 +362,8 @@ def get_main_parser():
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     add_core_args(subparsers.add_parser("core", help="Core image operations"))
+    # README / AGENTS.md: `python middleware/main.py convert --output_format png --input_path ...`
+    add_convert_flags(subparsers.add_parser("convert", help="Convert image formats"))
     add_web_args(subparsers.add_parser("web", help="Web-based operations"))
     add_database_args(subparsers.add_parser("database", help="Database operations"))
     add_migrations_args(subparsers.add_parser("migrations", help="Library DB migration operations"))
@@ -395,6 +421,11 @@ def parse_params():
     parser = get_main_parser()
     try:
         command, opts = parser.parse_process_args()
+
+        # `convert` is a documented alias of `core convert`.
+        if command == "convert":
+            opts["core_command"] = opts.get("core_command") or "convert"
+            command = "core"
 
         # Simple validation
         if command == "core":
