@@ -18,7 +18,7 @@ test("diagnostics navigation mounts both desk views with the shell client", asyn
     const { request } = args as { request: { id: string; method: string } };
     const result = request.method === "system.handshake"
       ? { protocol: "image-toolkit-bridge", version: "1.0.0", compatibility: { min: "1.0.0", max: "1.0.0" }, capabilities: ["system", "desk"] }
-      : request.method === "logs.read"
+      : request.method === "desk.logs_read"
         ? { found: true, path: "/tmp/app.log", lines: ["desk log output"], error_count: 0, reason: "read complete" }
         : { found: true, path: "/tmp/file.png", name: "file.png", size: 42, suffix: ".png", reason: "metadata complete" };
     return { jsonrpc: "2.0", id: request.id, result };
@@ -36,6 +36,6 @@ test("diagnostics navigation mounts both desk views with the shell client", asyn
   fireEvent.click(screen.getByRole("button", { name: "Describe" }));
   expect(await screen.findByText("metadata complete")).toBeInTheDocument();
   await waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([, args]) =>
-    (args as { request?: { method?: string } })?.request?.method === "metadata.describe",
+    (args as { request?: { method?: string } })?.request?.method === "desk.metadata_describe",
   )).toBe(true));
 });

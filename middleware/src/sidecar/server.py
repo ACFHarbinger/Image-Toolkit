@@ -640,9 +640,9 @@ class SidecarServer:
         stitch_result = self._dispatch_stitch(method, params)
         if stitch_result is not _UNHANDLED:
             return stitch_result
-        if method == "logs.read":
+        if method == "desk.logs_read":
             return handle_logs_read(params)
-        if method == "metadata.describe":
+        if method == "desk.metadata_describe":
             return handle_metadata_describe(params)
         dl_result = self._dispatch_dl(method, params)
         if dl_result is not _UNHANDLED:
