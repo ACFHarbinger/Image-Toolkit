@@ -6,7 +6,7 @@
 | **Service Package** | `middleware/src/services/csg/service.py` |
 | **Frontend View** | `submodules/CSG/gui/src/tabs/` (migrating to Wave 8 #916 E-03 `frontend/src/views/manga/`) |
 | **Contract Schema** | `contracts/CONTRACTS.sha256` |
-| **Contract SHA-256** | `baec34e2419728e2806db1917d6efc86e3718862e2b438a7f03ac109ac971aa8` |
+| **Contract SHA-256** | `a7b74bb105d3ab2f3e703dfc3f8b8b6d26e7272037ecca6c0f9fd9d46d01f352` |
 | **Frontend View** | `frontend/src/views/manga/` (Wave 8 #916 E-03: `MangaWorkspaceView` + per-mode wrappers) |
 | **Contract Schema** | `contracts/schemas/capability/csg.json` |
 | **Contract SHA-256** | `b57fa3df7c9fdac12abbe617be1910b1c921283a962495768ba208ce0257e617` |

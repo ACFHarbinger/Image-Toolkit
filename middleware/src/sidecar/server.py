@@ -196,6 +196,8 @@ class SidecarServer:
         vault_opener: Any | None = None,
         library_session: Any | None = None,
         stitch_service: Any | None = None,
+        cloud_service: Any | None = None,
+        vault_session: Any | None = None,
     ) -> None:
         self.table = table or catalog()
         self.stdin = stdin or sys.stdin
@@ -221,7 +223,9 @@ class SidecarServer:
 
             attach_library(self, library_session)
         self.jobs = JobRegistry(table=self.table, event_sink=self._write_event)
-        self.cloud_service = None
+        self.cloud_service = cloud_service
+        if vault_session is not None:
+            self.vault_session = vault_session
         self._handshaken = False
         self._write_mu = threading.Lock()
         from middleware.src.services.library.lifecycle import register_server
@@ -300,6 +304,18 @@ class SidecarServer:
             return
         self._opened_library_session = True
         attach_library(self, handle)
+
+    def set_vault_session(self, vault_session: Any | None) -> None:
+        """Store the authenticated vault session used by drive sync."""
+        self.vault_session = vault_session
+
+    def _get_cloud_service(self) -> Any:
+        """Return the injected cloud service, or None.
+
+        The sidecar does not open ``cloud_jobs.db`` or construct a provider
+        on its own (Gate B). Tests and the daemon inject a service.
+        """
+        return self.cloud_service
 
     @property
     def handshaken(self) -> bool:
@@ -428,11 +444,11 @@ class SidecarServer:
         if method == "cloud_jobs.preview":
             from middleware.src.sidecar.handlers.cloud_submit import handle_preview
 
-            return handle_preview(self.cloud_service, params)
+            return handle_preview(self._get_cloud_service(), params)
         if method == "cloud_jobs.submit":
             from middleware.src.sidecar.handlers.cloud_submit import handle_submit
 
-            return handle_submit(self.cloud_service, params)
+            return handle_submit(self._get_cloud_service(), params)
         if method == "cloud_offer.prefill":
             return handle_prefill(params)
         return _UNHANDLED
@@ -627,8 +643,16 @@ class SidecarServer:
     def _dispatch_web(self, method: str, params: dict[str, Any]) -> Any:
         if method == "drive_sync.plan":
             return handle_drive_plan(params)
+        if method == "drive_sync.sync":
+            from middleware.src.sidecar.handlers.drive_sync import handle_drive_sync
+
+            return handle_drive_sync(params, getattr(self, "vault_session", None))
         if method == "media_loader.plan":
             return handle_media_plan(params)
+        if method == "media_loader.fetch":
+            from middleware.src.sidecar.handlers.media_loader import handle_media_fetch
+
+            return handle_media_fetch(params)
         return _UNHANDLED
 
     def _handshake(self, params: dict[str, Any]) -> dict[str, Any]:
