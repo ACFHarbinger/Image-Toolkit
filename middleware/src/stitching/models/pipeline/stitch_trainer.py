@@ -111,8 +111,8 @@ class StitchTrainer:
     def _setup(self):
         # relocated: from middleware.src.stitching.models.stitch_net import AnimeStitchNet
         # relocated: from middleware.src.stitching.models.data.stitch_dataset import (
-            # relocated: SyntheticStitchDataset,
-            # relocated: stitch_collate_fn,
+        # relocated: SyntheticStitchDataset,
+        # relocated: stitch_collate_fn,
         # relocated: )
         # relocated: from middleware.src.stitching.models.pipeline.stitch_losses import StitchNetLoss
 

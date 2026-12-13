@@ -5,6 +5,7 @@ Canvas geometry, frame loading and normalization, and SCANS-mode fallback.
 from __future__ import annotations
 
 import logging
+import os
 
 import cv2
 import numpy as np
@@ -12,16 +13,18 @@ from PIL import Image
 
 from middleware.src.constants import CANVAS_MAX_DIM
 from middleware.src.errors import CanvasError
-from middleware.src.stitching.core.stateless import _largest_valid_rect, _trim_dark_border
+from middleware.src.stitching.core.stateless import (
+    _dark_border_box,
+    _largest_valid_rect,
+    _trim_dark_border,
+)
 
 logger = logging.getLogger(__name__)
 
 try:
     import backend as batch
-    if (
-        getattr(batch, "__file__", None) is None
-        or not hasattr(batch, "canvas")
-    ):
+
+    if getattr(batch, "__file__", None) is None or not hasattr(batch, "canvas"):
         raise ImportError("compiled base.canvas extension not available")
     _BATCH_CANVAS = True
 except ImportError:
@@ -29,17 +32,34 @@ except ImportError:
     _BATCH_CANVAS = False
 
 
+# Near-black ceiling for a letterbox bar in sequence mode (8-bit mean).
+_LETTERBOX_MAX = 24.0
+
+
 def _load_frames(paths: list[str]) -> list[np.ndarray]:
-    """Read frames from disk, trim broadcast dark borders, drop unreadables."""
-    frames = []
+    """Read frames from disk, trim broadcast dark borders, drop unreadables.
+
+    ``ASP_DARK_TRIM``: ``sequence`` (default) trims only near-black bars that
+    every frame shares (same box for all); ``frame`` (legacy) trims each frame
+    on its own, which also cuts dark scene content; ``off`` keeps frames whole.
+    """
+    imgs = []
     for p in paths:
         img = cv2.imread(p)
         if img is None:
             logger.warning(f"[Stitch] Warning: could not read '{p}' — skipping.")
             continue
-        img = _trim_dark_border(img)
-        frames.append(img)
-    return frames
+        imgs.append(img)
+    mode = os.environ.get("ASP_DARK_TRIM", "sequence").strip().lower()
+    if mode == "off" or not imgs:
+        return imgs
+    if mode == "sequence" and len({im.shape for im in imgs}) == 1:
+        boxes = np.array([_dark_border_box(im, abs_max=_LETTERBOX_MAX) for im in imgs])
+        t, b = int(boxes[:, 0].min()), int(boxes[:, 1].max())
+        left, r = int(boxes[:, 2].min()), int(boxes[:, 3].max())
+        if b > t and r > left:
+            return [np.ascontiguousarray(im[t:b, left:r]) for im in imgs]
+    return [_trim_dark_border(im) for im in imgs]
 
 
 def _normalise_widths(frames: list[np.ndarray]) -> list[np.ndarray]:
@@ -163,8 +183,7 @@ def _crop_to_valid(canvas: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
         xv0, yv0, xv1, yv1 = _largest_valid_rect(valid_mask > 0)
         if (xv1 - xv0) * (yv1 - yv0) > 0:
             logger.debug(
-                f"[Stitch]   crop_to_valid (inner-rect, ratio={valid_ratio:.2f}): "
-                f"({xv0},{yv0}) → ({xv1},{yv1})"
+                f"[Stitch]   crop_to_valid (inner-rect, ratio={valid_ratio:.2f}): ({xv0},{yv0}) → ({xv1},{yv1})"
             )
             return canvas[yv0:yv1, xv0:xv1]
 
@@ -189,9 +208,77 @@ def _telea_fill_gaps(canvas: np.ndarray, gap_mask: np.ndarray) -> np.ndarray:
             )
         except Exception as _e:
             logger.debug(f"[Stitch] batch.canvas.telea_fill_gaps fallback: {_e}")
-    return cv2.inpaint(
-        canvas, gap_mask.astype(np.uint8), inpaintRadius=3, flags=cv2.INPAINT_TELEA
-    )
+    return cv2.inpaint(canvas, gap_mask.astype(np.uint8), inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+
+
+# Status for a Stitcher attempt refused because its predicted canvas is too big.
+PANO_TOO_LARGE = -2
+
+
+def _predicted_pano_size(stitcher, frames: list[np.ndarray], mode: int) -> tuple[int, int]:
+    """Full-resolution (w, h) that ``composePanorama`` would allocate.
+
+    Call after ``estimateTransform``. Mirrors Stitcher's compose step at
+    ORIG_RESOL: median focal as warper scale, cameras rescaled from work
+    scale, union of the per-image warp ROIs.
+    """
+    cams = list(stitcher.cameras())
+    comp = [int(i) for i in np.asarray(stitcher.component()).ravel()]
+    if not cams or len(comp) != len(cams):
+        return 0, 0
+    aspect = 1.0 / max(float(stitcher.workScale()), 1e-9)
+    scale = float(np.median([c.focal for c in cams])) * aspect
+    warper = cv2.PyRotationWarper("affine" if mode == 1 else "spherical", scale)
+    x0 = y0 = np.inf
+    x1 = y1 = -np.inf
+    for cam, i in zip(cams, comp, strict=True):
+        f = cam.focal * aspect
+        K = np.array(
+            [[f, 0, cam.ppx * aspect], [0, f * cam.aspect, cam.ppy * aspect], [0, 0, 1]],
+            np.float32,
+        )
+        h, w = frames[i].shape[:2]
+        rx, ry, rw, rh = warper.warpRoi((w, h), K, np.asarray(cam.R, np.float32))
+        x0, y0 = min(x0, rx), min(y0, ry)
+        x1, y1 = max(x1, rx + rw), max(y1, ry + rh)
+    return int(x1 - x0), int(y1 - y0)
+
+
+def _pano_size_ok(size: tuple[int, int], frames: list[np.ndarray]) -> bool:
+    """Reject degenerate registrations before they allocate the canvas.
+
+    A real panorama of these frames is no larger than their summed area;
+    ``ASP_PANORAMA_MAX_AREA_RATIO`` (default 4) bounds the slack.
+    """
+    w, h = size
+    try:
+        ratio = float(os.environ.get("ASP_PANORAMA_MAX_AREA_RATIO", "4"))
+    except ValueError:
+        ratio = 4.0
+    total = sum(f.shape[0] * f.shape[1] for f in frames)
+    return 0 < w <= CANVAS_MAX_DIM and 0 < h <= CANVAS_MAX_DIM and w * h <= ratio * total
+
+
+def _guarded_stitcher(frames: list[np.ndarray], mode: int, registration_resol: float):
+    """Estimate a Stitcher and check its canvas size. Returns (status, stitcher)."""
+    cv2.ocl.setUseOpenCL(False)
+    try:
+        stitcher = cv2.Stitcher_create(mode=mode)  # type: ignore[attr-defined]
+    except AttributeError:
+        stitcher = cv2.createStitcher(mode == 1)  # type: ignore[attr-defined]
+    stitcher.setRegistrationResol(registration_resol)
+    status = int(stitcher.estimateTransform(frames))
+    if status != cv2.Stitcher_OK:
+        return status, None
+    size = _predicted_pano_size(stitcher, frames, mode)
+    if not _pano_size_ok(size, frames):
+        logger.warning(
+            "[Stitch]   OpenCV %s registration predicts a %dx%d canvas; refusing it.",
+            "SCANS" if mode == 1 else "PANORAMA",
+            *size,
+        )
+        return PANO_TOO_LARGE, None
+    return status, stitcher
 
 
 def _try_opencv_stitch(
@@ -199,14 +286,12 @@ def _try_opencv_stitch(
     mode: int,
     registration_resol: float,
 ) -> tuple[int, np.ndarray | None]:
-    """One OpenCV Stitcher attempt. status 0 is OK."""
-    cv2.ocl.setUseOpenCL(False)
-    try:
-        stitcher = cv2.Stitcher_create(mode=mode)  # type: ignore[attr-defined]
-    except AttributeError:
-        stitcher = cv2.createStitcher(mode == 1)  # type: ignore[attr-defined]
-    stitcher.setRegistrationResol(registration_resol)
-    status, pano = stitcher.stitch(frames)
+    """One OpenCV Stitcher attempt. status 0 is OK; ``PANO_TOO_LARGE`` is
+    a registration whose canvas would exceed ``_pano_size_ok``."""
+    status, stitcher = _guarded_stitcher(frames, mode, registration_resol)
+    if stitcher is None:
+        return status, None
+    status, pano = stitcher.composePanorama()
     return int(status), pano if status == cv2.Stitcher_OK else None
 
 
@@ -239,9 +324,29 @@ def _reuse_simple_stitch(output_path: str) -> Image.Image | None:
     return None
 
 
+def _scan_stitch_attempts(n: int) -> list[tuple[str, list[int], int, float]]:
+    """The fallback's retry ladder as (name, frame indices, mode, registration
+    resolution). Shared with the OpenCV contrast harness so its baseline is
+    exactly the one the benchmark scores."""
+    if n < 2:
+        return []
+    every = list(range(n))
+    attempts: list[tuple[str, list[int], int, float]] = [
+        ("scans-0.8", every, 1, 0.8),
+        ("scans-0.4", every, 1, 0.4),
+    ]
+    if n > 8:
+        attempts.append(("scans-sub8", [int(i) for i in np.linspace(0, n - 1, 8, dtype=int)], 1, 0.6))
+    if n >= 3:
+        attempts.append(("scans-ends", [0, n // 2, n - 1], 1, 0.6))
+    attempts.append(("pano-0.6", every[: min(12, n)], 0, 0.6))
+    return attempts
+
+
 def _scan_stitch_fallback(
     frames: list[np.ndarray],
     output_path: str,
+    full_frames: list[np.ndarray] | None = None,
 ) -> Image.Image:
     """
     Fall back to OpenCV SCANS mode when the main pipeline cannot find
@@ -255,24 +360,26 @@ def _scan_stitch_fallback(
     smart-selected sets even when the bench's earlier simple stitch
     succeeded. Retry a few registrations, then reuse opencv_stitch.png
     rather than raising CanvasError and aborting the dataset.
+
+    ``full_frames`` is the pre-dedup set. When dedup left fewer than
+    ``max(3, half)`` of it, the full set goes first (dedup on bad edges
+    collapsed 27 frames to 2 on asp_test79); otherwise it is the retry.
     """
     logger.info("[Stitch] FALLBACK: using OpenCV SCANS mode.")
-    usable = [f for f in frames if isinstance(f, np.ndarray) and f.size > 0]
-    attempts: list[tuple[str, list[np.ndarray], int, float]] = []
-    if len(usable) >= 2:
-        attempts.append(("scans-0.8", usable, 1, 0.8))
-        attempts.append(("scans-0.4", usable, 1, 0.4))
-        if len(usable) > 8:
-            idx = np.linspace(0, len(usable) - 1, 8, dtype=int)
-            attempts.append(
-                ("scans-sub8", [usable[int(i)] for i in idx], 1, 0.6)
-            )
-        if len(usable) >= 3:
-            mid = len(usable) // 2
-            attempts.append(
-                ("scans-ends", [usable[0], usable[mid], usable[-1]], 1, 0.6)
-            )
-        attempts.append(("pano-0.6", usable[: min(12, len(usable))], 0, 0.6))
+
+    def _ok(fs):
+        return [f for f in (fs or []) if isinstance(f, np.ndarray) and f.size > 0]
+
+    usable, full = _ok(frames), _ok(full_frames)
+    frame_sets = [usable]
+    if len(full) > len(usable):
+        thin = len(usable) < max(3, len(full) // 2)
+        frame_sets = [full, usable] if thin else [usable, full]
+    attempts = [
+        (f"{name}{'-full' if fs is full else ''}", [fs[i] for i in idx], mode, resol)
+        for fs in frame_sets
+        for name, idx, mode, resol in _scan_stitch_attempts(len(fs))
+    ]
 
     last_status = -1
     for name, fr, mode, resol in attempts:
@@ -312,37 +419,30 @@ def _panorama_stitch_fallback(
     through to the SCANS path.
     """
     logger.info("[Stitch] §1.3B: Trying PANORAMA stitcher before SCANS.")
+    # Native stitch() has no size check: a degenerate scroll registration
+    # asked for >60 GB on asp_test12. Preflight with the same defaults.
+    status, stitcher = _guarded_stitcher(frames, 0, 0.6)
+    if stitcher is None:
+        raise CanvasError(f"PANORAMA stitcher failed (status={status}); caller should try SCANS.")
 
     pano = None
     if _BATCH_CANVAS:
         try:
-            ok, result = batch.canvas.panorama_stitch_fallback(
-                [np.ascontiguousarray(f) for f in frames]
-            )
+            ok, result = batch.canvas.panorama_stitch_fallback([np.ascontiguousarray(f) for f in frames])
             if ok:
                 pano = result
             else:
-                raise CanvasError(
-                    "PANORAMA stitcher failed (C++); caller should try SCANS."
-                )
+                raise CanvasError("PANORAMA stitcher failed (C++); caller should try SCANS.")
         except CanvasError:
             raise
         except Exception as _e:
             logger.debug(f"[Stitch] batch.canvas.panorama_stitch_fallback fallback: {_e}")
 
     if pano is None:
-        # Python fallback path
-        cv2.ocl.setUseOpenCL(False)
-        try:
-            stitcher = cv2.Stitcher_create(mode=0)  # type: ignore[attr-defined] # cv2-stub gap
-        except AttributeError:
-            stitcher = cv2.createStitcher(False)  # type: ignore[attr-defined] # cv2-stub gap
-        stitcher.setRegistrationResol(0.8)
-        status, pano = stitcher.stitch(frames)
+        # Python fallback path: compose the preflight registration.
+        status, pano = stitcher.composePanorama()
         if status != cv2.Stitcher_OK:
-            raise CanvasError(
-                f"PANORAMA stitcher failed (status={status}); caller should try SCANS."
-            )
+            raise CanvasError(f"PANORAMA stitcher failed (status={status}); caller should try SCANS.")
 
     # relocated: from middleware.src.stitching.core.stateless import _largest_valid_rect
 

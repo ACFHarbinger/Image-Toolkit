@@ -22,7 +22,7 @@ def _normalise(query: str) -> str:
 class QueryCache:
     """Thread-safe LRU cache keyed on normalised query strings."""
 
-    def __init__(self, max_size: int = 256):
+    def __init__(self, max_size: int = 256) -> None:
         self._max_size = max_size
         self._store: OrderedDict[str, ParsedQuery] = OrderedDict()
         self._lock = threading.Lock()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import pickle
+from pathlib import Path
 from threading import Event
 
 import numpy as np
@@ -14,9 +16,13 @@ from middleware.src.csg.execution import (
     JobTimedOut,
     Operation,
     PersistentIsolatedRunner,
+    PluginTarget,
     WorkerCrashed,
+    WorkerFailure,
+    _receive,
     adaptive_timeout,
     default_diagnostics_path,
+    plain_result,
 )
 
 
@@ -111,3 +117,42 @@ def test_persistent_runner_timeout_discards_worker():
         runner.run(JobRequest(Operation._TEST_HANG))
     assert runner.worker_pid is None
     runner.close()
+
+
+class _Reply:
+    def __init__(self, payload):
+        self.data = pickle.dumps(payload)
+
+    def recv_bytes(self):
+        return self.data
+
+
+_PLUGIN_REQUEST = JobRequest(
+    "op", plugin=PluginTarget(plugin_id="p", plugin_version="1", root="/x", entry="/x/p.py", callable_name="op")
+)
+
+
+def test_plugin_replies_rebuild_only_plain_data():
+    array = np.arange(6, dtype=np.float32).reshape(2, 3)
+    ok, payload = _receive(_Reply((True, {"a": array, "b": [1, "x", None]})), _PLUGIN_REQUEST)
+
+    assert ok
+    np.testing.assert_array_equal(payload["a"], array)
+    assert payload["b"] == [1, "x", None]
+    hostile_replies = (
+        (True, Path("/")),
+        (True, Event),
+        (True, np.array([Path("/")], dtype=object)),
+        (True, np.array([1, "x"], dtype=object)),
+    )
+    for hostile in hostile_replies:
+        with pytest.raises(WorkerFailure, match="sent a disallowed result"):
+            _receive(_Reply(hostile), _PLUGIN_REQUEST)
+
+
+def test_plain_result_converts_numpy_scalars_and_rejects_objects():
+    assert plain_result({"n": np.int64(3), "t": (np.float32(0.5),)}) == {"n": 3, "t": (0.5,)}
+    with pytest.raises(TypeError, match="unsupported dtype object"):
+        plain_result(np.array([None], dtype=object))
+    with pytest.raises(TypeError, match="non-string keys"):
+        plain_result({1: "x"})

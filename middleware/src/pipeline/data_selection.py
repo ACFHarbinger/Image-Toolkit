@@ -29,6 +29,8 @@ import torch
 import torchvision.transforms.functional as TF
 from PIL import Image
 
+from middleware.src.core.hashing import hamming64
+
 log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -59,7 +61,7 @@ except ImportError:
 # ---------------------------------------------------------------------------
 def phash_hamming(a: int, b: int) -> int:
     """Hamming distance between two 64-bit pHash integers."""
-    return bin(a ^ b).count("1")
+    return hamming64(a, b)
 
 
 def cluster_duplicates(

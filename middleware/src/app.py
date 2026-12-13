@@ -24,7 +24,7 @@ from middleware.src.constants.app import SETTINGS_PREFIX_TYPES, SETTINGS_SCHEMA
 from middleware.src.constants.paths import ASSETS_DIR, IMAGE_TOOLKIT_DIR
 from middleware.src.constants.utils import PID_PATH
 from middleware.src.core import lifecycle_memory, telemetry
-from middleware.src.supervisor.gui_shell import claim_or_focus
+from middleware.src.supervisor.gui_shell import claim_or_focus, qt_gate_dir
 
 # ---------------------------------------------------------------------------
 # Logging setup (item 1.13) — rotating file handler + coloured console output
@@ -364,11 +364,30 @@ def _drain_gui_focus_request() -> None:
         _raise_main_window()
 
 
+_CLASSIC_SHELL_ENV = "IMAGE_TOOLKIT_CLASSIC_SHELL"
+
+
+def apply_classic_shell_override() -> bool:
+    """Force the classic tabbed Qt shell when IMAGE_TOOLKIT_CLASSIC_SHELL=1.
+
+    ``just python`` sets that variable. The saved account preference
+    ``experimental/runtime_shell`` is left unchanged. The override is a flag
+    on the Qt-free windows facade: importing the runtime-shell module from
+    here would pull PySide6 into middleware.src.app.
+    """
+    if os.environ.get(_CLASSIC_SHELL_ENV) != "1":
+        return False
+    from gui.src.windows import force_classic_shell
+
+    force_classic_shell(True)
+    return True
+
+
 def launch_app(opts):
     _setup_logging(log_level=logging.DEBUG if getattr(opts, "verbose", False) else logging.INFO)
     sys.excepthook = log_uncaught_exceptions
 
-    gate = claim_or_focus(IMAGE_TOOLKIT_DIR, on_focus=_on_gui_focus)
+    gate = claim_or_focus(qt_gate_dir(IMAGE_TOOLKIT_DIR), on_focus=_on_gui_focus)
     if gate is None:
         return 0
     try:
@@ -523,6 +542,7 @@ def _run_qt_app(opts):
             telemetry.emit("startup", "main_window.construction.start", tid=threading.get_ident())
             previous_window = active_window
             try:
+                apply_classic_shell_override()
                 active_window = MainWindow(
                     vault_manager=vault_manager,
                     dropdown=not opts.get("no_dropdown", False),

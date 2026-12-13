@@ -476,6 +476,9 @@ mcp.json
 # Reverse-search engine credentials (keep the .example, ignore the real file)
 middleware/config/api_keys.yaml
 
+# CRE settings copied from .env.example; may hold ANTHROPIC_API_KEY
+.env
+
 # Phase DB pre-migration backups (contain an unencrypted pg_dump of the image index)
 assets/migrations/pre_unified/
 

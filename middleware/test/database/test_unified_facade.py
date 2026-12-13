@@ -50,6 +50,12 @@ def test_search_files_legacy_call_shape(populated):
     assert [r["filename"] for r in results] == ["a.png"]
 
 
+def test_integrity_helpers_on_facade(populated):
+    db, _tmp_path = populated
+    assert db.integrity_check()
+    assert db.foreign_key_check() == []
+
+
 def test_image_lifecycle_via_facade(populated):
     db, tmp_path = populated
     img = db.get_image_by_path(str(tmp_path / "a.png"))

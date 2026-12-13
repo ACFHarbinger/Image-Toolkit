@@ -6,7 +6,7 @@
 | **Service Package** | `middleware/src/services/csg/service.py` |
 | **Frontend View** | `submodules/CSG/gui/src/tabs/` (migrating to Wave 8 #916 E-03 `frontend/src/views/manga/`) |
 | **Contract Schema** | `contracts/CONTRACTS.sha256` |
-| **Contract SHA-256** | `25bb1ff48ee734cd0ab7e3b3a0936c4ad12ee96988058c651d235a1188a48fd3` |
+| **Contract SHA-256** | `baec34e2419728e2806db1917d6efc86e3718862e2b438a7f03ac109ac971aa8` |
 | **Frontend View** | `frontend/src/views/manga/` (Wave 8 #916 E-03: `MangaWorkspaceView` + per-mode wrappers) |
 | **Contract Schema** | `contracts/schemas/capability/csg.json` |
 | **Contract SHA-256** | `b57fa3df7c9fdac12abbe617be1910b1c921283a962495768ba208ce0257e617` |
@@ -21,12 +21,12 @@ The Cel-Shaded Generator (CSG) provides automated and interactive manga/lineart 
   - Commands: `ColorizeScribbleCommand`, `ColorizeReferenceCommand`, `ArapDeformCommand`, `TemporalPropagateCommand`
   - Results: `ColorizeScribbleResult`, `ColorizeReferenceResult`, `ArapDeformResult`, `TemporalPropagateResult`
   - Handlers & Service: `CsgService`, `CsgServiceProtocol`
-- **Core Primitives:** `colorize_scribble`, `colorize_reference`, `generate_mesh`, `arap_deform`, `colorize_scribble_sequence` (`middleware/src/csg/`). Upstream notes and the Comic Scene Graph licence: [`docs/csg/`](../csg/).
+- **Core Primitives:** `colorize_scribble`, `colorize_reference`, `generate_mesh`, `arap_deform`, `colorize_scribble_sequence` (`middleware/src/csg/`). Upstream notes and the Comic Scene Graph licence: [`docs/guides/cel.md`](../guides/cel.md) and [`docs/modules/cel-LICENSE`](cel-LICENSE).
 - **Bridge (`csg` capability, #916):** methods `csg.colorize_scribble`, `csg.colorize_reference`, `csg.arap_deform`, `csg.propagate_sequence` (schema `contracts/schemas/capability/csg.json`; handler `middleware/src/sidecar/handlers/csg.py`). Frontend calls them through `HostClient.csgColorizeScribble/…Reference/…ArapDeform/…PropagateSequence`.
 
 ## Contract & Routing
 
-- **Contract Manifest:** `contracts/CONTRACTS.sha256` (`25bb1ff48ee734cd0ab7e3b3a0936c4ad12ee96988058c651d235a1188a48fd3`).
+- **Contract Manifest:** `contracts/CONTRACTS.sha256` (`a4f0fd0f3b4e540630dddc3eaec3ec0e11e1e32419cff02dda892fb79373d8d4`).
 - **Contract Manifest:** `contracts/CONTRACTS.sha256` (`b57fa3df7c9fdac12abbe617be1910b1c921283a962495768ba208ce0257e617`).
 - **Feature Ledger Routing:** Tracks feature rows `manga.colorization`, `manga.animation`, and `manga.puppeteering` (Issue #916, wave-8) with routes `manga.colorization`, `manga.animation`, `manga.puppeteering`.
 - **Boundary Enforcement:**

@@ -1,17 +1,16 @@
 [
   {
-    "query": "psychological thriller anime I haven't watched",
+    "query": "dark psychological thriller",
     "semantic_query": "psychological thriller dark atmosphere horror",
     "parsed_filters": [
-      {"field": "type", "op": "eq", "value": "anime"},
-      {"field": "watch_status", "op": "nin", "value": ["watched", "dropped"]}
+      {"field": "genres", "op": "in", "value": ["Psychological"]}
     ],
     "expected_top_ids": [
       "00000000-0000-0000-0000-000000000002",
       "00000000-0000-0000-0000-000000000009"
     ],
     "expected_absent_ids": [],
-    "notes": "Perfect Blue and Paranoia Agent should be top hits"
+    "notes": "Perfect Blue and Paranoia Agent should be top hits (both watched, so no unwatched filter)"
   },
   {
     "query": "space anime with jazz",
@@ -43,7 +42,7 @@
     "semantic_query": "existential mecha psychological religious symbolism",
     "parsed_filters": [
       {"field": "type", "op": "eq", "value": "anime"},
-      {"field": "tags", "op": "in", "value": ["mecha"]}
+      {"field": "genres", "op": "in", "value": ["Mecha"]}
     ],
     "expected_top_ids": [
       "00000000-0000-0000-0000-000000000001"
@@ -129,12 +128,12 @@
     ],
     "expected_top_ids": [
       "00000000-0000-0000-0000-000000000001",
-      "00000000-0000-0000-0000-000000000002"
+      "00000000-0000-0000-0000-000000000003"
     ],
     "expected_absent_ids": [
       "00000000-0000-0000-0000-000000000008",
       "00000000-0000-0000-0000-000000000010"
     ],
-    "notes": "Only watched items with rating >= 9 (NGE 9.5, Perfect Blue 9.2)"
+    "notes": "Only watched anime with rating >= 9 (NGE 9.5, Steins;Gate 9.1); Perfect Blue is a movie"
   }
 ]

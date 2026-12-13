@@ -36,24 +36,15 @@ def _audit_seam_lum_steps(
             steps[k] = 0.0
             continue
         above_lum = float(
-            result[above_y0:above_y1]
-            .astype(np.float32)
-            .dot(np.array([0.114, 0.587, 0.299], dtype=np.float32))
-            .mean()
+            result[above_y0:above_y1].astype(np.float32).dot(np.array([0.114, 0.587, 0.299], dtype=np.float32)).mean()
         )
         below_lum = float(
-            result[below_y0:below_y1]
-            .astype(np.float32)
-            .dot(np.array([0.114, 0.587, 0.299], dtype=np.float32))
-            .mean()
+            result[below_y0:below_y1].astype(np.float32).dot(np.array([0.114, 0.587, 0.299], dtype=np.float32)).mean()
         )
         step = abs(above_lum - below_lum)
         steps[k] = step
         if step > warn_thresh:
-            print(
-                f"[Stitch] §1.106 seam-step WARNING: B{k} lum_step={step:.1f} "
-                f"> {warn_thresh:.1f} at y={by}"
-            )
+            print(f"[Stitch] §1.106 seam-step WARNING: B{k} lum_step={step:.1f} > {warn_thresh:.1f} at y={by}")
     return steps
 
 
@@ -116,9 +107,7 @@ def _audit_and_annotate_composite(
 ) -> np.ndarray:
     _fill_still_black_pixels(result, warped_norm)
 
-    _seam_lum_steps = _audit_seam_lum_steps(
-        result, boundaries, band_px=5, warn_thresh=_POST_SEAM_WARN_THRESH
-    )
+    _seam_lum_steps = _audit_seam_lum_steps(result, boundaries, band_px=5, warn_thresh=_POST_SEAM_WARN_THRESH)
     _max_step = max(_seam_lum_steps.values()) if _seam_lum_steps else 0.0
 
     # §2.4A/C: Populate seam metadata dict for HITL checkpoint 4.6.
@@ -127,11 +116,7 @@ def _audit_and_annotate_composite(
             {
                 "seam_lum_steps": _seam_lum_steps,
                 "max_seam_lum_step": _max_step,
-                "boundaries": (
-                    boundaries.tolist()
-                    if hasattr(boundaries, "tolist")
-                    else list(boundaries)
-                ),
+                "boundaries": (boundaries.tolist() if hasattr(boundaries, "tolist") else list(boundaries)),
                 "seam_post_diffs": dict(seam_post_diffs),
                 "seam_single_pose": dict(seam_single_pose),
                 "seam_crops": _extract_seam_crops(result, boundaries),

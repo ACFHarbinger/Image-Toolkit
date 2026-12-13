@@ -1,4 +1,4 @@
-// GENERATED — contract hash 25bb1ff48ee734cd0ab7e3b3a0936c4ad12ee96988058c651d235a1188a48fd3. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash baec34e2419728e2806db1917d6efc86e3718862e2b438a7f03ac109ac971aa8. Do not edit; edit the schema and regenerate.
 
 export type AdminEmptyParams = Record<string, unknown>;
 export interface AdminGroupRecord {
@@ -26,8 +26,9 @@ export interface CatalogResult {
   readonly available: boolean;
   readonly groups: Array<AdminGroupRecord>;
   readonly tags: Array<TagRecord>;
+  readonly tables: Array<string>;
 }
-export type MutateAction = "create_group" | "create_subgroup" | "create_tag" | "remove_group" | "remove_subgroup" | "remove_tag" | "merge_tags";
+export type MutateAction = "create_group" | "create_subgroup" | "create_tag" | "remove_group" | "remove_subgroup" | "remove_tag" | "merge_tags" | "rename_group" | "rename_subgroup" | "rename_tag" | "update_tag" | "delete_image";
 export interface MutateParams {
   readonly action: MutateAction;
   readonly name: string;

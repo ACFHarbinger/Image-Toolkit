@@ -1,4 +1,4 @@
-// GENERATED — contract hash 25bb1ff48ee734cd0ab7e3b3a0936c4ad12ee96988058c651d235a1188a48fd3. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash baec34e2419728e2806db1917d6efc86e3718862e2b438a7f03ac109ac971aa8. Do not edit; edit the schema and regenerate.
 
 export interface CompareItem {
   readonly path: string;
@@ -19,4 +19,8 @@ export interface CompareParams {
 export interface CompareResult {
   readonly items: Array<CompareItem>;
   readonly pairs: Array<ComparePair>;
+}
+export interface SimilarityScanParams {
+  readonly directory: string;
+  readonly threshold: number;
 }

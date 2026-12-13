@@ -9,21 +9,10 @@ dependencies = []
 [tool.uv.workspace]
 # UV does not support nested workspaces. Each entry must point to a leaf
 # directory that has a [project] table but no [tool.uv.workspace] of its own.
-# Submodule roots (submodules/ASP, submodules/CSG) are themselves workspace
-# roots — we list their individual leaf packages instead.
 members = [
     # Image-Toolkit core packages
     "middleware",
     "gui",
-    # ASP submodule leaf packages
-    "submodules/ASP/gui",
-    # CSG engine is middleware/src/csg (#1036). Leftover
-    # submodules/CSG/logic/pyproject.toml stays until the final removal PR.
-    "submodules/CSG/gui",
-    # Other submodule / internal packages
-    # (submodules/CRE left the workspace in W0-03 phase E: its code now lives
-    #  at middleware/src/cre and data/cre, #1035; the stale submodules/CRE
-    #  pyproject stays until the final submodules/ removal PR.)
     "git",
 ]
 
@@ -44,8 +33,10 @@ dev = [
     "pyinstaller>=6.21.0",
     "pyrefly>=1.2.0",
     "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
     "pytest-timeout>=2.3.1",
     "pyvis>=0.3.2",
+    "rich>=15.0.0", # dev tool console output
     "ruff>=0.14.3",
 ]
 
@@ -57,6 +48,18 @@ docs = [
     "mkdocs-material",
     "mkdocstrings[python]",
     "pymdown-extensions",
+    # Absorbed Sphinx API configs (docs/sphinx/stitching-conf.py, docs/sphinx/cel-conf.py, docs/sphinx).
+    "furo>=2024.1.29",
+    "myst-nb>=1.1",
+    "sphinx>=7.3",
+    "sphinx-autoapi>=3.3",
+    "sphinx-copybutton>=0.5.2",
+]
+
+# Numba trial dependency group (task A6 #1153) - testing only, not for production
+# Per D25: experiments under tests only; never imported by shipped paths
+numba-trial = [
+    "numba>=0.60.0",
 ]
 
 # ComfyUI runtime dependencies.
@@ -150,7 +153,6 @@ project_includes = ["gui/src", "middleware/src"]
 project_excludes = [
     "**/__pycache__/**",
     "**/vendor/**",
-    "**/submodules/**",
     "**/archive/**",
     "**/*.pyi",
 ]
@@ -165,7 +167,6 @@ exclude = [
     "docs/notebooks/",
     "site/",
     "vendor/",
-    "submodules/",
     "archive/python/",
     "contracts/generated/",
 ]
@@ -197,6 +198,11 @@ module = ["middleware.src.errors"]
 disallow_untyped_defs = true
 check_untyped_defs = true
 
+[[tool.mypy.overrides]]
+module = ["middleware.src.cre.core.*", "middleware.src.cre.search.scorer"]
+disallow_untyped_defs = true
+check_untyped_defs = true
+
 [tool.pytest.ini_options]
 python_files = ["test_*.py", "*_test.py"]
 python_classes = ["Test*", "*Test"]
@@ -205,15 +211,10 @@ testpaths = [
     "middleware/test",
     "gui/test",
 ]
-# Submodule suites stay in their own packages. Collecting them from the
-# workspace root puts ASP/HIE `src` packages on sys.path and shadows
-# middleware/src (vault_manager, ImageMerger, …). Run those trees explicitly:
-#   pytest submodules/ASP/backend/test …
 norecursedirs = [
     ".git",
     ".venv",
     "node_modules",
-    "submodules",
     "vendor",
     "archive",
     "build",
@@ -224,13 +225,11 @@ markers = [
     "gc_heavy: test allocates large objects; triggers gc.collect() on completion",
     "slow: test takes more than 10 s (excluded from fast CI runs)",
     "forked: run test in isolated subprocess",
+    "perf: timing or resource measurement; never run in CI (select with -m perf)",
+    "live_cloud: paid provider smoke; skipped unless --live-cloud (Harbinger go-ahead, one at a time)",
 ]
 # §3.12A — pytest-xdist parallel execution (opt-in).
-# ASP tests now live in submodules/ASP/backend/test/
-# Serial run (default):   pytest submodules/ASP/backend/test/
-# Parallel, no GPU tests: pytest submodules/ASP/backend/test/ -n auto --dist=worksteal --skip-gpu
-# Parallel, with GPU:     pytest submodules/ASP/backend/test/ -n auto --dist=worksteal
-#   (GPU tests run @forked, each in its own subprocess — safe but serial)
+# Stitching tests live in middleware/test/stitching/
 # addopts is intentionally empty; parallel execution is never forced.
 
 # ---------------------------------------------------------------------------

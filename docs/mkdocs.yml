@@ -158,6 +158,10 @@ nav:
       - Overview: modules/index.md
       - Module Template: modules/_template.md
       - Convert Service: modules/convert.md
+      - Anime Stitch Pipeline: modules/asp.md
+      - Content Recommendation Engine: modules/cre.md
+      - Cel-Shaded Generator: modules/csg.md
+      - Hybrid Image Editor: modules/hie.md
   - Tutorials:
       - Overview: tutorials/index.md
       - System Tools: tutorials/system_tools.md
@@ -190,6 +194,7 @@ nav:
       - Testing: TESTING.md
       - Security: SECURITY.md
       - Dependency Policy: DEPENDENCY_POLICY.md
+      - C4 Models (Structurizr): moon/architecture/structurizr.md
       - Documentation Standards: DOCUMENTATION_STANDARDS.md
   - Roadmaps:
       - Master Roadmap: moon/ROADMAP.md
@@ -203,20 +208,121 @@ nav:
       - Content Generation: moon/roadmaps/content_generation.md
       - Development Tool: moon/roadmaps/development_tool.md
       - Documentation: moon/roadmaps/documentation.md
-      - ASP Pipeline (submodule): https://acfharbinger.github.io/Anime-Stitch-Pipeline/app/moon/ROADMAP
-      - Manga Colorization & Animation (submodule): https://acfharbinger.github.io/Cel-Shaded-Generator/app/moon/ROADMAP
-      - Recommendation Engine (submodule): https://acfharbinger.github.io/Content-Recommendation-Engine/app/moon/ROADMAP
+      - ASP Pipeline: moon/roadmaps/stitching.md
+      - Manga Colorization & Animation: moon/roadmaps/cel.md
+      - Recommendation Engine: moon/roadmaps/recommendation.md
+      - Hybrid Image Editor: moon/roadmaps/editor.md
   - Research:
       - Analytics & Codebase Visualisation: moon/research/Analytics and Codebase Visualization Research.md
       - Image Generation Research: moon/research/Image_Generation_Research.md
-      - ASP Comprehensive Research (submodule): https://acfharbinger.github.io/Anime-Stitch-Pipeline/app/research/ASP_Comprehensive_Research_Report
-      - Image Stitching Research (submodule): https://acfharbinger.github.io/Anime-Stitch-Pipeline/app/research/Image_Stitching_Research
-      - Manga & Animation Research (submodule): https://acfharbinger.github.io/Cel-Shaded-Generator/app/research/Manga%20Colorization%20and%20Animation%20Research
-      - Recommendation Engine Research (submodule): https://acfharbinger.github.io/Content-Recommendation-Engine/app/research/Building%20a%20Smart%20Recommendation%20Engine
-  - Submodules:
-      - ASP: https://acfharbinger.github.io/Anime-Stitch-Pipeline/app/
-      - CSG: https://acfharbinger.github.io/Cel-Shaded-Generator/app/
-      - CRE: https://acfharbinger.github.io/Content-Recommendation-Engine/app/
+      - ASP Comprehensive Research: moon/research/stitching-ASP_Comprehensive_Research_Report.md
+      - Image Stitching Research: moon/research/stitching-Image_Stitching_Research.md
+      - Manga & Animation Research: moon/research/cel-Manga-Colorization-and-Animation-Research.md
+      - Cel-Shaded Art Assistant Research: moon/research/cel-Cel-Shaded-Art-Assistant-Research.md
+      - Recommendation Engine Research: moon/research/recommendation-Building-a-Smart-Recommendation-Engine.md
+      - HIE Research Methodology: moon/research/editor-research_methodology.md
+  - Anime Stitch Pipeline:
+      - Home: guides/stitching.md
+      - Architecture: guides/stitching-architecture.md
+      - Development: guides/stitching-development.md
+      - Testing: guides/stitching-testing.md
+      - Dependencies: guides/stitching-dependencies.md
+      - Dependency Policy: guides/stitching-dependency-policy.md
+      - Documentation Standards: guides/stitching-documentation-standards.md
+      - Benchmarks: guides/stitching-benchmarks.md
+      - Troubleshooting: guides/stitching-troubleshooting.md
+      - Glossary: guides/stitching-glossary.md
+      - Tutorials:
+          - Getting Started with HybridStitch: tutorials/stitching-getting-started-hybridstitch.md
+          - ASP Pipeline Overview: tutorials/stitching-pipeline-overview.md
+      - Architecture Decisions:
+          - Recording Decisions: adr/stitching-0001-record-architecture-decisions.md
+          - Polyglot Module Layout: adr/stitching-0002-polyglot-module-layout.md
+      - Roadmap:
+          - Master Roadmap: moon/roadmaps/stitching.md
+          - Change: moon/roadmaps/stitching-change-roadmap-2026q3.md
+          - Outreach: moon/roadmaps/stitching-outreach-roadmap-2026q3.md
+          - SFW Corpus: moon/roadmaps/stitching-sfw-corpus-roadmap-2026q3.md
+          - Wallpaper Mode: moon/roadmaps/stitching-wallpaper-mode-roadmap-2026q3.md
+      - Changelog: moon/stitching-changelog.md
+      - Research:
+          - ASP Comprehensive Research: moon/research/stitching-ASP_Comprehensive_Research_Report.md
+          - Image Stitching Research: moon/research/stitching-Image_Stitching_Research.md
+      - Reports:
+          - ASP Critical Evaluation: moon/reports/stitching-ASP_Critical_Evaluation_2026-07-08.md
+          - Image Stitching Report: moon/reports/stitching-image_stitching_report.md
+  - Content Recommendation Engine:
+      - Home: guides/recommendation.md
+      - Architecture: guides/recommendation-architecture.md
+      - Roadmap:
+          - Master Roadmap: moon/roadmaps/recommendation.md
+          - Search: moon/roadmaps/recommendation-search.md
+          - Core: moon/roadmaps/recommendation-core.md
+          - CLI: moon/roadmaps/recommendation-cli.md
+          - Ingestion: moon/roadmaps/recommendation-ingestion.md
+      - Changelog: moon/recommendation-changelog.md
+      - Research: moon/research/recommendation-Building-a-Smart-Recommendation-Engine.md
+  - Cel-Shaded Generator:
+      - Home: guides/cel.md
+      - Architecture: guides/cel-architecture.md
+      - Portable Project Format: guides/cel-project-format.md
+      - Character Style Bible: guides/cel-style-bible-format.md
+      - Local Model Packages: guides/cel-model-packages.md
+      - Python Module: guides/cel-python-module.md
+      - Development: guides/cel-development.md
+      - Testing: guides/cel-testing.md
+      - Dependencies: guides/cel-dependencies.md
+      - Dependency Policy: guides/cel-dependency-policy.md
+      - Documentation Standards: guides/cel-documentation-standards.md
+      - Benchmarks: guides/cel-benchmarks.md
+      - Troubleshooting: guides/cel-troubleshooting.md
+      - Glossary: guides/cel-glossary.md
+      - Architecture Decisions:
+          - Recording Decisions: adr/cel-0001-record-architecture-decisions.md
+          - Superseded Polyglot Layout: adr/cel-0002-polyglot-module-layout.md
+      - Roadmap:
+          - Master Roadmap: moon/roadmaps/cel.md
+          - Krita Learning Alpha: moon/roadmaps/cel-krita_learning_alpha.md
+          - Engine Architecture: moon/roadmaps/cel-engine_architecture.md
+          - Reference Coloring: moon/roadmaps/cel-reference_coloring.md
+          - Anime Animation: moon/roadmaps/cel-anime_animation.md
+          - Game Assets: moon/roadmaps/cel-game_assets.md
+          - Agent DCC Tool Access: moon/roadmaps/cel-agent_dcc_tool_access.md
+      - Changelog: moon/cel-changelog.md
+      - Research:
+          - Manga Colorization & Animation Research: moon/research/cel-Manga-Colorization-and-Animation-Research.md
+          - Cel-Shaded Art Assistant Research: moon/research/cel-Cel-Shaded-Art-Assistant-Research.md
+      - Structurizr: moon/architecture/structurizr-cel.md
+  - Hybrid Image Editor:
+      - Home: guides/editor.md
+      - Architecture: guides/editor-architecture.md
+      - Development: guides/editor-development.md
+      - Testing: guides/editor-testing.md
+      - Dependencies: guides/editor-dependencies.md
+      - Dependency Policy: guides/editor-dependency-policy.md
+      - Documentation Standards: guides/editor-documentation-standards.md
+      - Benchmarks: guides/editor-benchmarks.md
+      - Troubleshooting: guides/editor-troubleshooting.md
+      - Glossary: guides/editor-glossary.md
+      - Architecture Decisions:
+          - Recording Decisions: adr/editor-0001-record-architecture-decisions.md
+          - Polyglot Module Layout: adr/editor-0002-polyglot-module-layout.md
+          - Hybrid Document and Modifier Graph: adr/editor-0003-hybrid-document-and-modifier-graph.md
+      - Roadmap:
+          - Master Roadmap: moon/roadmaps/editor.md
+          - Architecture and Data Model: moon/roadmaps/editor-01_architecture_and_data_model.md
+          - Mathematical Optimization Core: moon/roadmaps/editor-02_mathematical_optimization_core.md
+          - Deep Learning and RL: moon/roadmaps/editor-03_deep_learning_and_rl_subsystem.md
+          - Middleware and UI: moon/roadmaps/editor-04_middleware_and_ui_integration.md
+          - Video Editing Extension: moon/roadmaps/editor-05_video_editing_extension.md
+      - Changelog: moon/editor-changelog.md
+      - Research:
+          - Methodology: moon/research/editor-research_methodology.md
+          - Template: moon/research/editor-TEMPLATE.md
+      - Reports:
+          - Initial Audit: moon/reports/editor-initial_audit_report.md
+          - Template: moon/reports/editor-TEMPLATE.md
+      - Structurizr: moon/architecture/structurizr-editor.md
   - Changelog: CHANGELOG.md
 
 # Hooks — symlink docs/moon/ and research/ content into docs/ at build time

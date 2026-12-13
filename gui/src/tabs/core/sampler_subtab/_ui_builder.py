@@ -29,6 +29,15 @@ from ....theming.theme_api import color, qss
 from ._tab_bound import TabBoundController
 
 
+def _stored_temporal() -> str:
+    try:
+        from middleware.src.services.media.gif_upscale.job_settings import temporal_setting
+
+        return temporal_setting()
+    except Exception:
+        return "off"
+
+
 class SamplerUIBuilder(TabBoundController):
     """Builds the input/settings/output groups, progress bars, and galleries (§5 R2.f, #567)."""
 
@@ -44,6 +53,36 @@ class SamplerUIBuilder(TabBoundController):
 
         builder.build(main_layout)
         self.clear_galleries()
+
+    def _fill_algorithm_combo(self) -> None:
+        """Auto first, then every registered scaler. Item data is the registry id (or ``auto``)."""
+        self.algorithm_combo.clear()
+        try:
+            from middleware.src.services.media.gif_upscale.registry import list_algorithms
+
+            rows = list_algorithms()
+        except Exception:
+            rows = []
+        if not rows:
+            for label, ident in (
+                ("Lanczos", "lanczos"),
+                ("Bicubic", "bicubic"),
+                ("Bilinear", "bilinear"),
+                ("Nearest Neighbor", "nearest"),
+            ):
+                self.algorithm_combo.addItem(label, ident)
+            return
+        self.algorithm_combo.addItem("Auto (recommended)", "auto")
+        for row in rows:
+            label = row["id"] if row["available"] else f"{row['id']} — {row['reason']}"
+            self.algorithm_combo.addItem(label, row["id"])
+            if not row["available"]:
+                item = self.algorithm_combo.model().item(self.algorithm_combo.count() - 1)
+                if item is not None:
+                    item.setEnabled(False)
+        index = self.algorithm_combo.findData("lanczos")
+        if index != -1:
+            self.algorithm_combo.setCurrentIndex(index)
 
     def _build_input_section(self, builder: SectionedFormBuilder) -> None:
         sec = builder.add_section("Input")
@@ -126,14 +165,21 @@ class SamplerUIBuilder(TabBoundController):
         sec.add_row("Scale:", scale_container)
 
         self.algorithm_combo = QComboBox()
-        self.algorithm_combo.addItems(["Lanczos", "Bicubic", "Bilinear", "Nearest Neighbor"])
+        self._fill_algorithm_combo()
         self.algorithm_combo.setToolTip(
-            "Lanczos: highest quality, slower\n"
-            "Bicubic: good quality, moderate speed\n"
-            "Bilinear: fast, acceptable quality\n"
-            "Nearest Neighbor: pixel-perfect, aliased"
+            "Same registry as the desktop Sampler. Unavailable rows stay disabled, with the reason in the label."
         )
         sec.add_row("Algorithm:", self.algorithm_combo)
+
+        self.temporal_combo = QComboBox()
+        for label, mode in (("Off", "off"), ("Flow", "flow"), ("Flow (anime, keeps held frames)", "flow_anime")):
+            self.temporal_combo.addItem(label, mode)
+        self.temporal_combo.setCurrentIndex(max(0, self.temporal_combo.findData(_stored_temporal())))
+        self.temporal_combo.setToolTip(
+            "GIF flicker reduction after scaling: optical flow from the source frames "
+            "blends each frame with the previous one where the motion is reliable."
+        )
+        sec.add_row("Flicker reduction:", self.temporal_combo)
 
         self.multicore_cb = QCheckBox("Multi-core processing (faster for batches)")
         self.multicore_cb.setChecked(True)

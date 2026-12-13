@@ -108,8 +108,13 @@ def _bootstrap_repo_root() -> str:
 
 
 _REPO_ROOT = Path(_bootstrap_repo_root())
-_load_package("middleware.src.stitching", _REPO_ROOT / "backend" / "src")
-_load_package("middleware.src.stitching_evaluation", _REPO_ROOT / "backend" / "benchmark" / "evaluation")
+# Absorbed out of the ASP submodule: stitching is middleware/src/stitching,
+# and the inspector package is middleware/benchmark/asp/evaluation.
+_load_package("middleware.src.stitching", _REPO_ROOT / "middleware" / "src" / "stitching")
+_load_package(
+    "middleware.src.stitching_evaluation",
+    _REPO_ROOT / "middleware" / "benchmark" / "asp" / "evaluation",
+)
 
 from middleware.src.stitching_evaluation.constants.user_interface import (  # noqa: E402
     DISPLAY_PIXEL,
@@ -139,10 +144,25 @@ def _resolve_out_path(args, repo_root: str) -> str:
 def build_dashboard(args):
     """Constructs (but does not show/exec) the inspector window — split out so a
     smoke test can build it under an offscreen QPA without an event loop."""
+    from middleware.benchmark.asp import run_history
     from middleware.src.stitching_evaluation.ui.main_window import InspectorWindow
 
     repo_root = repo_root_from(__file__)
     default_view = DISPLAY_PIXEL if args.default_view == "pixel" else DISPLAY_RAW
+    run = prev = None
+    run_spec = getattr(args, "run", None)
+    if run_spec is None:
+        run = run_history.resolve_run("latest")  # None when there is no history yet
+    elif run_spec != "none":
+        run = run_history.resolve_run(run_spec)
+        if run is None:
+            raise SystemExit(f"No archived run matches {args.run!r} under {run_history.history_root()}")
+    if getattr(args, "prev", None):
+        prev = run_history.resolve_run(args.prev)
+        if prev is None:
+            raise SystemExit(f"No archived run matches {args.prev!r}")
+        if run is None:
+            run = run_history.resolve_run("latest")
     window = InspectorWindow(
         base_dir=args.data_dir,
         out_path=_resolve_out_path(args, repo_root),
@@ -151,6 +171,8 @@ def build_dashboard(args):
         default_display_mode=default_view,
         results_path=getattr(args, "results", None),
         theme=getattr(args, "theme", None),
+        run=run,
+        prev_run=prev,
     )
     start_at = getattr(args, "start_at", None)
     if start_at:
@@ -173,8 +195,10 @@ def _run_inspector(args) -> None:
     if remaining:
         print(f"{remaining}/{window.total_datasets} dataset(s) still to rate. Output: {window.out_path}")
     else:
-        print(f"All {window.total_datasets} dataset(s) already rated in {window.out_path}. "
-              "Opening anyway — use the queue sidebar to revisit any of them.")
+        print(
+            f"All {window.total_datasets} dataset(s) already rated in {window.out_path}. "
+            "Opening anyway — use the queue sidebar to revisit any of them."
+        )
     window.show()
     app.exec()
     rated = sum(1 for entry in window.evaluations.values() if entry.is_rated())

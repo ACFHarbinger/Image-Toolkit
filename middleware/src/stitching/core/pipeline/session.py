@@ -113,9 +113,7 @@ def snapshot_pipeline_config(host: Any) -> dict[str, Any]:
     snap: dict[str, Any] = {key: getattr(host, key, None) for key in _CONFIG_KEYS}
     extra = getattr(host, "kwargs", None)
     if isinstance(extra, Mapping):
-        snap["kwargs"] = {
-            key: value for key, value in extra.items() if key != "pause_hook"
-        }
+        snap["kwargs"] = {key: value for key, value in extra.items() if key != "pause_hook"}
     return snap
 
 
@@ -229,9 +227,7 @@ class PipelineSession:
         pause_hook: PauseHook | None = None,
         telemetry: TelemetrySink | None = None,
     ) -> PipelineSession:
-        snap = dict(config) if config is not None else (
-            snapshot_pipeline_config(host) if host is not None else {}
-        )
+        snap = dict(config) if config is not None else (snapshot_pipeline_config(host) if host is not None else {})
         from .manifest import (
             configure_reproducibility,
             current_profile,
@@ -354,11 +350,7 @@ class PipelineSession:
 
     def note_seam_feasibility(self, payload: Mapping[str, Any]) -> None:
         # Drop image crops if a caller forwards seam_meta_out wholesale.
-        clean = {
-            key: value
-            for key, value in payload.items()
-            if key != "seam_crops"
-        }
+        clean = {key: value for key, value in payload.items() if key != "seam_crops"}
         self.seam_feasibility = clean
         energy = clean.get("cut_energy", clean.get("energy", clean.get("max_seam_lum_step")))
         if energy is not None:
@@ -472,9 +464,7 @@ class PipelineSession:
             self._span_id = None
 
     def _end_stage_span(self, record: StageRecord, error: str | None = None) -> None:
-        duration_ms = (
-            None if record.duration_s is None else round(record.duration_s * 1000, 3)
-        )
+        duration_ms = None if record.duration_s is None else round(record.duration_s * 1000, 3)
         with contextlib.suppress(Exception):
             self.telemetry.span_end(
                 f"asp.stage.{record.name}",
@@ -533,10 +523,7 @@ class PipelineSession:
         payload = {
             "stages": self.stage_names(),
             "identity": self.identity,
-            "fallbacks": [
-                {"identity": item.get("identity"), "reason": item.get("reason")}
-                for item in self.fallbacks
-            ],
+            "fallbacks": [{"identity": item.get("identity"), "reason": item.get("reason")} for item in self.fallbacks],
             "artifact_keys": sorted(self.artifacts),
             "config": json_safe(self.config),
         }

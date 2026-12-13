@@ -6,12 +6,155 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- New setting gif_upscale.encoder (temporal default, auto, gifski, libimagequant); the finish message says when the chosen encoder fell back and why, and when long streamed clips did not use it
+- GIF and still finish messages note when dering_strength below 1 was not applied, and warn that dering on a downscale can alias; this now also works with a pinned GPU and with several GPUs
+- Root .env.example listing every CRE Settings key with its default; .env is now git-ignored.
+- Docs/modules/cre.md documents the Qt integration (RecommendationWorker contract, CreService, CLI JSON), configuration and .env resolution, caching and storage locations, embedding staleness, and the candidate cap with timings.
+- GIF resample with `workers` above 1 now scales and palette-indexes that many frames at once on the CPU, for both long (streamed) and short clips. Output bytes match `workers=1`. The final GIF save of a short clip stays serial.
+- A GIF job with `workers` above 1 caps the app's BLAS and OpenCV threads at cores / workers for its duration, and its decode and encode pool processes each use one native thread, so the parallel stages no longer oversubscribe the CPU.
+- When a card runs out of memory while a long GIF's palette samples are scaled, it frees its cache and retries on the same card. Only a second out-of-memory on that sample moves the clip to the CPU.
+- Tests: a `perf` pytest marker for timing and resource tests; CI deselects it, and the 8 s Lanczos timing test now uses it (#1152).
+- Tests: GIF equivalence suite reporting float max/RMS per quality, border extrema, hidden-colour invariance under alpha 0, decoded-GIF colour error and temporal stability, each on its own (#1152).
+- Benchmark: bench_gif_resample.py reports resample_gif cold/warm stage times, resize with a cached against a rebuilt plan, cancel latency, peak RSS and peak VRAM, one process per arm (#1152).
+- Tests: parallel GIF decode is checked against the sequential decoder on interlaced frames, local colour tables and clips with no global table, plus a perf-marked speed check on 300 frames (#1169).
+- Tests: the area, linear-light and SSIM downscalers run through the GIF pipeline on both write paths, covering transparency, partial frames, durations, loop count, 1-frame and odd sizes, and upscale refusal (#1131).
+- GIF upscale: the overlap tiler is now scale-aware (an x2/x3/x4 upscaler can be tiled, with blending in output space and a dropped border margin, so tiled output matches untiled for local kernels), and it shrinks the tile on CUDA out-of-memory as well as host MemoryError.
+- GIF upscale: backends can declare temporal=True. A temporal backend always gets the whole clip, even with a progress callback, and long streaming clips refuse it with a clear message instead of feeding it frame by frame.
+- Tests: a GIF-path kernel-identity sentinel checks that nearest, integer-nearest, scale2x and area output in a written GIF equals the backend's own kernel and is not Lanczos.
+- GIF upscale: Real-ESRGAN x4plus, x2plus, general-x4v3, animevideov3 and anime-6B now download on first use under the on_demand weights policy, each checked against a pinned SHA-256 (#1127, #1133)
+- GIF upscale: the prefetch_all weights policy now downloads every pinned weight in the background the first time the algorithm list loads (#1127)
+- GIF upscale: realesrgan-animevideov3 is now a working anime backend (#1133)
+- GIF upscale: weight downloads time out when stalled and stop when the Sampler job is cancelled (#1127, #1133)
+- GIF/still upscale: Anime4K v4 CNN modes (anime4k-mode-a, anime4k-mode-a-lite, anime4k-mode-a-hq, anime4k-mode-b, anime4k-mode-b-hq) at 2x and 4x. They run from the pinned upstream GLSL shaders, which download on first use (about 360 KB total), on CPU or on a GPU under the shared lease (#1132).
+- GIF upscale: Real-CUGAN 2x/3x/4x anime backends with every upstream denoise level (realcugan-2x, realcugan-2x-denoise1x, ...). Pinned, SHA-256 verified weights download on first use, and large frames are tiled without seams (#1134).
+- GIF upscale: waifu2x UpConv7 and CUNet 2x backends (waifu2x-upconv7-2x, waifu2x-cunet-2x) for anime, with an optional denoise level 0-3 and SHA-256 pinned weights downloaded on demand.
+- GIF upscale: new animesr-4x backend (AnimeSR v2 recurrent anime video model, 4x). It downloads its SHA-256-pinned weights on first use, reuses held frames, and tiles with per-tile recurrent state.
+- Sampler: the D10 warning (GIF workers above 1 with Multi-core processing) now appears in the status line and finish message even when the no-GPU window does not open. The window's worker count starts at the stored value (#1160).
+- Settings: a new GIF Resample group (Display and Media) turns the no-GPU warning back on after 'Do not ask again' and sets its threshold, mode, workers per GIF, palette method, dering strength, VRAM cap and CUDA devices (#1161).
+- ASP yield reference: the exact deterministic band now fails when a case flips pose source (registration_route.selected), renderer (render_route.renderer) or identity (e.g. safe_asp <-> scans). The comparison report lists these flips and counts rows with no route telemetry (#654).
+- Learned-proxy feasibility has --features metrics (adds the M2.5a anime metrics, recomputed from the raw ASP PNG), legacy (the 2026-08-20 set) and embeddings (frozen DINOv2 ViT-S/14 on CPU, with per-fold PCA). It reports RMSE against the fold mean and Spearman, and --max-image-date skips overwritten images (#1090).
+- Middleware/src/stitching is ruff-clean; LoC exceptions, uv.lock and the auth/gif_upscale module docs are brought back in line with CI (#1113)
+- HIE: assistance proposals can now be rejected in the Qt editor. Reject sends negative feedback to the proposing policy, accept sends positive feedback, and the pending proposal's action, parameters and confidence are shown before you decide. (#1051)
+- HIE: restoration previews in the Qt editor show live progress, can be cancelled with Esc or Cancel, and open the result in the canvas while the original document stays unchanged ('Show original' switches back). (#1052)
+- HIE: masked inpainting in the Qt editor asks for a mask image and an explicit ownership/permission confirmation. Missing inputs, unavailable backends and unregistered tools now show a status message instead of raising. (#1052)
+- HIE: keyboard and accessibility pass for the Qt editor: Ctrl+O/P/R, Ctrl+Return accept, Ctrl+Backspace reject, Esc cancel, Ctrl+=/-/0 canvas zoom, accessible names, a logical tab order, and theme-aware status colours. Assistance previews run off the GUI thread. (#1052)
+- HIE: the standalone Qt editor runs with `just hie-gui [--image PATH]` (or `python -m gui.src.legacy.hie_gui.main` from the repo root). (#1052)
+- HIE: native PSO/DE optimization jobs report per-iteration progress (best score and params) and can be cancelled mid-run.
+- HIE: optimization job results carry versioned solver metadata (solver, config_version, backend, seed, params).
+- CSG: versioned plugin-operation registry. Local plugins declare their API range, schemas, interaction class and permissions. Bad requests, including inputs or options that are not plain data, are refused before any worker starts. A plugin is quarantined after repeated crashes or timeouts. Manage plugins with `python -m middleware.src.csg.plugins` (#1055)
+- CSG: plugin workers run under a best-effort permission guard: offline, writes only to declared directories, no undeclared subprocesses, GPUs hidden unless declared (#1055)
+- CRE: every search tunable (RRF k, dense/sparse leg weights, candidate cap and multipliers, history limit, query cache size, embed lengths, LLM max tokens, upsert batch, reranker text length) is now a Settings key with a documented default; RERANK_TOP_N is removed.
+- CRE: fusion weights DENSE_WEIGHT / SPARSE_WEIGHT and RRF_K apply to both RRF and DBSF; FUSION_METHOD rejects unknown values.
+- CRE: without an API key (or on Claude failure) queries are parsed by a deterministic rule-based parser into type, status, rating, year and length filters.
+- CRE: query filters with fields or operators outside the store schema are dropped instead of reaching SQL.
+- CRE: explainer drops reasons that cite fabricated tags or no item field; fallback matched_tags now reflect the query.
+- CRE: query JSON includes item id, associated_entities and history_boost; the table footer formula includes history_boost.
+- CRE: `recommend` console script registered; --json on ingest, sync, export, delete, info and query; consistent exit codes (0 ok, 1 nothing found, 2 bad input, 3 store/model error).
+- CI: mypy strict check for cre.core and the scorer; CRE coverage gate at 84%.
+- Dev tool: build/test/app/bench runs have capture channels you can switch on and off (command/env, git, stdout/stderr, telemetry, system RSS/CPU/VRAM, process tree), set in workspace settings or with --channels NAME=on|off
+- Dev tool: captured stdout/stderr of runner verbs is printed after the run, and its tail is kept in run.json and --json
+- Dev tool: --timeout on runner verbs records the hung process tree, then kills it
+- Dev tool: `bench run asp-one|asp-smoke` runs a fixed ASP benchmark subset under telemetry
+- Dev tool: `rss` verb shows RSS across an investigation; `diff` shows collision and span-timing deltas and prints one item per line
+- Dev tool: bundles keep gdb/hs_err crash captures and gdb frame notes local unless --include-captures, redact home paths in manifest, notes and run config, and carry the code version and run config
+- Release packaging (Linux AppImage/.deb and Windows zip) now stops before writing any artifact if keystores, vaults, encrypted blobs, peppers, OAuth tokens, client secrets, .env files or assets/secrets|api end up in the PyInstaller bundle (#493).
+- The ASP benchmark evaluator can keep a run only when asked, with a description and tags, and can compare that run with an earlier one on a chosen set of cases. Permanent subsets and extra case directories are stored under `~/Downloads/Data/Tests/asp-benchmark/evaluator/`. Stitch review views cover local SSIM, Lab delta-E, edge disagreement, a phase-correlation ghost residual, coverage gaps, Laplacian residual, seam energy, and band histogram intersection. The inspector Runs tab writes a note or an output snapshot only when asked, and its compare table follows the queue search or saved subset. Load subset, under Save subset, applies one of those subsets to the queue. Analyze tools follow the open case, including Coherence V2 when that case is not in its precomputed list.
+- The ASP, CRE, CSG, and HIE documentation is part of the main docs nav, including roadmaps, research, reports, and ADRs that used to live only on the separate project sites.
+- The documentation website serves those four projects at `/labs/asp`, `/labs/cre`, `/labs/csg`, and `/labs/hie`, with the original home, pipeline observatory, 3D hero, and document browser. The pipeline preview opens those pages instead of the old standalone sites.
+- ASP, CRE, CSG, and HIE documentation is filed in the main docs sections (`docs/guides`, `docs/adr`, `docs/moon`, `docs/tutorials`, `docs/sphinx`, and `docs/modules`). Structurizr workspaces are `docs/moon/architecture/structurizr-cel.dsl` and `structurizr-editor.dsl`. The docs dependency group includes the Sphinx packages those API configs need. Structurizr Lite and the Structurizr CLI remain Docker images because the CLI is not a Python package.
+- Display and Media settings can set a background wallpaper image. The path is the same one Appearance and Themes saves for the window background.
+- When more than one GPU is free, a GIF resample hands the next frame batch to whichever card is idle and writes the frames back in order. A one-card job also goes through this scheduler. If a card runs out of memory, its batch size is halved and the batch is retried on the same card; only a second out-of-memory at batch size 1 retires the card. Any other card failure retries the batch once on another card, then on the CPU.
+- `IndexedGifWriter(..., workers=N)` compresses GIF frames in N processes and writes them in order from the parent. The default `workers=1` stays in-process and does not start a pool.
+- A streaming GIF resample reports "Scaling & encoding frame N/total" while each frame is scaled and written, and the finish line lists decode, palette, scale, index, and LZW times plus device, kernel, palette mode, and delta mode.
+- GPU admission can lease each configured device on its own. With a device table, a job takes the allow-listed device that has the most free VRAM. The single-device lease is unchanged when no table is passed.
+- Realistic upscalers are registered for GIF and still resize: Real-ESRGAN x4plus, x2plus, and general-x4v3, plus HAT, SwinIR, DRCT, MambaIRv2, fidelity-guarded OSEDiff and TSD-SR, and temporal shells for SeedVR2, FlashVSR, and DOVE. A backend without a pinned checksum stays unavailable until its weight file is in the local cache; pinned weights download on first use (see the Real-ESRGAN and anime backend entries).
+- Sampler resize, for GIFs and stills, goes through one backend registry. `.gif` inputs keep a shared palette and ordered dither, and `gif_upscale.weights_policy` (`on_demand`, `prefetch_all`, `offline`) controls weight downloads. Licenses are recorded and do not block a backend. Classical backends cover deringed Lanczos, Catmull-Rom, bicubic-sharper, EWA/Jinc, FSR1, edge-directed interpolation, guided detail, Scale2x/3x, EPX, xBRZ, hqx, integer nearest, area, linear-light, SSIM downscale, and Anime4K. Real-ESRGAN anime-6B is registered through the existing wrapper. The Python Sampler lists the same algorithms.
+- Sampler upscales and downscales a GIF by resizing every frame when the selected file ends in `.gif`, keeping each frame's duration and the loop count. Any other extension stays on the still-image resize path.
+
 ### Changed
+
+- The Extractor's Snapshot button works as soon as a video is loaded. It opens the frame picker at the current playback position instead of requiring a range Start first.
+
+### Fixed
+
+- GIF Sampler: short clips now use the gif_upscale.palette_mode setting (libimagequant was ignored before)
+- GIF Sampler: the finish message names the palette that actually ran (mediancut, libimagequant or gifski), not 'temporal', and gives real palette/index/lzw timings for short clips
+- Sampler shows 'Building palette' for short GIFs, and the progress bar no longer jumps backwards within a file
+- Merge tab: the ASP advanced config dialog shows all 94 pipeline flags again, not a stale 69-flag copy left from the removed submodule path (#867)
+- ASP StitchService facade really matches (phase correlation) and renders canvases, and rejects delegates without run() instead of reporting a fake success (#867)
+- CRE service facade calls the absorbed RecommendationPipeline with its real signature and indexes items into CRE's SQLite store (#867)
+- Dev tools (wallpaper verb, AnimeStitchNet loss landscape, ASP evaluator) load the absorbed middleware.src.stitching package instead of submodules/ASP (#867)
+- ASP benchmark scripts import again (undefined _load_package removed), and the stitching tests collect cleanly with one module object per alias (#1113)
+- Learned-proxy feasibility script runs again. It takes --run (a bench JSON or a run_history run dir) and --labels (default: the 2026-08-23 evaluations, resolved from the repo root). It groups folds by the source series parsed from dataset frame names (#1090).
+- GIF upscale: realesrgan-anime-6b no longer downloads from the Hugging Face Hub without a hash check (#1133)
+- GIF upscale: license records now list the in-repo scalers under the repo license and the Pillow kernels as MIT-CMU (#1127)
+- CSG: IsolatedRunner now drains large results while the worker is still running, so they no longer stall until timeout
+- CRE: cre_sweep.py works against the SQLite store again and sweeps RRF_K and leg weights.
+- GIF pre-flight: the Sampler's no-GPU check now reads the shared GPU lease the job acquires on, so a GPU held by training or Comfy no longer skips the no-GPU window and then falls back to CPU (#1160).
+- Dev tool: `test` runs pytest (middleware/test, gui/test, or given repo paths) instead of a recipe that pointed at a missing directory
+- Dev tool: `repro --gdb` reports the real exit code, signal and frames; `repro --tui` opens the crash view
+- HIE: native PSO/DE solvers accept a seed; the same seed replays a bit-identical result, and the native optimization pipeline now honours `seed` instead of dropping it.
+- GIF upscale: `fsr1-easu` is now a full port of AMD FSR 1: the 12-tap EASU, then RCAS with FSR's 0.1875 lobe limit. It upscales by any factor, not just 2x, and no longer bleeds the color of transparent pixels into the image.
+- GIF upscale: `ewa-jinc` now uses a real jinc kernel, as mpv's ewa_lanczos does: 2*J1(pi x)/(pi x), cut at its third zero (3.2383) and windowed by a stretched jinc. Before, it was a radial windowed sinc.
+- The xbrz pixel-art scaler is now a real xBRZ port and supports 2x to 6x.
+- The hqx pixel-art scaler now runs the full hq2x/hq3x/hq4x tables at 2x to 4x, and transparent pixels no longer darken sprite edges.
+- Series and Entity recommendations in the Qt app failed with ModuleNotFoundError on every run; RecommendationWorker now imports the in-tree CRE (middleware.src.cre) instead of the removed submodules/CRE path.
+- RecommendationWorker re-embedded every listing past the first 500 on each run; the existing-id check now reads the whole index.
+- RecommendationWorker emitted finished twice (results, then None); it now fires once.
+- The thumbnail image picker (Browse... in Display and Media, Image Stitching, and elsewhere) keeps the clicked image under the cursor. The first selection's long filename widened the dialog and reflowed the grid, and thumbnails arriving could also shift it. The status line now shortens long names, with the full text in its tooltip.
+- The Extractor's drag-scrub preview always shows frames from the open video. A storyboard build cancelled by switching videos could still deliver its frames, so one episode previewed another's.
+- Clicking blank space in the Merge gallery no longer deselects every image picked for the merge. Other galleries still clear on a blank click.
+- Parallel queue extraction of frame ranges from the same video names every frame with its own timestamp. Workers shared temporary file names in the output folder, so one could rename another's frames or leave a range empty. Each extraction now writes to its own temporary folder.
+- The Merge tab's OpenCV stitcher defaults to SCANS mode, which fits pans and scrolls of flat frames. Saved configs keep the mode they were saved with.
+- The OpenCV stitcher estimates the panorama canvas before compositing and stops with a clear error when it won't fit in free memory, instead of failing on a huge allocation. Panorama mode on flat pans asked for 198 GB; the error points to SCANS mode.
+- Ctrl+D in the Merge gallery deselects all images, clearing their highlights and removing them from the canvas and queue. Ctrl+A also goes through the gallery selection.
+- The Extractor's Smart Extract (FFmpeg) method dropdown can always be opened. Before, it stayed disabled until the checkbox was ticked. Picking a method now turns Smart Extract on.
+- Optional fields, including Convert's Output Directory and Filename and Similarity's Target extensions, use the same translucent glass as other inputs when a background image is selected.
+- Lanczos3-dering upscales default to a cached separable float kernel and a 6×6 OpenCV clamp. `quality=exact` and downscales keep the masked kernel. Opaque frames on the fast path skip the alpha filter.
+- Cancelling a Sampler resample no longer aborts the app. The worker thread is kept until it has left `run()`, so Qt does not destroy a running `QThread`.
+- Sampler progress no longer crashes a resample with `name 'registered' is not defined`. The progress callback only skips when no callback was passed.
+- Lanczos3-dering resamples in float32 with in-place neighborhood bounds, and a GIF too large to hold scaled (the wallpaper clip is 8327 frames) is scaled and written one frame at a time.
+- The Sampler progress bar and status advance while one GIF is still running: decode, each frame, then encode. The desktop panel listens for the same stages.
+- Real-ESRGAN x2plus matches the official checkpoint: 12-channel pixel-unshuffle, both upsample convolutions, and odd edges padded then cropped.
+- Real-ESRGAN anime-6B loads a local checkpoint and does not contact Hugging Face when `gif_upscale.weights_policy` is `offline`.
+- gifski keeps a shared frame delay. Variable delays stay on the temporal GIF writer.
+- Still images and the Python Sampler use the selected registry algorithm. GIF-only algorithms are hidden for still and mixed selections.
+- Tiled resampling accepts a trailing tile narrower than the overlap.
+- Sampler validates the complete output plan against every selected source before writing, including native path aliases and duplicate destinations.
+- Library registry loading keeps the HostClient receiver, and wallpaper graph nodes keep unique IDs after removals.
+- Clipboard test doubles preserve the readonly browser API type during frontend checking.
+
+- Integrate the reviewed shell, library, system, and settings deliveries while retaining both library and preferences bindings across vault unlock and lock.
+
+- Route account creation to the current vault service through the bundled Python runtime, with credentials on stdin and execution off the desktop thread.
+
+- Refuse live master-password changes until the encrypted library can be rekeyed with the vault, preserving library access after logout.
+- Allow clearing the displayed custom shortcut without changing other bindings or the default-enabled setting.
+
+- Settings saves leave untouched shortcuts unchanged; editing the displayed chord preserves default enablement and additional custom bindings.
+
+### Changed
+
+- **Delete `submodules/` and retire loaders** (Tauri migration W0-03 Phase E, #1039 / #867):
+  - Tagged `main` as `pre-submodules-removal` and removed the `submodules/` directory entirely (777 files).
+  - Deleted `middleware/src/services/_submodule_loader.py` and `git/scripts/_submodule_bootstrap.py`, and removed all registration calls and aliases across middleware, GUI entry points, and test harnesses.
+  - Pruned `submodules/**` from root `pyproject.toml` workspace members and `uv.lock`.
+  - Relocated ASP C++ base unit tests to `backend/tests/asp/` and updated `backend/tests/CMakeLists.txt`.
+  - Cleaned up lingering submodule references in `migration/features.toml`, `migration/README.md`, `docs/website/src/constants/submodules.ts`, `docs/website/public/docs/DEVELOPMENT.md`, `AGENTS.md`, and all `tools/*/justfile` and root `justfile` recipes.
+  - Closed Dependabot PR #1005.
 
 - **HIE relocated out of `submodules/`** (W0-03 phase E, #1037 / #867): the Hybrid Image Editor engine now lives at `middleware/src/hie/` (imported as `middleware.src.hie`), tests at `middleware/test/hie/`, the timing script at `middleware/scripts/hie_benchmark_jobs.py`, editor config at `middleware/src/hie/settings` and `middleware/src/hie/config`, compiled C++ at `backend/src/hie/`, and reference docs at `docs/hie/` (linked from `docs/modules/hie.md`; the differing Hybrid-Image-Editor licence is copied to `docs/hie/LICENSE`). `HieService` imports `IpcService` from the canonical package inside the call, not via a submodule path root. No behavior change — Qt `submodules/HIE/gui`, unused `desktop/` and `infra/` copies, and the per-repo CI/pyproject remainder stay until the final `submodules/` removal PR. The parent build does not `add_subdirectory` `submodules/HIE/CMakeLists.txt`; that leftover file still names `logic/`.
 - **CRE relocated out of `submodules/`** (W0-03 phase E, #1035 / #867): the Content Recommendation Engine now lives at `middleware/src/cre/` (engine), `middleware/test/cre/` (tests), `middleware/scripts/cre_{evaluate,sweep}.py` (offline eval scripts), `data/cre/` (sample corpora), and `docs/cre/` (architecture, roadmaps, research notes — linked from `docs/modules/cre.md`; the differing CRE licence is kept at `docs/cre/LICENSE`). Imports are the canonical `middleware.src.cre.*` everywhere; `CreService` and the GUI recommendation/embedding workers no longer go through the submodule `src` path hack, and `submodules/CRE` left the uv workspace (lock updated). No behavior change — the stale submodules/CRE tree (Qt-era configs, CI templates, per-repo pyproject) stays until the final `submodules/` removal PR.
 
 ### Fixed
+
+- Shared galleries, wallpaper graphs, and merge tiles load bounded native previews outside the restricted asset scope; merge fitting keeps original source dimensions.
+- Codec re-encoding preserves the lossless CRF value of zero.
+
+- Canvas merges now composite translucent pixels correctly, reject source/output collisions, and preserve existing outputs when encoding fails.
+- Bound sheet extraction to 1,024 crops before allocation and run it as a cancellable job, publishing each crop only after a cancellation check.
 
 - Wallpaper settings restore the live daemon state on mount, offering Stop when a slideshow is already running.
 - Slideshow bridge styles now use desktop mappings in the daemon, monitor discovery works without Qt geometry, and repeated Start requests retain the live daemon.
@@ -387,6 +530,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   package — none on conda-forge).
 - ASP: Phase 0.1 human coherence rating pass (#473); comparator coverage —
   Overmix 97/97 regen + Hugin/GT backfill (#474).
+
+### Removed
+
+- `gui.src.constants.RECOMMENDATION_ENGINE_DIR` and the sys.path helper in the listings embedding and semantic-search workers.
 
 ## [1.0.0] - 2026-08-31
 
