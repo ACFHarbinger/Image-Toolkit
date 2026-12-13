@@ -10,7 +10,7 @@
 
 ## Overview
 
-`logs.read` returns the last lines of one caller log and does not follow the file. `metadata.describe` reports the basename, size, and suffix of one caller file. Neither call opens `library.db`, writes the path, or decodes image pixels. The PySide6 logging and metadata windows stay in place.
+`desk.logs_read` returns the last lines of one caller log and does not follow the file. `desk.metadata_describe` reports the basename, size, and suffix of one caller file. Neither call opens `library.db`, writes the path, or decodes image pixels. The PySide6 logging and metadata windows stay in place.
 
 Open **Developer / Diagnostics → Logs** or **File Metadata** from the shell rail. Both pages use the shell’s transport-backed HostClient.
 
@@ -18,13 +18,13 @@ Open **Developer / Diagnostics → Logs** or **File Metadata** from the shell ra
 
 - **Python (`middleware/src/services/desk/logs.py`):** `read_log`.
 - **Python (`middleware/src/services/desk/metadata.py`):** `describe_file`.
-- **Sidecar:** `logs.read`, `metadata.describe`.
+- **Sidecar:** `desk.logs_read`, `desk.metadata_describe`.
 - **C++ Native Entrypoints:** none.
 
 ## Contract & Routing
 
 - **JSON Schema:** `contracts/schemas/capability/desk.json`
-- **Methods:** `logs.read`, `metadata.describe`
+- **Methods:** `desk.logs_read`, `desk.metadata_describe`
 - **Events:** none
 
 ## Accessibility & Known Gaps

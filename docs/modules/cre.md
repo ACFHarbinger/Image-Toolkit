@@ -6,8 +6,8 @@
 | **Service Package** | `middleware/src/services/cre/service.py` |
 | **Frontend View** | N/A (Core Recommendation Service) |
 | **Contract Schema** | `contracts/CONTRACTS.sha256` |
-| **Contract SHA-256** | `ba4a1b73ac92e72a50e06075637051607d9a1579549d5e72cfb2f294976507e5` |
-| **Contract SHA-256** | `ba4a1b73ac92e72a50e06075637051607d9a1579549d5e72cfb2f294976507e5` |
+| **Contract SHA-256** | `a4ac95665cb8c90816d247ba0c0935cd691663c080f084d22114fde3f187b877` |
+| **Contract SHA-256** | `a4ac95665cb8c90816d247ba0c0935cd691663c080f084d22114fde3f187b877` |
 
 ## Overview
 

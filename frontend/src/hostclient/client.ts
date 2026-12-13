@@ -334,12 +334,12 @@ export class HostClient {
 
   async logsRead(params: LogsReadParams): Promise<LogsReadResult> {
     await this.connect();
-    return this.send<LogsReadResult>("logs.read", params as unknown as Record<string, unknown>);
+    return this.send<LogsReadResult>("desk.logs_read", params as unknown as Record<string, unknown>);
   }
 
   async metadataDescribe(params: MetadataDescribeParams): Promise<MetadataDescribeResult> {
     await this.connect();
-    return this.send<MetadataDescribeResult>("metadata.describe", params as unknown as Record<string, unknown>);
+    return this.send<MetadataDescribeResult>("desk.metadata_describe", params as unknown as Record<string, unknown>);
   }
 
   async dlInspect(params: DlInspectParams): Promise<DlInspectResult> {

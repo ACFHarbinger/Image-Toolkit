@@ -916,7 +916,7 @@ stability = "experimental"
 owner = 1111
 
 [[method]]
-name = "logs.read"
+name = "desk.logs_read"
 capability = "desk"
 summary = "Last lines of a caller log file (#919). Does not follow the file or open ~/.image-toolkit."
 params = "desk.LogsReadParams"
@@ -928,7 +928,7 @@ stability = "experimental"
 owner = 919
 
 [[method]]
-name = "metadata.describe"
+name = "desk.metadata_describe"
 capability = "desk"
 summary = "Name, size, and suffix of one caller file (#919). Does not open library.db."
 params = "desk.MetadataDescribeParams"
