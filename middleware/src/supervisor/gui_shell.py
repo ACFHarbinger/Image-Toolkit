@@ -8,6 +8,7 @@ window. Closing the UI does not stop the supervisor's siblings.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -17,6 +18,24 @@ from middleware.src.supervisor.gui_gate import GuiInstance
 ACQUIRED = "ACQUIRED"
 FOCUSED_OTHER = "FOCUSED_OTHER"
 FOCUS = "FOCUS"
+
+
+SINGLE_SHELL_ENV = "IMAGE_TOOLKIT_SINGLE_SHELL"
+
+
+def qt_gate_dir(data_dir: Path, environ: dict[str, str] | None = None) -> Path:
+    """Directory the Qt shell claims its single-instance gate in.
+
+    Qt claims ``data_dir/gate/qt`` and Tauri claims ``data_dir``, so the two
+    shells run side by side during the migration; a second Qt window still
+    focuses the first Qt window. ``IMAGE_TOOLKIT_SINGLE_SHELL=1`` puts Qt back
+    on the shared ``data_dir`` gate (ADR 0004), where whichever shell starts
+    second focuses the first and exits.
+    """
+    env = os.environ if environ is None else environ
+    if env.get(SINGLE_SHELL_ENV, "").strip().lower() in {"1", "true", "yes", "on"}:
+        return data_dir
+    return data_dir / "gate" / "qt"
 
 
 def claim_or_focus(

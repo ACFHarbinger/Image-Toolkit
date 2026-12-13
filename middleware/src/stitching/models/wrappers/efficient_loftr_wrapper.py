@@ -26,18 +26,19 @@ import cv2
 import numpy as np
 import torch
 
+from middleware.src.constants.models import WRAPPERS__HF_REPO, WRAPPERS__MIN_INLIERS
+from middleware.src.models.core.base import ModelWrapper, lazy_load
 from middleware.src.stitching.alignment.matching._estimators import (
     estimate_affine_partial2d,
     find_homography,
 )
-from middleware.src.constants.models import WRAPPERS__HF_REPO, WRAPPERS__MIN_INLIERS
-from middleware.src.models.core.base import ModelWrapper, lazy_load
 
 logger = logging.getLogger(__name__)
 
 try:
     from PIL import Image as _PILImage
     from transformers import AutoImageProcessor, EfficientLoFTRForKeypointMatching
+
     _TRANSFORMERS_OK = True
 except ImportError:
     _TRANSFORMERS_OK = False
@@ -54,8 +55,7 @@ class EfficientLoFTRWrapper(ModelWrapper):
     def __init__(self, device: str | None = None):
         if not _TRANSFORMERS_OK:
             raise ImportError(
-                "transformers >= 4.52 is required for EfficientLoFTRWrapper. "
-                "Install with: pip install transformers"
+                "transformers >= 4.52 is required for EfficientLoFTRWrapper. Install with: pip install transformers"
             )
         super().__init__(device)
         self._processor = None
@@ -86,14 +86,8 @@ class EfficientLoFTRWrapper(ModelWrapper):
         """Load EfficientLoFTR weights and processor from HuggingFace."""
         if self._model is None:
             logger.debug("[ELoFTR] Loading EfficientLoFTR from HuggingFace …")
-            self._processor = AutoImageProcessor.from_pretrained(
-                WRAPPERS__HF_REPO, backend="pil"
-            )
-            self._model = (
-                EfficientLoFTRForKeypointMatching.from_pretrained(WRAPPERS__HF_REPO)
-                .eval()
-                .to(self.device)
-            )
+            self._processor = AutoImageProcessor.from_pretrained(WRAPPERS__HF_REPO, backend="pil")
+            self._model = EfficientLoFTRForKeypointMatching.from_pretrained(WRAPPERS__HF_REPO).eval().to(self.device)
         else:
             self._model.to(self.device).eval()
 
@@ -129,9 +123,7 @@ class EfficientLoFTRWrapper(ModelWrapper):
         pil0 = _PILImage.fromarray(cv2.cvtColor(img_i, cv2.COLOR_BGR2RGB))
         pil1 = _PILImage.fromarray(cv2.cvtColor(img_j, cv2.COLOR_BGR2RGB))
 
-        inputs = self._processor(
-            images=[[pil0, pil1]], return_tensors="pt"
-        )
+        inputs = self._processor(images=[[pil0, pil1]], return_tensors="pt")
         inputs = {k: v.to(self.device) for k, v in inputs.items()}
 
         # Model resizes internally; track the model-input size to scale back.
@@ -157,9 +149,9 @@ class EfficientLoFTRWrapper(ModelWrapper):
             empty = np.empty((0, 2), dtype=np.float32)
             return empty, empty, np.empty(0, dtype=np.float32)
 
-        kp0_norm = kps[0, valid]                         # (K, 2) — [0,1] relative
+        kp0_norm = kps[0, valid]  # (K, 2) — [0,1] relative
         match_idx = matches[0, valid].astype(int)
-        kp1_norm = kps[1, match_idx]                     # (K, 2)
+        kp1_norm = kps[1, match_idx]  # (K, 2)
         conf = scores[0, valid].astype(np.float32)
 
         # Scale normalised coords back to original image pixel coordinates.

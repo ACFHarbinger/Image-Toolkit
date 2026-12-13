@@ -60,6 +60,7 @@ class TestExtractorTabDragPreview:
         mock_page = MagicMock()
         mock_page.copy.return_value = MagicMock()
         tab._storyboard_pages = [mock_page]
+        tab._storyboard_video_path = tab.video_path
         tab._storyboard_meta = StoryboardMeta(
             interval_ms=2000,
             tile_width=160,
@@ -138,6 +139,7 @@ class TestExtractorTabDragPreview:
         tab, _, _ = self._make_tab(tmp_path)
         mock_page = MagicMock()
         tab._storyboard_pages = [mock_page]
+        tab._storyboard_video_path = tab.video_path
         tab._storyboard_meta = StoryboardMeta(
             interval_ms=2000,
             tile_width=160,
@@ -153,3 +155,66 @@ class TestExtractorTabDragPreview:
 
         assert tab._storyboard_pages == [mock_page]
         assert tab._storyboard_meta is not None
+
+
+class TestStoryboardBelongsToOpenVideo:
+    """A storyboard result must only be shown for the video it was built
+    from: a build cancelled by a video switch can still deliver a queued
+    result (episode 01 showed episode 02's frames, 2026-11-17)."""
+
+    @staticmethod
+    def _cache(monkeypatch, tmp_path, *names):
+        from PIL import Image
+
+        import gui.src.helpers.video.storyboard as sb
+
+        monkeypatch.setattr(sb, "_STORYBOARD_DIR", tmp_path / "boards")
+        vids = []
+        for i, name in enumerate(names):
+            vid = tmp_path / name
+            vid.write_text(name)
+            meta_path = sb.storyboard_meta_path_for(str(vid))
+            meta_path.parent.mkdir(parents=True)
+            Image.new("RGB", (160, 90), (40 * i, 0, 0)).save(meta_path.parent / "page_0000.jpg")
+            meta_path.write_text(sb.StoryboardMeta(1000, 160, 90, 1, 1, 1, 1000, ["page_0000.jpg"]).to_json())
+            vids.append((str(vid), str(meta_path)))
+        return vids
+
+    def test_late_result_for_previous_video_is_ignored(self, q_app, tmp_path, monkeypatch):
+        from gui.src.tabs.core.extractor_tab import VideoExtractorSubTab
+
+        (ep1, meta1), (ep2, meta2) = self._cache(monkeypatch, tmp_path, "ep01.mkv", "ep02.mkv")
+        tab = VideoExtractorSubTab()
+        tab.video_path = ep1
+        tab._on_storyboard_ready(meta1)
+        assert tab._storyboard_video_path == ep1
+        tab._on_storyboard_ready(meta2)  # queued from the cancelled ep02 build
+        assert tab._storyboard_video_path == ep1
+        assert len(tab._storyboard_pages) == 1
+        tab.close()
+
+    def test_stale_builder_cannot_touch_the_current_build(self, q_app, tmp_path, monkeypatch):
+        from gui.src.tabs.core.extractor_tab import VideoExtractorSubTab
+
+        ((ep1, _),) = self._cache(monkeypatch, tmp_path, "ep01.mkv")
+        tab = VideoExtractorSubTab()
+        tab.video_path = ep1
+        current, stale = MagicMock(), MagicMock()
+        tab._storyboard_builder = current
+        tab._on_builder_failed(stale, RuntimeError("cancelled"))
+        tab._on_builder_finished(stale, None)
+        assert tab._storyboard_builder is current
+        tab._storyboard_builder = None
+        tab.close()
+
+    def test_preview_hidden_when_pages_belong_to_another_video(self, q_app, tmp_path, monkeypatch):
+        from gui.src.tabs.core.extractor_tab import VideoExtractorSubTab
+
+        (ep1, meta1), (ep2, _) = self._cache(monkeypatch, tmp_path, "ep01.mkv", "ep02.mkv")
+        tab = VideoExtractorSubTab()
+        tab.video_path = ep1
+        tab._on_storyboard_ready(meta1)
+        tab.video_path = ep2  # switched; ep02's storyboard not ready yet
+        tab._update_drag_preview(500)
+        assert tab._scrub_popup is None  # never built for the wrong video
+        tab.close()

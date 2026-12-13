@@ -20,6 +20,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
 from middleware.src.stitching.rendering.compositing._gain_compensation import _adaptive_gain_clamp
 
 from ._aspect_framer import FramedWallpaper, frame_wallpaper
@@ -90,9 +91,7 @@ def evaluate_routing_gate(
             wide_baseline = True
 
     # 2. Evaluate inter-frame luminance divergence
-    mean_lumas = [
-        float(np.mean(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY))) for f in frames
-    ]
+    mean_lumas = [float(np.mean(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY))) for f in frames]
     max_luma_diff = float(max(mean_lumas) - min(mean_lumas)) if mean_lumas else 0.0
     severe_gradient = max_luma_diff > luma_divergence_thresh
 
@@ -153,9 +152,7 @@ def _gain_normalize_frames(
     """
     if len(frames) < 2:
         return list(frames)
-    lumas = [
-        float(np.mean(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY))) for f in frames
-    ]
+    lumas = [float(np.mean(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY))) for f in frames]
     ref_lum = float(np.median(lumas))
     out: list[np.ndarray] = []
     for f, lum in zip(frames, lumas, strict=True):
@@ -207,17 +204,25 @@ def run_hugin_with_asp_wrappers(
         def _exec(cmd: list[str]) -> None:
             proc = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, timeout=180)
             if proc.returncode != 0:
-                raise RuntimeError(
-                    f"{cmd[0]} failed: {(proc.stderr or proc.stdout).strip()[-500:]}"
-                )
+                raise RuntimeError(f"{cmd[0]} failed: {(proc.stderr or proc.stdout).strip()[-500:]}")
 
         _exec(["pto_gen", "-o", "proj.pto", "-p", str(projection), *frame_paths])
         _exec(["cpfind", "--linearmatch", "-o", "proj_cp.pto", "proj.pto"])
         _exec(["autooptimiser", "-a", "-l", "-s", "-o", "proj_opt.pto", "proj_cp.pto"])
-        _exec([
-            "pano_modify", "-p", str(projection), "--fov=AUTO", "--canvas=AUTO",
-            "--crop=AUTOOUTSIDE", "--output-cropped-tiff", "-o", "proj_mod.pto", "proj_opt.pto"
-        ])
+        _exec(
+            [
+                "pano_modify",
+                "-p",
+                str(projection),
+                "--fov=AUTO",
+                "--canvas=AUTO",
+                "--crop=AUTOOUTSIDE",
+                "--output-cropped-tiff",
+                "-o",
+                "proj_mod.pto",
+                "proj_opt.pto",
+            ]
+        )
         _exec(["nona", "-m", "TIFF_m", "-o", "nona_out", "proj_mod.pto"])
         nona_files = sorted(tmp_path.glob("nona_out*.tif"))
         if not nona_files:
@@ -250,9 +255,7 @@ def run_hugin_with_asp_wrappers(
         sx = sw / max(fw, 1)
         sy = sh / max(fh, 1)
         bx0, by0, _, _ = hero_cel.bbox
-        hero_affine = np.array(
-            [[sx, 0.0, bx0 * sx], [0.0, sy, by0 * sy]], dtype=np.float32
-        )
+        hero_affine = np.array([[sx, 0.0, bx0 * sx], [0.0, sy, by0 * sy]], dtype=np.float32)
         comp = composite_hero_cel(stitched, hero_cel, hero_affine, blend_mode="feather")
         composite = comp.composite
         composite_mask = comp.cel_canvas_mask

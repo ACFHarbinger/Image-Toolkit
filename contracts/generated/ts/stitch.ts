@@ -1,10 +1,43 @@
-// GENERATED — contract hash 0f49aea8dd625fc56b2e2aaefc29f91d6c8e55ea3e9a57354a03e5352c6ad9b5. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash a7b74bb105d3ab2f3e703dfc3f8b8b6d26e7272037ecca6c0f9fd9d46d01f352. Do not edit; edit the schema and regenerate.
 
+export interface StitchCanvasParams {
+  readonly input_dir: string;
+  readonly preset?: string | null;
+}
+export interface StitchCanvasResult {
+  readonly success: boolean;
+  readonly width?: number;
+  readonly height?: number;
+  readonly num_frames: number;
+  readonly frames?: Array<string>;
+  readonly elapsed_seconds: number;
+  readonly error?: string | null;
+}
+export interface StitchRunParams {
+  readonly input_dir: string;
+  readonly output_path?: string | null;
+  readonly preset?: string | null;
+  readonly blend_mode?: string | null;
+}
+export interface StitchRunResult {
+  readonly success: boolean;
+  readonly output_path?: string | null;
+  readonly canvas_width?: number | null;
+  readonly canvas_height?: number | null;
+  readonly frames_processed: number;
+  readonly elapsed_seconds: number;
+  readonly error?: string | null;
+}
 export interface StitchStatusParams {
   readonly route: string;
 }
 export interface StitchStatusResult {
   readonly route: string;
-  readonly started: false;
-  readonly reason: "stitch pipeline is not started";
+  readonly started: boolean;
+  readonly reason: string;
+  readonly panel?: string | null;
+  readonly stage?: string | null;
+  readonly canvas_width?: number | null;
+  readonly canvas_height?: number | null;
+  readonly frames_count?: number | null;
 }

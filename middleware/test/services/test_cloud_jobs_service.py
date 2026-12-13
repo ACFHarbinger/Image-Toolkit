@@ -133,10 +133,13 @@ def test_job_detail_not_found():
 
 
 def test_sidecar_server_dispatch_list_and_detail():
+    from middleware.src.services.cloud_jobs.fake_service import create_fake_cloud_service
+
     server = SidecarServer(
         stdin=io.StringIO(),
         stdout=io.StringIO(),
         jobs_source=lambda: MOCK_JOB_DATA,
+        cloud_service=create_fake_cloud_service(),
     )
     # Handshake
     hs = server.handle_frame(

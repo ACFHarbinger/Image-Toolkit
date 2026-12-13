@@ -34,6 +34,9 @@ class _ConfigPersistenceMixin:
             "canvas_height": self.canvas_h_spin.value(),
             "canvas_background": self.canvas_bg_combo.currentText().lower(),
             "output_path": output_path,
+            "output_directory": self.output_directory_path.text().strip(),
+            "output_filename": self.output_filename_input.text().strip(),
+            "output_filename_counter": self.output_filename_counter_checkbox.isChecked(),
             "input_formats": [
                 f.strip().lstrip(".") for f in SUPPORTED_IMG_FORMATS if f.strip()
             ],
@@ -93,6 +96,7 @@ class _ConfigPersistenceMixin:
             "scan_directory": "",
             "output_directory": "",
             "output_filename": "",
+            "output_filename_counter": False,
             "align_mode": "Default (Top/Center)",
             "canvas_width": 1920,
             "canvas_height": 1080,
@@ -143,6 +147,8 @@ class _ConfigPersistenceMixin:
             if out_fname:
                 self.output_filename_input.setText(out_fname)
 
+            self.output_filename_counter_checkbox.setChecked(bool(config.get("output_filename_counter", False)))
+
             engine = config.get("engine")
             if engine is None:
                 # Back-compat: old saved sessions used a "Perfect Stitch
@@ -154,7 +160,7 @@ class _ConfigPersistenceMixin:
 
             ek = config.get("engine_kwargs") or {}
             self.opencv_stitcher_mode_combo.setCurrentIndex(
-                max(0, self.opencv_stitcher_mode_combo.findData(ek.get("stitcher_mode", 0)))
+                max(0, self.opencv_stitcher_mode_combo.findData(ek.get("stitcher_mode", 1)))
             )
             self.opencv_registration_resol_spin.setValue(ek.get("registration_resol", 0.6))
 
@@ -171,7 +177,7 @@ class _ConfigPersistenceMixin:
                 self.overmix_render_combo.setCurrentIndex(idx)
 
             self.edge_crop_spinbox.setValue(
-                ek.get("edge_crop", config.get("edge_crop_px", 30))
+                ek.get("edge_crop", config.get("edge_crop_px", 0))
             )
             self.pyramid_levels_spinbox.setValue(
                 ek.get("laplacian_bands", config.get("pyramid_levels", 8))

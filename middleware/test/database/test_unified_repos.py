@@ -351,6 +351,72 @@ def test_find_near_duplicates_by_phash(db, tmp_path):
     assert len(repo.find_near_duplicates_by_phash(0, threshold=10, limit=1)) == 1
 
 
+def test_find_near_duplicates_signed_64bit_phash(db, tmp_path):
+    """Signed BIGINT phashes (high bit set) must use a 64-bit popcount.
+
+    ``bin(a ^ b).count("1")`` reports distance 1 between -1 and 0 because
+    Python's bin(-1) is ``'-0b1'``. Real pHashes with the sign bit set
+    were therefore matching almost everything at threshold 1.
+    """
+    repo = ImageRepo(db)
+    ids = {}
+    for name, phash in (
+        ("all_ones.png", -1),       # 0xFFFFFFFFFFFFFFFF
+        ("all_but_lsb.png", -2),    # Hamming 1 from -1
+        ("zero.png", 0),            # Hamming 64 from -1
+    ):
+        p = tmp_path / name
+        p.write_bytes(b"x")
+        ids[name] = repo.add_image(str(p), tags=[])
+        repo.update_phash(ids[name], phash)
+
+    near = repo.find_near_duplicates_by_phash(-1, threshold=1, limit=10)
+    found = {r["id"]: r["hamming_dist"] for r in near}
+    assert found == {
+        ids["all_ones.png"]: 0,
+        ids["all_but_lsb.png"]: 1,
+    }
+    assert ids["zero.png"] not in found
+
+
+def test_find_near_duplicates_synthetic_identical_images(db, tmp_path):
+    """Byte-identical generated PNGs cluster; a different pattern does not.
+
+    Solid-colour rasters collapse to the same pHash (DCT DC-only), so this
+    uses seeded noise instead of fills.
+    """
+    import numpy as np
+    from PIL import Image
+
+    from middleware.src.core.phash_deduplicator import compute_phash
+
+    repo = ImageRepo(db)
+
+    def write(name: str, seed: int) -> str:
+        path = tmp_path / name
+        rng = np.random.default_rng(seed)
+        arr = rng.integers(0, 255, (32, 32, 3), dtype=np.uint8)
+        Image.fromarray(arr).save(path)
+        return str(path)
+
+    twin_a = write("twin_a.png", seed=1)
+    twin_b = write("twin_b.png", seed=1)
+    other = write("other.png", seed=99)
+    id_a = repo.add_image(twin_a, tags=[])
+    id_b = repo.add_image(twin_b, tags=[])
+    id_o = repo.add_image(other, tags=[])
+
+    ha, hb, ho = compute_phash(twin_a), compute_phash(twin_b), compute_phash(other)
+    assert ha is not None and ha == hb
+    assert ho is not None and ho != ha
+    repo.update_phash(id_a, ha)
+    repo.update_phash(id_b, hb)
+    repo.update_phash(id_o, ho)
+
+    near = repo.find_near_duplicates_by_phash(ha, threshold=0, limit=10)
+    assert {r["id"] for r in near} == {id_a, id_b}
+
+
 def test_image_embedding_backfill_bookkeeping(db, tmp_path):
     """DB.7: count_unembedded/list_unembedded drive the backfill worker's
     work queue; upsert_embedding is a thin owner_id-str-cast wrapper over
@@ -376,6 +442,27 @@ def test_image_embedding_backfill_bookkeeping(db, tmp_path):
 
     # A different model has its own independent backfill queue.
     assert repo.count_unembedded("bge-m3") == 3
+
+
+def test_delete_image_drops_orphan_embeddings(db, tmp_path):
+    """embeddings has no FK to images; delete_image must drop the vector."""
+    pytest.importorskip("numpy")
+    repo = ImageRepo(db)
+    p = tmp_path / "gone.png"
+    p.write_bytes(b"x")
+    image_id = repo.add_image(str(p), tags=["keep-tag"])
+    repo.upsert_embedding(image_id, "openclip", [1.0, 0.0, 0.0])
+    assert repo.count_unembedded("openclip") == 0
+
+    assert repo.delete_image(image_id)
+    leftover = db.query(
+        "SELECT count(*) FROM embeddings WHERE owner_type = 'image' AND owner_id = ?",
+        (str(image_id),),
+    )
+    assert leftover == [(0,)]
+    # tag vocabulary stays; only the image↔tag link is cascaded
+    assert TagRepo(db).get_all_tags() == ["keep-tag"]
+    assert db.query("SELECT count(*) FROM image_tags", ()) == [(0,)]
 
 
 def test_listings_embedding_backfill_bookkeeping(db):
@@ -843,6 +930,32 @@ def test_semantic_media_and_entity_search(db):
 # ---------------------------------------------------------------------------
 # maintenance
 # ---------------------------------------------------------------------------
+
+
+def test_foreign_key_check_clean_after_valid_ops(db, tmp_path):
+    """Management.foreign_key_check is empty after a well-formed library write."""
+    p = tmp_path / "a.png"
+    p.write_bytes(b"x")
+    ImageRepo(db).add_image(str(p), group_name="G", subgroup_name="S", tags=["t"])
+    maint = Management(db)
+    assert maint.integrity_check()
+    assert maint.foreign_key_check() == []
+
+
+def test_entity_entity_check_rejects_unordered_pair(db):
+    entities = EntityRepo(db)
+    entities.save_entity({"id": "ent-a", "name": "A"})
+    entities.save_entity({"id": "ent-b", "name": "B"})
+    with pytest.raises(RuntimeError):
+        db.execute(
+            "INSERT INTO entity_entity (entity_a, entity_b) VALUES (?, ?)",
+            ("ent-b", "ent-a"),
+        )
+    db.execute(
+        "INSERT INTO entity_entity (entity_a, entity_b) VALUES (?, ?)",
+        ("ent-a", "ent-b"),
+    )
+    assert Management(db).foreign_key_check() == []
 
 
 def test_maintenance_statistics(populated):

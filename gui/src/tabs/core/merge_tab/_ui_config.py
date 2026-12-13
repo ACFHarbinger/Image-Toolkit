@@ -34,17 +34,11 @@ class _UIConfigMixin:
 
         scan_dir_layout = QHBoxLayout()
         self.scan_directory_path = QLineEdit()
-        self.scan_directory_path.setPlaceholderText(
-            "Path to directory containing images for merging…"
-        )
-        self.scan_directory_path.returnPressed.connect(
-            self.handle_scan_directory_return
-        )
+        self.scan_directory_path.setPlaceholderText("Path to directory containing images for merging…")
+        self.scan_directory_path.returnPressed.connect(self.handle_scan_directory_return)
         btn_browse_scan = QPushButton("Browse Input…")
         btn_browse_scan.clicked.connect(self.browse_and_scan_directory)
-        apply_shadow_effect(
-            btn_browse_scan, color_hex=color("window_bg"), radius=8, x_offset=0, y_offset=3
-        )
+        apply_shadow_effect(btn_browse_scan, color_hex=color("window_bg"), radius=8, x_offset=0, y_offset=3)
         scan_dir_layout.addWidget(self.scan_directory_path)
         scan_dir_layout.addWidget(btn_browse_scan)
         target_layout.addRow("Input path:", scan_dir_layout)
@@ -62,18 +56,22 @@ class _UIConfigMixin:
         self.output_directory_path.textChanged.connect(self._update_output_dir_state)
         btn_browse_out = QPushButton("Browse Output…")
         btn_browse_out.clicked.connect(self.browse_output_directory)
-        apply_shadow_effect(
-            btn_browse_out, color_hex=color("window_bg"), radius=8, x_offset=0, y_offset=3
-        )
+        apply_shadow_effect(btn_browse_out, color_hex=color("window_bg"), radius=8, x_offset=0, y_offset=3)
         out_dir_layout.addWidget(self.output_directory_path)
         out_dir_layout.addWidget(btn_browse_out)
         output_layout.addRow("Output Folder:", out_dir_layout)
 
         self.output_filename_input = QLineEdit()
-        self.output_filename_input.setPlaceholderText(
-            "merged_image (Extension added automatically)"
-        )
+        self.output_filename_input.setPlaceholderText("merged_image (Extension added automatically)")
         output_layout.addRow("Filename:", self.output_filename_input)
+
+        self.output_filename_counter_checkbox = QCheckBox("Append a counter suffix")
+        self.output_filename_counter_checkbox.setChecked(False)
+        self.output_filename_counter_checkbox.setToolTip(
+            "Save as name1, name2, … using the lowest number not already "
+            "present in the output folder (for example panorama6.png if 1–5 and 7–12 exist)."
+        )
+        output_layout.addRow("", self.output_filename_counter_checkbox)
         content_layout.addWidget(output_group)
 
     def _build_merge_settings_section(self, content_layout) -> None:
@@ -167,9 +165,12 @@ class _UIConfigMixin:
         self.opencv_stitcher_mode_combo = QComboBox()
         self.opencv_stitcher_mode_combo.addItem("0 — Panorama", 0)
         self.opencv_stitcher_mode_combo.addItem("1 — SCANS", 1)
+        # SCANS by default: Panorama misfits flat pans (a 21-frame pan asked
+        # for a 198 GB canvas, 2026-11-08).
+        self.opencv_stitcher_mode_combo.setCurrentIndex(1)
         self.opencv_stitcher_mode_combo.setToolTip(
-            "Panorama: rotating-camera/perspective transform.\n"
-            "SCANS: affine/flat — small pan shots, near-duplicate frames."
+            "SCANS (default): affine/flat — pans, scrolls, near-duplicate frames.\n"
+            "Panorama: rotating-camera/perspective transform."
         )
         opencv_layout.addRow("Stitcher mode:", self.opencv_stitcher_mode_combo)
         self.opencv_registration_resol_spin = QDoubleSpinBox()
@@ -209,8 +210,7 @@ class _UIConfigMixin:
         self.overmix_render_combo = QComboBox()
         self.overmix_render_combo.addItems(["average", "median", "min", "max", "difference"])
         self.overmix_render_combo.setToolTip(
-            "average: Overmix's dedicated average render.\n"
-            "median/min/max/difference: statistics render."
+            "average: Overmix's dedicated average render.\nmedian/min/max/difference: statistics render."
         )
         overmix_layout.addRow("Render statistic:", self.overmix_render_combo)
         config_layout.addRow(self.overmix_group)
@@ -223,8 +223,9 @@ class _UIConfigMixin:
         self.use_birefnet_checkbox.setChecked(True)
 
         self.renderer_combo = QComboBox()
-        self.renderer_combo.addItems(["blend", "median", "first"])
+        self.renderer_combo.addItems(["seam", "blend", "median", "first"])
         self.renderer_combo.setToolTip(
+            "seam: Graph-cut seams + multi-band (best measured)\n"
             "blend: Multi-band seamless (robust)\nmedian: Temporal denoising (sharpest)\nfirst: No blending (fast)"
         )
 
@@ -244,18 +245,16 @@ class _UIConfigMixin:
         self.lbl_edge_crop = QLabel("Edge Crop (px):")
         self.edge_crop_spinbox = QSpinBox()
         self.edge_crop_spinbox.setRange(0, 500)
-        self.edge_crop_spinbox.setValue(30)
+        self.edge_crop_spinbox.setValue(0)
         self.edge_crop_spinbox.setToolTip(
-            "Crops left/right edges to neutralize vignettes before stitching."
+            "Pixels trimmed from every side of the ASP result (0 = keep the full valid area)."
         )
 
         self.lbl_pyramid_levels = QLabel("Pyramid Levels:")
         self.pyramid_levels_spinbox = QSpinBox()
         self.pyramid_levels_spinbox.setRange(1, 12)
         self.pyramid_levels_spinbox.setValue(8)
-        self.pyramid_levels_spinbox.setToolTip(
-            "Number of Laplacian bands used for the multi-band seam blend."
-        )
+        self.pyramid_levels_spinbox.setToolTip("Number of Laplacian bands used for the multi-band seam blend.")
 
         ai_layout.addWidget(QLabel("Renderer:"))
         ai_layout.addWidget(self.renderer_combo)
@@ -273,9 +272,7 @@ class _UIConfigMixin:
 
         # Advanced ASP Configuration Button
         self.btn_advanced_asp_config = QPushButton("Advanced Configuration…")
-        self.btn_advanced_asp_config.setToolTip(
-            "Open the full 73-parameter ASP configuration matrix with presets and validation."
-        )
+        self.btn_advanced_asp_config.setToolTip("Open the full ASP configuration matrix with presets and validation.")
         self.btn_advanced_asp_config.clicked.connect(self._open_advanced_asp_config)
         ai_layout.addWidget(self.btn_advanced_asp_config)
 
@@ -283,7 +280,7 @@ class _UIConfigMixin:
         config_layout.addRow(self.ai_options_group)
 
     def _open_advanced_asp_config(self) -> None:
-        """Opens the AspAdvancedConfigDialog to inspect/edit all 73 ASP parameters."""
+        """Opens the AspAdvancedConfigDialog to inspect/edit every ASP parameter."""
         try:
             from ....components.dialogs.asp_advanced_config_dialog import AspAdvancedConfigDialog
 
@@ -293,10 +290,12 @@ class _UIConfigMixin:
             dlg.exec()
         except Exception as e:
             from PySide6.QtWidgets import QMessageBox
+
             QMessageBox.warning(self, "Advanced Config", f"Could not open config dialog:\n{e}")
 
     def _on_asp_advanced_config_changed(self, new_cfg: dict) -> None:
         """Stores custom ASP configuration parameters."""
         self.asp_advanced_config = new_cfg
+
 
 __all__ = ["_UIConfigMixin"]

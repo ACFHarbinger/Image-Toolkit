@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
-from middleware.src.stitching.core.stateless import _highpass, _luma
+
 from middleware.src.constants import MIN_TEMPLATE_SCORE, PC_CONF_THRESHOLD
+from middleware.src.stitching.core.stateless import _highpass, _luma
 
 
 def _template_match(
@@ -50,11 +51,7 @@ def _template_match(
         {"strip_y": 0, "roi_y": H - search_h, "sign": -1},
     ]
     # Filter configs by requested direction
-    test_configs = (
-        [c for c in all_configs if c["sign"] == direction_sign]
-        if direction_sign != 0
-        else all_configs
-    )
+    test_configs = [c for c in all_configs if c["sign"] == direction_sign] if direction_sign != 0 else all_configs
 
     for config in test_configs:
         strip_y = config["strip_y"]
@@ -155,14 +152,10 @@ def _segment_guided_match(
     """
     h, w = img_i.shape[:2]
 
-    def _segment(
-        img: np.ndarray, mask: np.ndarray | None
-    ) -> tuple[np.ndarray, np.ndarray]:
+    def _segment(img: np.ndarray, mask: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
         # Downscale for speed (mean-shift is O(N²))
         scale = min(1.0, 320.0 / max(h, w))
-        img_s = cv2.resize(
-            img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA
-        )
+        img_s = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
         # Mean-shift segmentation into flat color regions
         ms = cv2.pyrMeanShiftFiltering(img_s, sp=8, sr=30)
         # Quantise colors to reduce fragmentation
@@ -180,9 +173,7 @@ def _segment_guided_match(
         gray_q = cv2.cvtColor(quantized, cv2.COLOR_BGR2GRAY)
         _, cc_map = cv2.connectedComponents(gray_q, connectivity=8)
         # Scale CC map back to original size
-        cc_full = cv2.resize(
-            cc_map.astype(np.int32), (w, h), interpolation=cv2.INTER_NEAREST
-        )
+        cc_full = cv2.resize(cc_map.astype(np.int32), (w, h), interpolation=cv2.INTER_NEAREST)
         return cc_full, centers[labels_flat.reshape(img_s.shape[:2])]
 
     try:
@@ -226,10 +217,7 @@ def _segment_guided_match(
         # Position distance (normalised by image size)
         pos_dists = np.array(
             [
-                np.sqrt(
-                    ((segs_j[lj]["cy"] - si["cy"]) / h) ** 2
-                    + ((segs_j[lj]["cx"] - si["cx"]) / w) ** 2
-                )
+                np.sqrt(((segs_j[lj]["cy"] - si["cy"]) / h) ** 2 + ((segs_j[lj]["cx"] - si["cx"]) / w) ** 2)
                 for lj in labels_j
             ],
             dtype=np.float32,

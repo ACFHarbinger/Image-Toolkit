@@ -1,4 +1,4 @@
-// GENERATED — contract hash 0f49aea8dd625fc56b2e2aaefc29f91d6c8e55ea3e9a57354a03e5352c6ad9b5. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash a7b74bb105d3ab2f3e703dfc3f8b8b6d26e7272037ecca6c0f9fd9d46d01f352. Do not edit; edit the schema and regenerate.
 
 export type GetMonitorsParams = Record<string, unknown>;
 export interface GetMonitorsResult {
@@ -47,4 +47,29 @@ export interface SlideshowToggleResult {
   readonly running: boolean;
   readonly pid?: number | null;
   readonly message: string;
+}
+export interface WallpaperGraphEdge {
+  readonly source: string;
+  readonly target: string;
+}
+export interface WallpaperGraphNode {
+  readonly id: string;
+  readonly path: string;
+  readonly duration_seconds: number;
+}
+export interface WallpaperGraphParams {
+  readonly update: boolean;
+  readonly path: string;
+  readonly nodes?: Array<WallpaperGraphNode>;
+  readonly edges?: Array<WallpaperGraphEdge>;
+  readonly end_behavior?: "repeat" | "stay" | "solid";
+  readonly end_color?: string;
+}
+export interface WallpaperGraphResult {
+  readonly path: string;
+  readonly nodes: Array<WallpaperGraphNode>;
+  readonly edges: Array<WallpaperGraphEdge>;
+  readonly end_behavior: "repeat" | "stay" | "solid";
+  readonly end_color: string;
+  readonly error: string;
 }

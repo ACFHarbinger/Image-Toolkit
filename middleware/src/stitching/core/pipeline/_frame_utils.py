@@ -8,6 +8,7 @@ import re
 
 import cv2
 import numpy as np
+
 from middleware.src.stitching.alignment.canvas import _load_frames, _normalise_widths
 
 from ._probes import _HAS_BATCH, _batch
@@ -106,9 +107,7 @@ def _spatial_dedup_frames(
     image_paths: list[str],
     edges: list[dict],
     min_displacement_px: float,
-) -> tuple[
-    list[np.ndarray], list[np.ndarray], list[np.ndarray | None], list[str], list[dict], int
-]:
+) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray | None], list[str], list[dict], int]:
     """One pass of spatial near-static frame dedup (§1.9A).
 
     Identifies adjacent frames (j = i+1 in current edge list) whose
@@ -130,13 +129,16 @@ def _spatial_dedup_frames(
         try:
             # Convert M-affine edges to dx/dy format for C++ function
             dx_dy_edges = [
-                {"i": e["i"], "j": e["j"], "dx": float(e["M"][0, 2]), "dy": float(e["M"][1, 2])}
-                for e in edges
+                {"i": e["i"], "j": e["j"], "dx": float(e["M"][0, 2]), "dy": float(e["M"][1, 2])} for e in edges
             ]
             keep_idx_raw = list(
                 _batch.frame_selection.spatial_dedup_frames(
-                    frames, scans_frames or [], bg_masks, image_paths,
-                    dx_dy_edges, float(min_displacement_px),
+                    frames,
+                    scans_frames or [],
+                    bg_masks,
+                    image_paths,
+                    dx_dy_edges,
+                    float(min_displacement_px),
                 )
             )
             keep_idx = [int(i) for i in keep_idx_raw]
@@ -178,11 +180,7 @@ def _spatial_dedup_frames(
     N = len(frames)
     keep_idx = [i for i in range(N) if i not in drop]
     o2n = {old: new for new, old in enumerate(keep_idx)}
-    new_edges = [
-        {**e, "i": o2n[e["i"]], "j": o2n[e["j"]]}
-        for e in edges
-        if e["i"] not in drop and e["j"] not in drop
-    ]
+    new_edges = [{**e, "i": o2n[e["i"]], "j": o2n[e["j"]]} for e in edges if e["i"] not in drop and e["j"] not in drop]
     return (
         [frames[i] for i in keep_idx],
         [scans_frames[i] for i in keep_idx] if scans_frames else [],  # §1.9A/§1.9C
@@ -236,11 +234,7 @@ def compose_retained_adjacent_edges(
     without rematching, and without relaxing the 50 px static-edge floor.
     Missing hops skip that pair (caller may rematch).
     """
-    adj: dict[int, dict] = {
-        int(edge["i"]): edge
-        for edge in pre_dedup_edges
-        if int(edge["j"]) == int(edge["i"]) + 1
-    }
+    adj: dict[int, dict] = {int(edge["i"]): edge for edge in pre_dedup_edges if int(edge["j"]) == int(edge["i"]) + 1}
     composed: list[dict] = []
     for new_i, (orig_i, orig_j) in enumerate(zip(kept_orig, kept_orig[1:], strict=False)):
         chain = _compose_adjacent_chain(adj, orig_i, orig_j)
@@ -274,9 +268,7 @@ def compose_retained_adjacent_edges(
     return composed
 
 
-def _compose_adjacent_chain(
-    adj: dict[int, dict], orig_i: int, orig_j: int
-) -> tuple[float, float, float, int] | None:
+def _compose_adjacent_chain(adj: dict[int, dict], orig_i: int, orig_j: int) -> tuple[float, float, float, int] | None:
     if orig_j <= orig_i:
         return None
     dx = 0.0
@@ -397,18 +389,14 @@ def _apply_hires_keyframes(
         if i in hires_imgs:
             frames_hires.append(hires_imgs[i])
         else:
-            frames_hires.append(
-                cv2.resize(f, (hires_w, hires_h), interpolation=cv2.INTER_LANCZOS4)
-            )
+            frames_hires.append(cv2.resize(f, (hires_w, hires_h), interpolation=cv2.INTER_LANCZOS4))
 
     masks_resized: list[np.ndarray | None] = []
     for m in bg_masks:
         if m is None:
             masks_resized.append(None)
         else:
-            masks_resized.append(
-                cv2.resize(m, (hires_w, hires_h), interpolation=cv2.INTER_NEAREST)
-            )
+            masks_resized.append(cv2.resize(m, (hires_w, hires_h), interpolation=cv2.INTER_NEAREST))
 
     return len(hires_imgs), frames_hires, affines_scaled, masks_resized
 

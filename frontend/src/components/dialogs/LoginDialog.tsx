@@ -1,26 +1,68 @@
 /**
- * LoginDialog - locked session status (#918).
- *
- * Unlock stays on the C++ session. The password is not sent and no account
- * is created. auth.status only reports that the vault was not opened.
+ * LoginDialog opens the sidecar C++ vault session.
+ * The password is an auth.unlock parameter only. auth.status is the session.
+ * localStorage remembers the account name, not a login flag.
  */
 
 import React, { useMemo, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { HostClient, RustTransport } from '../../hostclient';
 import { useAppStore } from '../../store/appStore';
-import { LogIn, UserPlus, Eye, EyeOff, Sun, Moon } from 'lucide-react';
+import { LogIn, UserPlus, UserRound, KeyRound, Eye, EyeOff, Sun, Moon } from 'lucide-react';
 
-export interface AuthStatusClient {
-  authStatus(params: { account: string }): Promise<{ unlocked: boolean; account: string; reason: string }>;
+export interface AuthResult {
+  success: boolean;
+  message?: string;
 }
+
+export interface SessionClient {
+  create(account: string, password: string): Promise<AuthResult>;
+}
+
+export interface AuthBridge {
+  authUnlock(params: { account: string; password: string }): Promise<{
+    success: boolean;
+    account: string;
+    message: string;
+    profiles?: string[];
+    credentials?: string[];
+  }>;
+  authStatus(params: { account: string }): Promise<{ unlocked: boolean; account: string; reason: string }>;
+  authGuest?(params: { username?: string | null }): Promise<{ success: boolean; account: string; anonymous: boolean; message: string }>;
+  authApplyProfile?(params: { account: string; profile: string }): Promise<{
+    success: boolean;
+    account: string;
+    profile: string;
+    message: string;
+    theme: 'dark' | 'light';
+    tab_configurations: Record<string, unknown>;
+  }>;
+}
+
+/** The picker entries, in the order the Qt login offers them. */
+export const DEFAULT_PROFILE = 'Default';
+export const PREVIOUS_PROFILE = 'Previous Profile';
+
+export function profileChoices(profiles: string[]): string[] {
+  return profiles.length === 0 ? [] : [DEFAULT_PROFILE, PREVIOUS_PROFILE, ...[...profiles].sort()];
+}
+
+async function createAccount(account: string, password: string): Promise<AuthResult> {
+  return invoke<AuthResult>("create_user_account", { accountName: account, password });
+}
+
+const defaultSession: SessionClient = {
+  create: createAccount,
+};
 
 interface LoginDialogProps {
   onClose?: () => void;
-  authClient?: AuthStatusClient;
+  session?: SessionClient;
+  authClient?: AuthBridge;
 }
 
-export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
-  const { preferences, setTheme } = useAppStore();
+export const LoginDialog: React.FC<LoginDialogProps> = ({ session = defaultSession, authClient }) => {
+  const { preferences, setTheme, updatePreferences, login } = useAppStore();
   const ownedClient = useMemo(
     () =>
       new HostClient(new RustTransport(), {
@@ -29,17 +71,93 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
       }),
     [],
   );
-  const client = authClient ?? ownedClient;
+  const bridge = authClient ?? ownedClient;
   const [accountName, setAccountName] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [guestMode, setGuestMode] = useState(false);
+  // Set after a correct password when the account has saved preference profiles.
+  const [picker, setPicker] = useState<{ account: string; choices: string[] } | null>(null);
+  const [choice, setChoice] = useState(PREVIOUS_PROFILE);
 
-  const reportLocked = async () => {
+  const confirmSession = async (account: string) => {
+    const opened = await bridge.authUnlock({ account, password });
+    if (!opened.success) {
+      setError(opened.message || 'Login failed.');
+      return;
+    }
+    const status = await bridge.authStatus({ account });
+    if (!status.unlocked) {
+      setError(status.reason || 'C++ vault session locked');
+      return;
+    }
+    const signedIn = status.account || account;
+    const choices = bridge.authApplyProfile ? profileChoices(opened.profiles ?? []) : [];
+    if (choices.length > 0) {
+      // Previous Profile is the safe default: Default would reset the saved theme and tab settings.
+      setChoice(PREVIOUS_PROFILE);
+      setPicker({ account: signedIn, choices });
+      return;
+    }
+    login(signedIn);
+  };
+
+  const finishProfile = async (apply: boolean) => {
+    if (!picker) {
+      return;
+    }
+    setIsLoading(true);
+    setError('');
+    try {
+      if (apply && bridge.authApplyProfile) {
+        const applied = await bridge.authApplyProfile({ account: picker.account, profile: choice });
+        if (!applied.success) {
+          setError(applied.message || 'Could not apply the profile.');
+          return;
+        }
+        setTheme(applied.theme);
+        updatePreferences({ tabConfigurations: applied.tab_configurations as never });
+      }
+      login(picker.account);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not apply the profile.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const guestLogin = async (anonymous: boolean) => {
+    if (!bridge.authGuest) {
+      setError('Guest mode is unavailable.');
+      return;
+    }
+    setIsLoading(true);
+    setError('');
+    try {
+      const name = anonymous ? '' : accountName.trim();
+      const opened = await bridge.authGuest({ username: name || null });
+      if (!opened.success) {
+        setError(opened.message || 'Failed to start the guest session.');
+        return;
+      }
+      login(opened.account, { guest: true });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to start the guest session.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const submit = async (action: "login" | "create") => {
     const account = accountName.trim();
     if (!account) {
       setError('Please enter an account name');
+      return;
+    }
+    if (!password) {
+      setError('Please enter a password');
       return;
     }
 
@@ -47,10 +165,16 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
     setError('');
 
     try {
-      const result = await client.authStatus({ account });
-      setError(result.reason);
+      if (action === "create") {
+        const created = await session.create(account, password);
+        if (!created.success) {
+          setError(created.message || 'Account creation failed.');
+          return;
+        }
+      }
+      await confirmSession(account);
     } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to read the session status.';
+      const errorMessage = err instanceof Error ? err.message : 'Login failed.';
       setError(errorMessage);
     } finally {
       setIsLoading(false);
@@ -59,7 +183,11 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !isLoading) {
-      void reportLocked();
+      if (guestMode) {
+        void guestLogin(false);
+      } else {
+        void submit("login");
+      }
     }
   };
 
@@ -85,7 +213,7 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
         >
           <h2 className="text-xl font-bold">
             <span className={isDark ? 'text-cyan-400' : 'text-blue-600'}>
-              Welcome - Secure Toolkit Access
+              {picker ? 'Select Preference Profile' : guestMode ? 'Guest Login' : 'Welcome - Secure Toolkit Access'}
             </span>
           </h2>
           <button
@@ -107,8 +235,50 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
             </div>
           )}
 
+          {picker && (
+            <fieldset className="space-y-2" disabled={isLoading}>
+              <legend className={`text-sm font-medium mb-2 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                Choose a system preference setup to apply:
+              </legend>
+              {picker.choices.map((name) => (
+                <label key={name} className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="radio"
+                    name="preference-profile"
+                    value={name}
+                    checked={choice === name}
+                    onChange={() => setChoice(name)}
+                  />
+                  {name}
+                </label>
+              ))}
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={() => void finishProfile(false)}
+                  disabled={isLoading}
+                  className={`flex-1 px-4 py-2.5 rounded-lg font-semibold transition-colors ${isDark
+                    ? 'bg-gray-700 text-white hover:bg-gray-600'
+                    : 'bg-gray-200 text-gray-900 hover:bg-gray-300'
+                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                >
+                  Skip
+                </button>
+                <button
+                  onClick={() => void finishProfile(true)}
+                  disabled={isLoading}
+                  className={`flex-1 px-4 py-2.5 rounded-lg font-semibold text-white transition-colors ${isDark
+                    ? 'bg-cyan-600 hover:bg-cyan-500'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                >
+                  Apply
+                </button>
+              </div>
+            </fieldset>
+          )}
+
           {/* Account Name Input */}
-          <div>
+          {!picker && (<div>
             <label
               htmlFor="accountName"
               className={`block text-sm font-medium mb-2 ${isDark ? 'text-gray-300' : 'text-gray-700'
@@ -122,17 +292,23 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
               value={accountName}
               onChange={(e) => setAccountName(e.target.value)}
               onKeyPress={handleKeyPress}
-              placeholder="e.g., user_id_123"
+              placeholder={guestMode ? 'Username (optional for anonymous login)' : 'e.g., user_id_123'}
               disabled={isLoading}
               className={`w-full px-4 py-2 rounded-lg border focus:outline-none focus:ring-2 transition-colors ${isDark
                 ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 focus:ring-cyan-500'
                 : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500 focus:ring-blue-500'
                 } disabled:opacity-50 disabled:cursor-not-allowed`}
             />
-          </div>
+          </div>)}
+
+          {guestMode && !picker && (
+            <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
+              Guest mode keeps settings in memory only. Nothing is saved to your account, and the library stays closed.
+            </p>
+          )}
 
           {/* Password Input */}
-          <div>
+          {!guestMode && !picker && (<div>
             <label
               htmlFor="password"
               className={`block text-sm font-medium mb-2 ${isDark ? 'text-gray-300' : 'text-gray-700'
@@ -164,12 +340,38 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
-          </div>
+          </div>)}
 
           {/* Action Buttons */}
-          <div className="flex gap-3 pt-2">
+          {guestMode && !picker && (
+            <div className="flex gap-3 pt-2">
+              <button
+                onClick={() => void guestLogin(true)}
+                disabled={isLoading}
+                className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold transition-colors ${isDark
+                  ? 'bg-gray-700 text-white hover:bg-gray-600'
+                  : 'bg-gray-200 text-gray-900 hover:bg-gray-300'
+                  } disabled:opacity-50 disabled:cursor-not-allowed`}
+              >
+                <UserRound size={18} />
+                Login Anonymously
+              </button>
+              <button
+                onClick={() => void guestLogin(false)}
+                disabled={isLoading}
+                className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-white transition-colors ${isDark
+                  ? 'bg-cyan-600 hover:bg-cyan-500'
+                  : 'bg-blue-600 hover:bg-blue-700'
+                  } disabled:opacity-50 disabled:cursor-not-allowed`}
+              >
+                <LogIn size={18} />
+                Login as Guest
+              </button>
+            </div>
+          )}
+          {!guestMode && !picker && (<div className="flex gap-3 pt-2">
             <button
-              onClick={() => void reportLocked()}
+              onClick={() => void submit("create")}
               disabled={isLoading}
               className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold transition-colors ${isDark
                 ? 'bg-gray-700 text-white hover:bg-gray-600'
@@ -180,7 +382,7 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
               Create Account
             </button>
             <button
-              onClick={() => void reportLocked()}
+              onClick={() => void submit("login")}
               disabled={isLoading}
               className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-white transition-colors ${isDark
                 ? 'bg-cyan-600 hover:bg-cyan-500'
@@ -190,7 +392,25 @@ export const LoginDialog: React.FC<LoginDialogProps> = ({ authClient }) => {
               <LogIn size={18} />
               {isLoading ? 'Authenticating...' : 'Login'}
             </button>
-          </div>
+          </div>)}
+
+          {!picker && (
+            <button
+              type="button"
+              onClick={() => {
+                setGuestMode(!guestMode);
+                setError('');
+              }}
+              disabled={isLoading}
+              className={`w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm transition-colors ${isDark
+                ? 'text-cyan-400 hover:bg-gray-700'
+                : 'text-blue-600 hover:bg-gray-100'
+                } disabled:opacity-50 disabled:cursor-not-allowed`}
+            >
+              {guestMode ? <KeyRound size={16} /> : <UserRound size={16} />}
+              {guestMode ? 'Account Access' : 'Guest Mode'}
+            </button>
+          )}
         </div>
       </div>
     </div>

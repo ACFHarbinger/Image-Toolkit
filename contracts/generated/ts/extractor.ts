@@ -1,5 +1,30 @@
-// GENERATED — contract hash 0f49aea8dd625fc56b2e2aaefc29f91d6c8e55ea3e9a57354a03e5352c6ad9b5. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash a7b74bb105d3ab2f3e703dfc3f8b8b6d26e7272037ecca6c0f9fd9d46d01f352. Do not edit; edit the schema and regenerate.
 
+export interface ExtractorCutParams {
+  readonly path: string;
+  readonly output_dir: string;
+  readonly arrangement: "grid" | "vertical" | "horizontal";
+  readonly frame_width: number;
+  readonly frame_height: number;
+  readonly offset_x: number;
+  readonly offset_y: number;
+  readonly spacing: number;
+  readonly include_partial: boolean;
+}
+export interface ExtractorJobResult {
+  readonly job_id: string;
+}
+export interface ExtractorRangeParams {
+  readonly path: string;
+  readonly start_seconds: number;
+  readonly end_seconds: number;
+  readonly output_path: string;
+}
+export interface ExtractorSnapshotParams {
+  readonly path: string;
+  readonly time_seconds: number;
+  readonly output_path: string;
+}
 export interface ProbeParams {
   readonly path: string;
 }

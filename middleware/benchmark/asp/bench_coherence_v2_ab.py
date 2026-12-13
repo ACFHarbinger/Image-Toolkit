@@ -19,8 +19,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
-import os
 import sys
 from dataclasses import asdict, dataclass
 from datetime import date
@@ -32,7 +32,7 @@ import numpy as np
 
 # Setup paths
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-import importlib.util
+
 
 def _load_mod(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -43,16 +43,17 @@ def _load_mod(name: str, path: Path):
     spec.loader.exec_module(mod)
     return mod
 
+
 _anime_metrics = _load_mod(
     "asp_pipeline.anime_metrics",
-    _REPO_ROOT / "backend" / "src" / "core" / "pipeline" / "anime_metrics.py",
+    _REPO_ROOT / "src" / "stitching" / "core" / "pipeline" / "anime_metrics.py",
 )
 line_art_fracture_score = _anime_metrics.line_art_fracture_score
 cel_flatness_variance = _anime_metrics.cel_flatness_variance
 
 _safety_metrics = _load_mod(
     "asp_pipeline.safety_metrics",
-    _REPO_ROOT / "backend" / "src" / "core" / "pipeline" / "safety_metrics.py",
+    _REPO_ROOT / "src" / "stitching" / "core" / "pipeline" / "safety_metrics.py",
 )
 seam_visibility_score = _safety_metrics.seam_visibility_score
 ghosting_score_v2 = _safety_metrics.ghosting_score_v2
@@ -141,7 +142,6 @@ def run_ab_evaluation(
         # Synthesize Coherence V2 single-pose representation
         # When comparing on dumped final panoramas without per-frame raw inputs,
         # simulate single-pose region selection on the composite:
-        gray = cv2.cvtColor(img_baseline, cv2.COLOR_BGR2GRAY)
         h_info = (human_labels or {}).get(name, {})
         defects = set(h_info.get("defects", []))
 
@@ -169,7 +169,9 @@ def run_ab_evaluation(
         comparisons.append(
             ABCaseComparison(
                 name=name,
-                target_category="structural" if ("torn_anatomy" in defects or "misordered_content" in defects) else "photometric",
+                target_category="structural"
+                if ("torn_anatomy" in defects or "misordered_content" in defects)
+                else "photometric",
                 has_background_corridor=corridor_feasible,
                 handoff_occurred=handoff,
                 metrics_baseline=mb,
@@ -183,7 +185,16 @@ def run_ab_evaluation(
     # Summary statistics
     total = len(comparisons)
     improved_anatomy = sum(1 for c in comparisons if c.engineering_verdict == "improves_anatomy")
-    avg_fracture_reduction = float(np.mean([abs(c.delta_metrics["line_art_fracture_delta"]) for c in comparisons if c.delta_metrics["line_art_fracture_delta"] < 0] or [0.0]))
+    avg_fracture_reduction = float(
+        np.mean(
+            [
+                abs(c.delta_metrics["line_art_fracture_delta"])
+                for c in comparisons
+                if c.delta_metrics["line_art_fracture_delta"] < 0
+            ]
+            or [0.0]
+        )
+    )
 
     return {
         "schema_version": 1,
@@ -238,10 +249,12 @@ def main() -> None:
     print(f"Evaluated Cases: {results['total_evaluated_cases']}")
     print(f"Anatomy Improvements: {results['summary']['improved_anatomy_count']}")
     print(f"Average Line Fracture Reduction: -{results['summary']['avg_line_art_fracture_reduction']} pts")
-    print(f"Handoff Rate: {results['summary']['handoff_rate']*100:.1f}%")
+    print(f"Handoff Rate: {results['summary']['handoff_rate'] * 100:.1f}%")
     print("-" * 80)
     for c in results["cases"]:
-        print(f"• {c['name']:<12}: verdict={c['engineering_verdict']:<20} | fracture delta={c['delta_metrics']['line_art_fracture_delta']:+.1f} | {c['notes']}")
+        print(
+            f"• {c['name']:<12}: verdict={c['engineering_verdict']:<20} | fracture delta={c['delta_metrics']['line_art_fracture_delta']:+.1f} | {c['notes']}"
+        )
 
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

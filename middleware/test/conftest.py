@@ -51,13 +51,7 @@ build_base = os.path.join(repo_root, "build", "backend")
 if os.path.exists(build_base) and build_base not in sys.path:
     sys.path.insert(0, build_base)
 
-# ASP and Manga Colorization & Animation live in their own submodules;
-# see git/scripts/_submodule_bootstrap.py for why this isn't a plain
-# sys.path.insert.
 
-from git.scripts._submodule_bootstrap import register_submodule_packages  # noqa: E402
-
-register_submodule_packages(repo_root)
 
 # When gui/test and middleware/test are collected in ONE pytest process, the
 # gui conftest's heavy-import blocker replaces middleware.src.models.* (and
@@ -162,6 +156,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=False,
         help="Skip all tests marked @pytest.mark.gpu (DINOv2, RLHF reward model).",
     )
+    parser.addoption(
+        "--live-cloud",
+        action="store_true",
+        default=False,
+        help="Run @pytest.mark.live_cloud smokes. Needs Harbinger's go-ahead; spends money.",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -173,16 +173,25 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers", "gc_heavy: test allocates large temporary objects"
     )
     config.addinivalue_line("markers", "slow: test takes more than 10 s")
+    config.addinivalue_line(
+        "markers",
+        "live_cloud: paid provider smoke; skipped unless --live-cloud",
+    )
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list) -> None:
-    """Deselect @pytest.mark.gpu tests when --skip-gpu is active."""
-    if not config.getoption("--skip-gpu", default=False):
+    """Skip GPU tests on --skip-gpu, and live_cloud tests unless opted in."""
+    skip_gpu = config.getoption("--skip-gpu", default=False)
+    allow_live = config.getoption("--live-cloud", default=False)
+    if not skip_gpu and allow_live:
         return
-    skip_marker = pytest.mark.skip(reason="Skipped: --skip-gpu flag active.")
+    gpu_skip = pytest.mark.skip(reason="Skipped: --skip-gpu flag active.")
+    live_skip = pytest.mark.skip(reason="Skipped: live_cloud needs --live-cloud and Harbinger's go-ahead.")
     for item in items:
-        if item.get_closest_marker("gpu"):
-            item.add_marker(skip_marker)
+        if skip_gpu and item.get_closest_marker("gpu"):
+            item.add_marker(gpu_skip)
+        if not allow_live and item.get_closest_marker("live_cloud"):
+            item.add_marker(live_skip)
 
 
 @pytest.fixture(autouse=True, scope="module")

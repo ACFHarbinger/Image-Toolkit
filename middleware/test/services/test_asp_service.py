@@ -6,6 +6,8 @@ import dataclasses
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import cv2
+import numpy as np
 import pytest
 from middleware.src.services.asp import (
     MatchFramesCommand,
@@ -83,14 +85,62 @@ def test_match_frames_validation(tmp_path: Path) -> None:
         service.match_frames(MatchFramesCommand(image_path_1="/nonexistent1.png", image_path_2="/nonexistent2.png"))
 
 
-def test_match_frames_execution(tmp_path: Path) -> None:
+def _scene(height: int = 240, width: int = 120) -> np.ndarray:
+    """Flat-colour blocks on a light ground: enough structure to correlate."""
+    rng = np.random.default_rng(7)
+    scene = np.full((height, width, 3), 230, dtype=np.uint8)
+    for _ in range(40):
+        x, y = int(rng.integers(0, width - 10)), int(rng.integers(0, height - 10))
+        w, h = int(rng.integers(5, 30)), int(rng.integers(5, 30))
+        colour = tuple(int(v) for v in rng.integers(0, 200, 3))
+        cv2.rectangle(scene, (x, y), (x + w, y + h), colour, -1)
+    return scene
+
+
+def _write(path: Path, image: np.ndarray) -> str:
+    assert cv2.imwrite(str(path), image)
+    return str(path)
+
+
+def test_match_frames_recovers_the_shift(tmp_path: Path) -> None:
+    scene = _scene()
+    f1 = _write(tmp_path / "f1.png", scene[0:200])
+    f2 = _write(tmp_path / "f2.png", scene[40:240])
+    result = StitchService().match_frames(MatchFramesCommand(image_path_1=f1, image_path_2=f2))
+
+    assert result.success is True, result.error
+    (a, b, tx), (c, d, ty) = result.transform_matrix
+    assert (a, b, c, d) == (1.0, 0.0, 0.0, 1.0)
+    # Frame 1 row 40 is frame 2 row 0.
+    assert tx == pytest.approx(0.0, abs=0.5)
+    assert ty == pytest.approx(-40.0, abs=0.5)
+    assert result.inlier_count == 120 * 160
+    assert 0.0 < result.confidence <= 1.0
+
+
+def test_match_frames_reports_failure_on_featureless_frames(tmp_path: Path) -> None:
     f1 = _create_sample_frame(tmp_path / "f1.png")
     f2 = _create_sample_frame(tmp_path / "f2.png")
-    service = StitchService()
-    result = service.match_frames(MatchFramesCommand(image_path_1=f1, image_path_2=f2))
-    assert result.success is True
-    assert result.inlier_count > 0
-    assert result.transform_matrix is not None
+    result = StitchService().match_frames(MatchFramesCommand(image_path_1=f1, image_path_2=f2))
+    assert result.success is False
+    assert result.transform_matrix is None
+    assert result.inlier_count == 0
+
+
+def test_match_frames_unreadable_file(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.png"
+    empty.write_bytes(b"")
+    other = _create_sample_frame(tmp_path / "other.png")
+    result = StitchService().match_frames(MatchFramesCommand(image_path_1=str(empty), image_path_2=other))
+    assert result.success is False
+    assert "unreadable" in (result.error or "")
+
+
+def test_match_frames_rejects_unknown_matcher(tmp_path: Path) -> None:
+    f1 = _create_sample_frame(tmp_path / "f1.png")
+    f2 = _create_sample_frame(tmp_path / "f2.png")
+    with pytest.raises(CommandValidationError):
+        StitchService().match_frames(MatchFramesCommand(image_path_1=f1, image_path_2=f2, matcher="sift"))
 
 
 def test_render_canvas_validation() -> None:
@@ -105,6 +155,55 @@ def test_render_canvas_execution(tmp_path: Path) -> None:
     out = str(tmp_path / "canvas.png")
     service = StitchService()
     result = service.render_canvas(RenderCanvasCommand(image_paths=(f1, f2), output_path=out))
-    assert result.success is True
+    assert result.success is True, result.error
     assert result.output_path == out
-    assert result.canvas_width > 0
+    with Image.open(out) as image:
+        assert image.size == (64, 64)
+    assert (result.canvas_width, result.canvas_height) == (64, 64)
+
+
+@pytest.mark.parametrize("renderer", ["first", "seam", "median", "multiband"])
+def test_render_canvas_places_frames_by_transform(tmp_path: Path, renderer: str) -> None:
+    scene = _scene()
+    f1 = _write(tmp_path / "f1.png", scene[0:200])
+    f2 = _write(tmp_path / "f2.png", scene[40:240])
+    out = tmp_path / "canvas.png"
+    transforms = (((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)), ((1.0, 0.0, 0.0), (0.0, 1.0, 40.0)))
+    result = StitchService().render_canvas(
+        RenderCanvasCommand(
+            image_paths=(f1, f2),
+            transforms=transforms,
+            renderer=renderer,
+            output_path=str(out),
+        )
+    )
+    assert result.success is True, result.error
+    assert (result.canvas_width, result.canvas_height) == (120, 240)
+    canvas = cv2.imread(str(out))
+    assert canvas.shape == (240, 120, 3)
+    # Seam blending may soften the cut; every renderer must rebuild the scene.
+    assert np.abs(canvas.astype(int) - scene.astype(int)).mean() < 5.0
+
+
+def test_render_canvas_rejects_mismatched_transforms(tmp_path: Path) -> None:
+    f1 = _create_sample_frame(tmp_path / "f1.png")
+    f2 = _create_sample_frame(tmp_path / "f2.png")
+    with pytest.raises(CommandValidationError):
+        StitchService().render_canvas(
+            RenderCanvasCommand(image_paths=(f1, f2), transforms=(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),))
+        )
+
+
+def test_render_canvas_rejects_unknown_renderer(tmp_path: Path) -> None:
+    f1 = _create_sample_frame(tmp_path / "f1.png")
+    with pytest.raises(CommandValidationError):
+        StitchService().render_canvas(RenderCanvasCommand(image_paths=(f1,), renderer="poisson"))
+
+
+def test_stitch_requires_a_runnable_pipeline(tmp_path: Path) -> None:
+    first = _create_sample_frame(tmp_path / "first.png")
+    second = _create_sample_frame(tmp_path / "second.png")
+    service = StitchService(pipeline_factory=lambda **kwargs: object())
+    result = service.stitch(StitchCommand(image_paths=(first, second)))
+    assert result.success is False
+    assert "run operation is unavailable" in (result.error or "")

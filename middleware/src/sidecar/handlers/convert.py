@@ -10,6 +10,7 @@ from middleware.src.bridge import BridgeAppError, Cancelled
 from middleware.src.services.base import CommandValidationError
 from middleware.src.services.convert.commands import BatchConvertCommand, ConvertSingleCommand
 from middleware.src.services.convert.handlers import SUPPORTED_FORMATS
+from middleware.src.services.convert.selected import list_directory, run_selected
 from middleware.src.services.convert.service import ConvertService
 from middleware.src.sidecar.jobs import JobRegistry
 
@@ -41,8 +42,28 @@ def handle_convert(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def handle_list_dir(params: dict[str, Any]) -> dict[str, Any]:
+    """List image and video files in one directory."""
+    return list_directory(str(params["directory"]))
+
+
+def handle_list_resample_algorithms(_params: dict[str, Any]) -> dict[str, Any]:
+    """List registry backends and the effective gif_upscale.weights_policy (#1144)."""
+    from middleware.src.services.media import subtabs
+
+    payload = subtabs.list_resample_algorithms()
+    if not payload.get("success"):
+        raise BridgeAppError(
+            "convert.failed",
+            details={"message": str(payload.get("message") or "could not list resample algorithms")},
+        )
+    return {"algorithms": payload["algorithms"], "weights_policy": payload["weights_policy"]}
+
+
 def start_convert_batch(jobs: JobRegistry, params: dict[str, Any]) -> dict[str, Any]:
     """Queue convert.convert_batch and return its job id without blocking the reader."""
+    if _selected_batch(params):
+        return _start_selected_batch(jobs, params)
     job_id, token = jobs.open_job("convert.batch", params)
 
     def worker() -> None:
@@ -76,6 +97,38 @@ def start_convert_batch(jobs: JobRegistry, params: dict[str, Any]) -> dict[str, 
     return {"job_id": job_id}
 
 
+def _selected_batch(params: dict[str, Any]) -> bool:
+    action = params.get("action") or "convert"
+    return "paths" in params or action != "convert"
+
+
+def _start_selected_batch(jobs: JobRegistry, params: dict[str, Any]) -> dict[str, Any]:
+    """Loop the selection on a worker thread and stop when the job is cancelled."""
+    job_id, token = jobs.open_job("convert.batch", params)
+
+    def worker() -> None:
+        try:
+
+            def before_file(done: int, total: int) -> None:
+                token.raise_if_cancelled()
+                jobs.transition(job_id, "running", progress={"done": done, "total": total})
+
+            result = run_selected(params, before_file, token.raise_if_cancelled)
+            jobs.transition(
+                job_id,
+                "completed",
+                progress={"done": result["total_discovered"], "total": result["total_discovered"]},
+                result=result,
+            )
+        except Cancelled:
+            return
+        except Exception as exc:
+            jobs.transition(job_id, "failed", error=_job_error(exc))
+
+    threading.Thread(target=worker, name=f"convert-selected-{job_id}", daemon=True).start()
+    return {"job_id": job_id}
+
+
 def resolve_output_format(output_path: str, explicit: str | None) -> str:
     """Use the requested format, or the output suffix when the request omits one.
 
@@ -101,8 +154,21 @@ def resolve_output_format(output_path: str, explicit: str | None) -> str:
     return fmt
 
 
+_TIFF = frozenset({"tif", "tiff"})
+
+
+def _input_formats(params: dict[str, Any]) -> tuple[str, ...]:
+    raw = params.get("input_formats")
+    if not raw:
+        return tuple(sorted(SUPPORTED_FORMATS))
+    formats = {str(fmt).lower().lstrip(".") for fmt in raw}
+    if formats & _TIFF:
+        formats |= _TIFF
+    return tuple(sorted(formats))
+
+
 def _batch_command(params: dict[str, Any]) -> BatchConvertCommand:
-    formats = params.get("input_formats", ["webp", "png", "jpg", "jpeg"])
+    formats = _input_formats(params)
     output_format = params.get("output_format", "png")
     if not isinstance(output_format, str):
         raise CommandValidationError("Unsupported output format", field="output_format")

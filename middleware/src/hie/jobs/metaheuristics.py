@@ -15,7 +15,7 @@ from __future__ import annotations
 import random
 from collections.abc import Callable, Sequence
 
-from .base import CancelToken, JobHandle, JobProgress, ReportFn, submit_job
+from .base import CancelToken, JobHandle, JobProgress, ReportFn, solver_metadata, submit_job
 
 Bounds = Sequence[tuple[float, float]]
 ObjectiveFn = Callable[[list[float]], float]
@@ -103,7 +103,8 @@ def call_hie_pso(
     """
     del params  # reserved for warm-start parity with the C++ signature; unused by the reference impl
     body = _pso_body(objective_fn, bounds, n_particles, max_iter, seed=seed)
-    return submit_job(body)
+    metadata = solver_metadata("pso", "reference", seed=seed, n_particles=n_particles, max_iter=max_iter)
+    return submit_job(body, metadata=metadata)
 
 
 def _de_body(
@@ -147,11 +148,13 @@ def _de_body(
                     scores[index] = trial_score
 
             best_index = min(range(population_size), key=scores.__getitem__)
-            report(JobProgress(
-                fraction=(generation + 1) / max_iter,
-                message=f"generation {generation + 1}/{max_iter}",
-                payload={"best_score": scores[best_index], "best_params": list(population[best_index])},
-            ))
+            report(
+                JobProgress(
+                    fraction=(generation + 1) / max_iter,
+                    message=f"generation {generation + 1}/{max_iter}",
+                    payload={"best_score": scores[best_index], "best_params": list(population[best_index])},
+                )
+            )
 
         return list(population[min(range(population_size), key=scores.__getitem__)])
 
@@ -186,4 +189,13 @@ def call_hie_de(
         crossover_rate=crossover_rate,
         seed=seed,
     )
-    return submit_job(body)
+    metadata = solver_metadata(
+        "de",
+        "reference",
+        seed=seed,
+        population_size=population_size,
+        max_iter=max_iter,
+        differential_weight=differential_weight,
+        crossover_rate=crossover_rate,
+    )
+    return submit_job(body, metadata=metadata)

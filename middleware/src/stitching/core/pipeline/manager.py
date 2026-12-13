@@ -28,18 +28,16 @@ from .run_stage import _RunStageMixin
 from .session import PipelineSession
 
 if TYPE_CHECKING:
+    from middleware.src.models.wrappers.birefnet_wrapper import BiRefNetWrapper
+    from middleware.src.models.wrappers.loftr_wrapper import LoFTRWrapper
     from middleware.src.stitching.models.stitch_net import AnimeStitchNet
     from middleware.src.stitching.models.wrappers.aliked_lg_wrapper import ALIKEDLightGlueWrapper
     from middleware.src.stitching.models.wrappers.efficient_loftr_wrapper import EfficientLoFTRWrapper
-    from middleware.src.models.wrappers.birefnet_wrapper import BiRefNetWrapper
-    from middleware.src.models.wrappers.loftr_wrapper import LoFTRWrapper
 
     from .session import PauseHook
 
 
-class AnimeStitchPipeline(
-    _FilterEdgesMixin, _MatcherSelectionMixin, _RunStageMixin, _ThinWrappersMixin
-):
+class AnimeStitchPipeline(_FilterEdgesMixin, _MatcherSelectionMixin, _RunStageMixin, _ThinWrappersMixin):
     """
     Multi-stage anime frame stitching pipeline.
 
@@ -49,7 +47,9 @@ class AnimeStitchPipeline(
     use_birefnet : enable BiRefNet foreground masking (character exclusion).
     use_loftr    : enable LoFTR dense matching (falls back to template match if False).
     use_ecc      : enable ECC sub-pixel refinement after bundle adjustment.
-    renderer     : 'median' — temporal Overmix-style median (suppresses noise);
+    renderer     : 'seam'   — graph-cut seams + multiband blend on raw frames
+                   (OpenCV SCANS composer; default, replaces composite_fg);
+                   'median' — temporal Overmix-style median (suppresses noise);
                    'first'  — always use the first valid frame per canvas pixel;
                    'blend'  — sequential Laplacian blend (nearest to SCANS mode).
     composite_fg : paste the foreground character from the best single frame back
@@ -67,10 +67,10 @@ class AnimeStitchPipeline(
         use_roma: bool = True,
         use_sea_raft: bool = True,
         use_ecc: bool = True,
-        renderer: str = "median",  # 'median' | 'first' | 'blend'
+        renderer: str = "seam",  # 'seam' | 'median' | 'first' | 'blend'
         composite_fg: bool = True,
         laplacian_bands: int = LAPLACIAN_BANDS,
-        edge_crop: int = 30,
+        edge_crop: int = 0,  # px off every side after the valid crop; 30 cost ~3% coverage (2026-11-06)
         motion_model: str = "translation",  # 'translation', 'translation_scale', or 'affine'
         **kwargs,
     ):

@@ -22,6 +22,24 @@ class AcceptedProposal:
         return {"kind": self.kind, "name": self.name, "proposal": self.payload}
 
 
+@dataclass(frozen=True)
+class RejectedProposal:
+    """Audit record for a proposal the user rejected."""
+
+    kind: str
+    name: str
+    payload: dict[str, Any]
+    reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "name": self.name,
+            "proposal": self.payload,
+            "reason": self.reason,
+        }
+
+
 class ProposalAcceptanceService:
     """Commit accepted proposals without silently performing pixel edits.
 

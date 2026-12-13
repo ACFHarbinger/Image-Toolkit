@@ -92,8 +92,6 @@ class ExtractorCutsLogicController(TabBoundController):
         self.btn_set_start.setText(f"Start: {start_str}")
         self.btn_set_end.setText(f"End: {end_str}")
 
-        self.btn_snapshot.setText(f"📸 Snapshot at {start_str}")
-        self.btn_snapshot.setEnabled(True)
         self.btn_jump_start.setEnabled(True)
         self.btn_jump_end.setEnabled(True)
 

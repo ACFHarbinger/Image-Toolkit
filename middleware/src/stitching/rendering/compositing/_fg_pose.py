@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+
 from middleware.src.stitching.alignment.fg_register import register_foreground_at_seam
 
 from ._boundaries import _dominant_frame_in_band
@@ -44,8 +45,7 @@ def _single_pose_soft_edge(
         return out
     _w_oth = (np.clip(1.0 - _dist / sp_soft_px, 0.0, 1.0) * 0.5)[:, :, np.newaxis]
     _blended = np.clip(
-        dom_zone.astype(np.float32) * (1.0 - _w_oth)
-        + oth_zone.astype(np.float32) * _w_oth,
+        dom_zone.astype(np.float32) * (1.0 - _w_oth) + oth_zone.astype(np.float32) * _w_oth,
         0,
         255,
     ).astype(np.uint8)
@@ -117,9 +117,7 @@ def _check_preemptive_escalations(
     # §2.4A: User seam override — force single-pose for this seam.
     _ov_k = (seam_overrides or {}).get(k, {})
     if _ov_k.get("force_single_pose"):
-        seam_single_pose[k] = _dominant_frame_in_band(
-            by, fi_a, fi_b, fg_a, fg_b, feathers, k, H
-        )
+        seam_single_pose[k] = _dominant_frame_in_band(by, fi_a, fi_b, fg_a, fg_b, feathers, k, H)
         seam_post_diffs[k] = 99.0  # sentinel: user-forced single-pose
         return True
 
@@ -247,8 +245,20 @@ def _register_foreground_poses(
                 fg_b = (warped_bg[fi_b] <= 127) if warped_bg[fi_b].dtype == np.uint8 else ~warped_bg[fi_b].astype(bool)
 
                 if _check_preemptive_escalations(
-                    k, by, fi_a, fi_b, fg_a, fg_b, affines, warped_norm,
-                    feathers, seam_overrides, seam_single_pose, seam_post_diffs, H, phase_ids,
+                    k,
+                    by,
+                    fi_a,
+                    fi_b,
+                    fg_a,
+                    fg_b,
+                    affines,
+                    warped_norm,
+                    feathers,
+                    seam_overrides,
+                    seam_single_pose,
+                    seam_post_diffs,
+                    H,
+                    phase_ids,
                 ):
                     continue
 
@@ -256,8 +266,23 @@ def _register_foreground_poses(
                 alpha_b = 0.5
 
                 _apply_foreground_registration(
-                    k, by, fi_a, fi_b, fg_a, fg_b, warped_norm, warped_bg, feathers,
-                    seam_single_pose, seam_post_diffs, reg_axis, alpha_a, alpha_b, ref_fi, None, H
+                    k,
+                    by,
+                    fi_a,
+                    fi_b,
+                    fg_a,
+                    fg_b,
+                    warped_norm,
+                    warped_bg,
+                    feathers,
+                    seam_single_pose,
+                    seam_post_diffs,
+                    reg_axis,
+                    alpha_a,
+                    alpha_b,
+                    ref_fi,
+                    None,
+                    H,
                 )
 
         except Exception as _fg_exc:

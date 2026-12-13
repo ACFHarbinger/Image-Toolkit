@@ -12,16 +12,6 @@ from typing import List, Literal, Optional, Tuple
 
 from gui.src.helpers.base import BaseQRunnableWorker
 
-from ...constants import RECOMMENDATION_ENGINE_DIR
-
-
-def _ensure_re_on_path() -> None:
-    import sys
-
-    path = str(RECOMMENDATION_ENGINE_DIR)
-    if path not in sys.path:
-        sys.path.insert(0, path)
-
 
 class ListingsSemanticSearchWorker(BaseQRunnableWorker):
     MODEL = "bge-m3"
@@ -42,14 +32,10 @@ class ListingsSemanticSearchWorker(BaseQRunnableWorker):
         self.type_filter = type_filter
 
     def _execute(self) -> None:
-        _ensure_re_on_path()
         try:
             from middleware.src.cre.data.embedder import Embedder
         except ImportError as exc:
-            self.signals.error.emit(
-                "BGE-M3 embedder unavailable (FlagEmbedding not "
-                f"installed, or CRE not present): {exc}"
-            )
+            self.signals.error.emit(f"BGE-M3 embedder unavailable: {exc}")
             return
 
         vector = Embedder().embed_dense(self.text)
@@ -64,12 +50,16 @@ class ListingsSemanticSearchWorker(BaseQRunnableWorker):
         hits: List[Tuple[str, float, str]]
         if self.domain == "media":
             hits = search.semantic_media_search(
-                vector, top_k=self.top_k, model=self.MODEL,
+                vector,
+                top_k=self.top_k,
+                model=self.MODEL,
                 type_filter=self.type_filter,
             )
         else:
             hits = search.semantic_entity_search(
-                vector, top_k=self.top_k, model=self.MODEL,
+                vector,
+                top_k=self.top_k,
+                model=self.MODEL,
                 type_filter=self.type_filter,
             )
         return hits

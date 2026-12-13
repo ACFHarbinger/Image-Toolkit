@@ -6,6 +6,7 @@ import logging
 
 import cv2
 import numpy as np
+
 from middleware.src.stitching.core.stateless import _laplacian_blend
 
 from . import _native
@@ -35,12 +36,13 @@ def _render_laplacian(
             warped_list = list(
                 _native._batch_render.canvas.warp_frames_to_canvas(
                     [np.ascontiguousarray(f) for f in frames],
-                    affines_f32, H, W, **_gpu_kw,
+                    affines_f32,
+                    H,
+                    W,
+                    **_gpu_kw,
                 )
             )
-            mask_list = [
-                (w.max(axis=2) > 0).astype(np.uint8) * 255 for w in warped_list
-            ]
+            mask_list = [(w.max(axis=2) > 0).astype(np.uint8) * 255 for w in warped_list]
         except Exception as _e:
             logger.debug("[Stitch] _render_laplacian batch warp fallback: %s", _e)
             warped_list = []
@@ -121,9 +123,7 @@ def _render_laplacian(
         canvas_m_roi = canvas_m[y0_ov:y1_ov, x0_ov:x1_ov]
 
         canvas_roi[m_i_roi > 0] = img_roi[m_i_roi > 0]
-        canvas_roi[canvas_m_roi > 0] = canvas[y0_ov:y1_ov, x0_ov:x1_ov][
-            canvas_m_roi > 0
-        ]
+        canvas_roi[canvas_m_roi > 0] = canvas[y0_ov:y1_ov, x0_ov:x1_ov][canvas_m_roi > 0]
 
         img_cross = img_roi.copy()
         img_cross[canvas_m_roi > 0] = canvas[y0_ov:y1_ov, x0_ov:x1_ov][canvas_m_roi > 0]
@@ -132,9 +132,7 @@ def _render_laplacian(
         # Distance transform for soft weight map
         mask_roi = np.zeros((H_roi, W_roi), dtype=np.float32)
         mask_roi[feather : H_roi - feather, feather : W_roi - feather] = 1.0
-        dist_mask = cv2.distanceTransform(
-            (mask_roi * 255).astype(np.uint8), cv2.DIST_L2, 3
-        )
+        dist_mask = cv2.distanceTransform((mask_roi * 255).astype(np.uint8), cv2.DIST_L2, 3)
         weight_roi = dist_mask / (dist_mask.max() + 1e-6)
 
         weight_roi[(m_i_roi > 0) & (canvas_m_roi == 0)] = 1.0

@@ -15,6 +15,7 @@ dependencies = [
     "blake3>=1.0.8",
     "celery>=5.6.0",
     "cffi>=2.0.0",
+    "click>=8.2.1", # recommend console script (CRE CLI)
     "comfy-aimdo>=0.3.0",
     "comfy-kitchen>=0.2.8",
     "comfyui-embedded-docs>=0.4.4",
@@ -33,6 +34,7 @@ dependencies = [
     "google>=3.0.0",
     "google-api-python-client>=2.187.0",
     "google-auth-oauthlib>=1.2.3",
+    "huggingface-hub>=1.16.1", # JamMa weights download
     "hydra-core>=1.3.2",
     "imagehash>=4.3.2",
     "kornia>=0.8.2",
@@ -71,6 +73,7 @@ dependencies = [
     "simpleeval>=1.0.7",
     "spandrel>=0.4.2",
     "sqlalchemy>=2.0.49",
+    "threadpoolctl>=3.6.0", # caps BLAS threads while GIF frames run in parallel
     "timm>=1.0.26",
     "tokenizers>=0.22.1",
     "torch>=2.9.1",
@@ -121,6 +124,7 @@ benchmark-eval = [
 [project.scripts]
 # The entry point is now 'app.py' (found in 'middleware/src')
 image-toolkit = "app:launch_app"
+recommend = "middleware.src.cre.cli.cli:cli"
 
 # Corrected 'dev' dependencies
 [dependency-groups]
@@ -146,6 +150,13 @@ dev = [
 docs = [
     "mkdocs>=1.6.1",
     "mkdocs-material>=9.7.7",
+]
+
+# Numba trial dependency group (task A6 #1153) - testing only, not for production
+# Per D25: experiments under tests only; never imported by shipped paths
+# Promote to core dependency only if measured, equivalent win in at least one stage
+numba-trial = [
+    "numba>=0.60.0",
 ]
 
 # BUILD CONFIG

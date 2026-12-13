@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -281,6 +282,86 @@ static void test_de_rosenbrock() {
     std::printf("[PASS] test_de_rosenbrock (fitness=%.6f)\n", r.best_fitness);
 }
 
+// ─── Seeding & Iteration Callback Tests ──────────────────────────────────────
+
+static float sphere2(const std::vector<float>& x) {
+    return x[0] * x[0] + x[1] * x[1];
+}
+
+static void test_pso_seed_replays_identically() {
+    const std::vector<ParamBound> bounds = {{-10.f, 10.f}, {-10.f, 10.f}};
+    PSOConfig cfg;
+    cfg.n_particles = 12;
+    cfg.max_iter    = 30;
+    cfg.seed        = 42;
+    auto a = pso_solve(sphere2, bounds, cfg);
+
+    PSOConfig unseeded = cfg;
+    unseeded.seed = -1;
+    (void)pso_solve(sphere2, bounds, unseeded);  // must not perturb the seeded stream
+
+    auto b = pso_solve(sphere2, bounds, cfg);
+    assert(a.best_params == b.best_params && "same seed must replay bit-identically");
+    assert(a.best_fitness == b.best_fitness);
+    assert(a.iterations_run == b.iterations_run);
+
+    cfg.seed = 43;
+    assert(pso_solve(sphere2, bounds, cfg).best_params != a.best_params);
+    cfg.seed = 42 + (std::int64_t{1} << 32);  // high bits must matter too
+    assert(pso_solve(sphere2, bounds, cfg).best_params != a.best_params);
+    std::printf("[PASS] test_pso_seed_replays_identically\n");
+}
+
+static void test_de_seed_replays_identically() {
+    const std::vector<ParamBound> bounds = {{-10.f, 10.f}, {-10.f, 10.f}};
+    DEConfig cfg;
+    cfg.popsize  = 6;
+    cfg.max_iter = 30;
+    cfg.seed     = 7;
+    auto a = de_solve(sphere2, bounds, cfg);
+
+    DEConfig unseeded = cfg;
+    unseeded.seed = -1;
+    (void)de_solve(sphere2, bounds, unseeded);
+
+    auto b = de_solve(sphere2, bounds, cfg);
+    assert(a.best_params == b.best_params && "same seed must replay bit-identically");
+    assert(a.best_fitness == b.best_fitness);
+    assert(a.iterations_run == b.iterations_run);
+
+    cfg.seed = 8;
+    assert(de_solve(sphere2, bounds, cfg).best_params != a.best_params);
+    std::printf("[PASS] test_de_seed_replays_identically\n");
+}
+
+template <typename Config, typename Solve>
+static void check_on_iteration_stops_early(Solve solve, const char* name) {
+    const std::vector<ParamBound> bounds = {{-10.f, 10.f}, {-10.f, 10.f}};
+    Config cfg;
+    cfg.max_iter = 100;
+    cfg.seed     = 3;
+    std::uint32_t seen = 0;
+    float last_best = std::numeric_limits<float>::infinity();
+    cfg.on_iteration = [&](std::uint32_t iter, float best, const std::vector<float>& params) {
+        assert(iter == seen + 1);
+        assert(best <= last_best);
+        assert(params.size() == 2U);
+        seen = iter;
+        last_best = best;
+        return iter == 3;
+    };
+    auto r = solve(sphere2, bounds, cfg);
+    assert(r.cancelled && !r.converged);
+    assert(r.iterations_run == 3U && seen == 3U);
+    assert(r.best_fitness == last_best);
+
+    cfg.max_iter = 0;
+    cfg.on_iteration = nullptr;
+    auto none = solve(sphere2, bounds, cfg);
+    assert(none.iterations_run == 0U && !none.cancelled);
+    std::printf("[PASS] test_%s_on_iteration_stops_early\n", name);
+}
+
 // ─── Render Graph Tests ───────────────────────────────────────────────────────
 
 static void test_render_graph_topo_order() {
@@ -360,6 +441,14 @@ int main() {
     test_color_harmonization_clamp_beta_sequencing();
     test_pso_sphere();
     test_de_rosenbrock();
+    test_pso_seed_replays_identically();
+    test_de_seed_replays_identically();
+    check_on_iteration_stops_early<PSOConfig>(
+        [](const ObjectiveFn& f, const std::vector<ParamBound>& b, const PSOConfig& c) { return pso_solve(f, b, c); },
+        "pso");
+    check_on_iteration_stops_early<DEConfig>(
+        [](const ObjectiveFn& f, const std::vector<ParamBound>& b, const DEConfig& c) { return de_solve(f, b, c); },
+        "de");
     test_render_graph_topo_order();
     test_render_graph_evaluate();
 

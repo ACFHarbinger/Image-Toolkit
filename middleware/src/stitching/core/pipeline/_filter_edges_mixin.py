@@ -12,8 +12,9 @@ import os
 import re
 
 import numpy as np
-from middleware.src.stitching.alignment.matching import _template_match
+
 from middleware.src.constants import MATCH_EDGE_CROP, MIN_EXPECTED_STEP
+from middleware.src.stitching.alignment.matching import _template_match
 
 from ._edge_filters import _compute_adaptive_min_disp, _reject_static_edges
 from ._probes import _HAS_BATCH, _batch
@@ -66,7 +67,6 @@ class _FilterEdgesMixin:
                 pass
 
         if not _batch_filter_ok:
-
             # ── Geometric Consistency Filter ──────────────────────────────────
             if len(edges) > 0:
                 adj_map: dict[int, tuple[float, float]] = {}
@@ -96,8 +96,7 @@ class _FilterEdgesMixin:
                             filtered.append(e)
                         else:
                             logger.debug(
-                                f"[Stitch]   Edge {i}→{j} rejected: inconsistency "
-                                f"(dx={diff_x:.1f}, dy={diff_y:.1f})"
+                                f"[Stitch]   Edge {i}→{j} rejected: inconsistency (dx={diff_x:.1f}, dy={diff_y:.1f})"
                             )
                     else:
                         filtered.append(e)
@@ -117,8 +116,7 @@ class _FilterEdgesMixin:
                     edges = [
                         e
                         for e in edges
-                        if e["j"] != e["i"] + 1
-                        or abs(float(e["M"][primary_axis, 2])) >= MIN_EXPECTED_STEP
+                        if e["j"] != e["i"] + 1 or abs(float(e["M"][primary_axis, 2])) >= MIN_EXPECTED_STEP
                     ]
                     adj_after = sum(1 for e in edges if e["j"] == e["i"] + 1)
                     n_rejected = adj_before - adj_after
@@ -148,14 +146,12 @@ class _FilterEdgesMixin:
                         for e in edges
                         if e["j"] == e["i"] + 1
                         or abs(float(e["M"][primary_axis, 2])) < 20.0
-                        or int(np.sign(float(e["M"][primary_axis, 2])))
-                        == consensus_sign
+                        or int(np.sign(float(e["M"][primary_axis, 2]))) == consensus_sign
                     ]
                     _n_skip_dropped = _pre_skip_n - len(edges)
                     if _n_skip_dropped:
                         logger.debug(
-                            f"[Stitch]   Skip-edge sign filter: dropped "
-                            f"{_n_skip_dropped} wrong-sign skip edges"
+                            f"[Stitch]   Skip-edge sign filter: dropped {_n_skip_dropped} wrong-sign skip edges"
                         )
 
                 _ts_pat = re.compile(r"_(\d+)ms", re.IGNORECASE)
@@ -172,17 +168,10 @@ class _FilterEdgesMixin:
                     return None
 
                 def _wrong_sign(val: float) -> bool:
-                    return (
-                        consensus_sign != 0
-                        and np.sign(val) != 0
-                        and int(np.sign(val)) != consensus_sign
-                    )
+                    return consensus_sign != 0 and np.sign(val) != 0 and int(np.sign(val)) != consensus_sign
 
                 def _gross_outlier(val: float) -> bool:
-                    return (
-                        abs(val) > 2.0 * abs(median_val)
-                        and abs(val - median_val) > 200.0
-                    )
+                    return abs(val) > 2.0 * abs(median_val) and abs(val - median_val) > 200.0
 
                 vel_samples = []
                 for e in edges:
@@ -194,9 +183,7 @@ class _FilterEdgesMixin:
                     iv = _interval_ms(e["i"], e["j"])
                     if iv is not None:
                         vel_samples.append(v_e / iv)
-                vel_px_per_ms: float | None = (
-                    float(np.median(vel_samples)) if vel_samples else None
-                )
+                vel_px_per_ms: float | None = float(np.median(vel_samples)) if vel_samples else None
                 if vel_px_per_ms is not None:
                     logger.debug(
                         f"[Stitch]   Scroll velocity: {vel_px_per_ms:.4f} px/ms "
@@ -212,18 +199,14 @@ class _FilterEdgesMixin:
                         iv = _interval_ms(fi, fj)
                         if iv is not None:
                             expected = abs(vel_px_per_ms) * iv
-                            if abs(val - expected * consensus_sign) > max(
-                                0.15 * expected, 15.0
-                            ):
+                            if abs(val - expected * consensus_sign) > max(0.15 * expected, 15.0):
                                 return (
                                     True,
                                     f"velocity outlier (expected {expected * consensus_sign:.1f})",
                                 )
                     return False, ""
 
-                def _apply_corrected_M(
-                    edge: dict, new_M: np.ndarray, new_weight: float
-                ) -> dict:
+                def _apply_corrected_M(edge: dict, new_M: np.ndarray, new_weight: float) -> dict:
                     new_pts_j = edge["pts_i"] + new_M[:, 2].astype(np.float32)
                     return dict(edge, M=new_M, pts_j=new_pts_j, weight=new_weight)
 
@@ -241,8 +224,7 @@ class _FilterEdgesMixin:
                             if vel_px_per_ms is not None and iv is not None:
                                 est_val = vel_px_per_ms * iv
                                 logger.debug(
-                                    f"[Stitch]   Edge {fi}→{fj}: val={val:.1f} ({reason}); "
-                                    f"velocity → val={est_val:.1f}"
+                                    f"[Stitch]   Edge {fi}→{fj}: val={val:.1f} ({reason}); velocity → val={est_val:.1f}"
                                 )
                                 M_fix = np.eye(2, 3, dtype=np.float32)
                                 M_fix[1 - primary_axis, 2] = e["M"][1 - primary_axis, 2]
@@ -252,11 +234,7 @@ class _FilterEdgesMixin:
                             if not replaced and primary_axis == 1:
                                 img_i_c = frames[fi][ec_h:-ec_h, ec_w:-ec_w]
                                 img_j_c = frames[fj][ec_h:-ec_h, ec_w:-ec_w]
-                                m_i_c = (
-                                    bg_masks[fi][ec_h:-ec_h, ec_w:-ec_w]
-                                    if bg_masks[fi] is not None
-                                    else None
-                                )
+                                m_i_c = bg_masks[fi][ec_h:-ec_h, ec_w:-ec_w] if bg_masks[fi] is not None else None
                                 M_dir, c_dir = _template_match(
                                     img_i_c,
                                     img_j_c,
@@ -265,14 +243,10 @@ class _FilterEdgesMixin:
                                     img_i_c.shape[0],
                                     direction_sign=consensus_sign,
                                 )
-                                if (
-                                    M_dir is not None
-                                    and int(np.sign(M_dir[1, 2])) == consensus_sign
-                                ):
+                                if M_dir is not None and int(np.sign(M_dir[1, 2])) == consensus_sign:
                                     new_val = float(M_dir[1, 2])
                                     logger.debug(
-                                        f"[Stitch]   Edge {fi}→{fj}: directed TM → "
-                                        f"val={new_val:.1f} conf={c_dir:.3f}"
+                                        f"[Stitch]   Edge {fi}→{fj}: directed TM → val={new_val:.1f} conf={c_dir:.3f}"
                                     )
                                     M_new = np.array(
                                         [[1, 0, e["M"][0, 2]], [0, 1, new_val]],
@@ -288,14 +262,9 @@ class _FilterEdgesMixin:
                                 M_fix = np.eye(2, 3, dtype=np.float32)
                                 M_fix[1 - primary_axis, 2] = e["M"][1 - primary_axis, 2]
                                 M_fix[primary_axis, 2] = median_val
-                                e = _apply_corrected_M(
-                                    e, M_fix, e.get("weight", 1.0) * 0.3
-                                )
+                                e = _apply_corrected_M(e, M_fix, e.get("weight", 1.0) * 0.3)
                         else:
-                            logger.debug(
-                                f"[Stitch]   Edge {fi}→{fj}: val={val:.1f} kept "
-                                f"(consensus {median_val:.1f})"
-                            )
+                            logger.debug(f"[Stitch]   Edge {fi}→{fj}: val={val:.1f} kept (consensus {median_val:.1f})")
                     corrected.append(e)
                 edges = corrected
 

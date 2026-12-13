@@ -34,53 +34,91 @@ from middleware.src.web.crawlers.image_crawler import ImageCrawler
 # ─────────────────────────── core: convert / merge / stitch ───────────────
 
 
+def _dispatch_convert(args: dict) -> None:
+    inputs = args.get("input")
+    output = args.get("output")
+    fmt = args.get("format")
+    recursive = args.get("recursive", False)
+    input_formats = args.get("input_formats") or list(udef.SUPPORTED_IMG_FORMATS)
+
+    # pyrefly: ignore [bad-argument-type, unsupported-operation]
+    if not inputs:
+        print("Conversion failed: no input path given", file=sys.stderr)
+        sys.exit(1)
+
+    failures = 0
+    # pyrefly: ignore [not-iterable]
+    for input_path in inputs:
+        if os.path.isdir(input_path):
+            try:
+                ImageFormatConverter.convert_batch(
+                    input_dir=input_path,
+                    inputs_formats=input_formats,
+                    output_dir=output,
+                    output_format=fmt,
+                    recursive=recursive,
+                )
+            except Exception as exc:
+                print(f"Conversion failed: {exc}", file=sys.stderr)
+                failures += 1
+        elif os.path.isfile(input_path):
+            try:
+                success = ImageFormatConverter.convert_single_image(
+                    image_path=input_path,
+                    output_name=output,
+                    format=fmt,
+                )
+            except Exception as exc:
+                print(f"Conversion failed: {exc}", file=sys.stderr)
+                failures += 1
+                continue
+            print(
+                f"Conversion {'successful' if success else 'failed'}",
+                file=sys.stderr,
+            )
+            if not success:
+                failures += 1
+        else:
+            print(
+                f"Conversion failed: not a file or directory: {input_path}",
+                file=sys.stderr,
+            )
+            failures += 1
+    if failures:
+        sys.exit(1)
+
+
+def _dispatch_merge(args: dict) -> None:
+    inputs = args.get("input") or []
+    output = args.get("output")
+    direction = args.get("direction") or "horizontal"
+    spacing = args.get("spacing") or 0
+    grid_size = args.get("grid_size")
+    if not inputs or not output:
+        print("Merge failed: --input and --output are required", file=sys.stderr)
+        sys.exit(1)
+    missing = [p for p in inputs if not os.path.isfile(p)]
+    if missing:
+        print(f"Merge failed: not a file: {missing[0]}", file=sys.stderr)
+        sys.exit(1)
+    try:
+        ImageMerger.merge_images(
+            list(inputs),
+            output,
+            direction=direction,
+            grid_size=tuple(grid_size) if grid_size else None,
+            spacing=int(spacing),
+        )
+    except Exception as exc:
+        print(f"Merge failed: {exc}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Merged {len(inputs)} images into {output}")
+
+
 def dispatch_core(args: dict) -> None:
     command = args.get("core_command")
     if command == "convert":
-        inputs = args.get("input")
-        output = args.get("output")
-        fmt = args.get("format")
-        recursive = args.get("recursive", False)
-
-        # Determine if single or batch
-        # pyrefly: ignore [bad-argument-type, unsupported-operation]
-        if len(inputs) == 1 and os.path.isfile(inputs[0]):
-            success = ImageFormatConverter.convert_single_image(
-                # pyrefly: ignore [unsupported-operation]
-                image_path=inputs[0],
-                output_name=output,
-                format=fmt,
-            )
-            print(
-                f"Conversion {'successful' if success else 'failed'}", file=sys.stderr
-            )
-        else:
-            # Batch conversion — multiple inputs or a directory
-            # pyrefly: ignore [not-iterable]
-            for input_path in inputs:
-                if os.path.isdir(input_path):
-                    ImageFormatConverter.convert_batch(
-                        input_dir=input_path,
-                        inputs_formats=[
-                            "webp",
-                            "png",
-                            "jpg",
-                            "jpeg",
-                            "bmp",
-                            "gif",
-                            "tiff",
-                            "avif",
-                        ],
-                        output_dir=output,
-                        output_format=fmt,
-                        recursive=recursive,
-                    )
-                elif os.path.isfile(input_path):
-                    success = ImageFormatConverter.convert_single_image(
-                        image_path=input_path,
-                        output_name=output,
-                        format=fmt,
-                    )
+        _dispatch_convert(args)
     elif command == "stitch":
         # Load defaults from Hydra config if available
         config_path = os.path.join(BACKEND_DIR, "config", "core", "stitch.yaml")
@@ -131,8 +169,7 @@ def dispatch_core(args: dict) -> None:
         except Exception as e:
             print(f"❌ Stitching failed: {e}", file=sys.stderr)
     elif command == "merge":
-        # Placeholder for other merge modes
-        print("Merge command not yet fully connected to CLI", file=sys.stderr)
+        _dispatch_merge(args)
 
 
 # ─────────────────────────────────── web: crawl ────────────────────────────
@@ -251,8 +288,7 @@ def _collect_image_paths(directory: str) -> list:
 
 def _run_single_stitch(image_paths: list, output: str, renderer: str) -> bool:
     """Run AnimeStitchPipeline on image_paths; return True on success."""
-    # pyrefly: ignore [missing-import]
-    from asp_backend import AnimeStitchPipeline
+    from middleware.src.stitching import AnimeStitchPipeline
 
     pipeline = AnimeStitchPipeline(renderer=renderer)
     try:
@@ -265,7 +301,7 @@ def _run_single_stitch(image_paths: list, output: str, renderer: str) -> bool:
 
 def dispatch_stitch(args: dict) -> None:  # noqa: C901
     batch_dir = (args.get("batch_dir") or "").strip()
-    renderer = args.get("renderer") or "median"
+    renderer = args.get("renderer") or "seam"
     resume = bool(args.get("resume"))
 
     if batch_dir:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+
 from middleware.src.constants import LUMINANCE_WEIGHTS
 
 from ._flags import _BG_NORM_MIN_PX
@@ -91,14 +92,17 @@ def _warp_inputs(
         )
         warped_list.append(wf)
         source_valid = np.full(frames[i].shape[:2], 255, dtype=np.uint8)
-        valid = cv2.warpAffine(
-            source_valid,
-            affines[i],
-            (W, H),
-            flags=cv2.INTER_NEAREST,
-            borderMode=cv2.BORDER_CONSTANT,
-            borderValue=0,
-        ) > 127
+        valid = (
+            cv2.warpAffine(
+                source_valid,
+                affines[i],
+                (W, H),
+                flags=cv2.INTER_NEAREST,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=0,
+            )
+            > 127
+        )
         warped_valid.append(valid)
 
     # Warp bg_masks to canvas space (True = background pixel).
@@ -141,9 +145,7 @@ def _compute_frame_lums(
             bg_sel = warped_bg[i] & (warped_list[i].max(axis=2) > 10)
             bg_px = warped_list[i][bg_sel]
             if len(bg_px) >= 200:
-                frame_lums.append(
-                    float(bg_px.astype(np.float32).dot(LUMINANCE_WEIGHTS).mean())
-                )
+                frame_lums.append(float(bg_px.astype(np.float32).dot(LUMINANCE_WEIGHTS).mean()))
                 continue
         frame_lums.append(None)
     return frame_lums
@@ -172,10 +174,7 @@ def _compute_skip_normalization_mask(
                 f" → skipping normalization for {_n_skipped}/{N} frames in bad pairs."
             )
         else:
-            print(
-                f"[Stitch]   Color coherence OK (max adj diff={_max_adj_diff:.1f}). "
-                "Applying normalization."
-            )
+            print(f"[Stitch]   Color coherence OK (max adj diff={_max_adj_diff:.1f}). Applying normalization.")
     return _skip_norm
 
 
@@ -188,11 +187,7 @@ def _normalize_single_frame(
     global_ref_lum: float | None,
     frame_lums: list,
 ) -> tuple:
-    if (
-        not _skip_norm[i]
-        and global_ref_lum is not None
-        and warped_bg[i] is not None
-    ):
+    if not _skip_norm[i] and global_ref_lum is not None and warped_bg[i] is not None:
         bg_sel = warped_bg[i] & (warped_list[i].max(axis=2) > 10)
         _bg_min = _BG_NORM_MIN_PX if _BG_NORM_MIN_PX > 0 else 200
         if _has_sufficient_bg(bg_sel, _bg_min) and frame_lums[i] is not None:
@@ -230,9 +225,7 @@ def _normalize_warped_frames(
     frame_gains = [1.0] * N
     warped_norm = []
     for i in range(N):
-        wn, gain = _normalize_single_frame(
-            i, canvas, warped_list, warped_bg, _skip_norm, global_ref_lum, frame_lums
-        )
+        wn, gain = _normalize_single_frame(i, canvas, warped_list, warped_bg, _skip_norm, global_ref_lum, frame_lums)
         warped_norm.append(wn)
         frame_gains[i] = gain
 

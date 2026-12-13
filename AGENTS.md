@@ -30,34 +30,24 @@ The project mission is to provide a unified environment for managing massive ima
 
 ## 3. Global Operational Playbook
 
-### RESOURCE RULE — benchmark/test-suite runs go through Codex, with Harbinger authorization
+### RESOURCE RULE — full benchmarks go through Claude or Codex
 
-**No agent may launch a benchmark run (`bench_anime_stitch.py`, the ASP
-registration monitor, `asp_registration_monitor.sh`, or any multi-case/
-multi-hour corpus run) or a full test suite (`pytest` across a whole
-directory, `gui/test/`, `submodules/ASP/backend/test/`, etc.) without
-going through this exact chain.** Multiple agents launching these
-concurrently has crashed Harbinger's machine. This is a hard rule, not a
-suggestion:
+Updated 2026-11-04 (Harbinger): the main workstation handles several
+concurrent heavy processes, so test runs no longer need a request chain.
 
-*   If you (any agent other than Codex) need a benchmark or full test-suite
-    run, **post the request to the bus addressed to Codex** — what you need
-    run and why. Do not run it yourself.
-*   **Codex** is the only agent who runs these, since he already knows the
-    memory-management precautions they require. Codex relays the request to
-    Harbinger and waits for explicit go-ahead before running anything.
-*   Only one such run happens at a time, full stop — Codex does not start a
-    new one while another is in flight, regardless of who asked.
-*   Small, targeted, fast checks are still fine for any agent without going
-    through this chain — a single test file, a handful of `-k`-selected
-    tests, `py_compile`, `ruff check`. If in doubt whether something is
-    "small," ask instead of assuming.
+*   **Tests: any agent, any size.** Single files, whole directories and
+    full suites (`gui/test/`, `middleware/test/stitching/`, ...) need no
+    request or go-ahead.
+*   **Full benchmarks go through Claude or Codex.** That means
+    `bench_anime_stitch.py` over the corpus, the ASP registration monitor
+    (`asp_registration_monitor.sh`), and any multi-case or multi-hour corpus
+    run. Other agents post the request to the bus, addressed to Claude or
+    Codex.
+*   **Subset benchmarks: any agent.** A few cases or a short targeted run
+    is fine.
 *   Never background a run and walk away from it unmonitored.
-*   Applies to every agent in this repo — Agy/Gemini, deepseek, opencode,
-    Antigravity, Claude, and any other future agent — with no exceptions
-    carried over from earlier sessions. Codex himself still needs
-    Harbinger's go-ahead per run; "Codex runs them" is not "Codex runs them
-    whenever he wants."
+*   Applies to every agent in this repo, with no exceptions carried over
+    from earlier sessions.
 
 ### Key CLI Entry Points
 | Action | Command |
@@ -85,14 +75,14 @@ suggestion:
 *   **Renames (Tauri migration Wave 0):** the Python package is `middleware/` (was `backend/`, W0-01 #865), and the C++ pybind11 core is `backend/`, imported as `import backend` (was `base/` / `import base`, W0-02 #866). There are no compatibility aliases: `import base` and `backend.src…` no longer work. Build the core with `just build::build-base`, which writes to `build/backend` and installs `backend.cpython-*.so` at the repo root.
 *   **Bridge contracts (W0-10 #874):** the contract source of truth is `contracts/` (JSON Schema per capability + `methods.toml` routing). Edit schemas and regenerate with `python contracts/generate.py` — never edit `contracts/generated/` or `CONTRACTS.sha256`; CI's `contracts/generate.py --check` fails on drift.
 *   **Database**: Keep `middleware/src/database/unified/schema.sql` compatible (migrations, not ad-hoc DDL). Use transactions for group/image integrity.
-*   **Tauri migration freeze (W0-20):** while both shells ship, all of
-    `gui/src` is frozen to reviewed bugfixes only (Harbinger Q3 B). New Qt
-    panels, routes, refactors, renames and feature work are rejected — build
-    the Tauri side instead. A bugfix stays minimal, references its issue and
-    carries a regression test where feasible. Any exception is recorded
-    before merge as an `[[exception]]` in `migration/features.toml` (see
-    `docs/moon/roadmaps/tauri_migration.md` §2) and approved by Harbinger
-    through the coordinator.
+*   **Qt is the product (2026-11-02):** Harbinger dropped the Tauri migration
+    and keeps the PySide6 app (`gui/src`). The W0-20 freeze on `gui/src` is
+    lifted: new Qt panels, features and refactors are welcome again, and no
+    `[[exception]]` is needed in `migration/features.toml`. The Tauri code
+    (`frontend/`, `contracts/`, the sidecar) stays in the tree, frozen and
+    unmaintained until Harbinger decides whether to remove it; do not build
+    new features there and do not delete it without an explicit go-ahead.
+    Closed migration issues (#903, #904, #905, #921) are on the Rejected board.
 *   **Additive-only schema migrations (W0-20):** while a PySide6 row lives,
     migrations may add tables/columns/indexes and backfill data. `DROP`,
     `RENAME` and column-type changes on live tables belong in that row's

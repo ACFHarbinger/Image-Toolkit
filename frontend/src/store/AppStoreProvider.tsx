@@ -5,7 +5,7 @@
  * This replaces the need for Zustand to keep dependencies minimal.
  */
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import {
   AppStoreContext,
@@ -22,19 +22,28 @@ interface AppStoreProviderProps {
 
 export const AppStoreProvider: React.FC<AppStoreProviderProps> = ({ children }) => {
   const [state, setState] = useState<AppState>(initialState);
+  // The latest preferences, updated synchronously, so two updates in one tick both persist.
+  const preferencesRef = useRef<UserPreferences>(initialState.preferences);
 
   // ===== Authentication Actions =====
 
-  const login = useCallback((accountName: string) => {
+  const login = useCallback((accountName: string, options?: { guest?: boolean }) => {
+    const guest = options?.guest === true;
     setState((prev) => ({
       ...prev,
       vault: { accountName, isAuthenticated: true },
       isLoggedIn: true,
+      isGuest: guest,
     }));
-    
-    // Store auth state in localStorage for persistence
-    localStorage.setItem('app_authenticated', 'true');
-    localStorage.setItem('app_account_name', accountName);
+
+    // The account name is a hint for the next status check. It is not the vault session.
+    // A guest is never remembered: the next start returns to the login screen.
+    localStorage.removeItem('app_authenticated');
+    if (guest) {
+      localStorage.removeItem('app_account_name');
+    } else {
+      localStorage.setItem('app_account_name', accountName);
+    }
   }, []);
 
   const logout = useCallback(() => {
@@ -42,9 +51,9 @@ export const AppStoreProvider: React.FC<AppStoreProviderProps> = ({ children }) 
       ...prev,
       vault: null,
       isLoggedIn: false,
+      isGuest: false,
     }));
-    
-    // Clear auth state from localStorage
+
     localStorage.removeItem('app_authenticated');
     localStorage.removeItem('app_account_name');
   }, []);
@@ -93,27 +102,25 @@ export const AppStoreProvider: React.FC<AppStoreProviderProps> = ({ children }) 
   // ===== User Preferences Actions =====
 
   const updatePreferences = useCallback((preferences: Partial<UserPreferences>) => {
+    preferencesRef.current = { ...preferencesRef.current, ...preferences };
     setState((prev) => ({
       ...prev,
       preferences: { ...prev.preferences, ...preferences },
     }));
-    
+
     // Persist preferences to localStorage
-    const newPrefs = { ...state.preferences, ...preferences };
-    localStorage.setItem('app_preferences', JSON.stringify(newPrefs));
-  }, [state.preferences]);
+    localStorage.setItem('app_preferences', JSON.stringify(preferencesRef.current));
+  }, []);
 
   const setTheme = useCallback((theme: 'light' | 'dark' | 'system') => {
     updatePreferences({ theme });
-    
-    // Apply theme to document
+
+    // Tailwind's dark: variant and the shell tokens both read data-theme, not the class.
     const root = document.documentElement;
-    if (theme === 'system') {
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      root.classList.toggle('dark', prefersDark);
-    } else {
-      root.classList.toggle('dark', theme === 'dark');
-    }
+    const prefersDark = theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const resolved = theme === 'system' ? (prefersDark ? 'dark' : 'light') : theme;
+    root.dataset.theme = resolved;
+    root.classList.toggle('dark', resolved === 'dark');
   }, [updatePreferences]);
 
   // ===== UI Actions =====
@@ -190,10 +197,9 @@ export const AppStoreProvider: React.FC<AppStoreProviderProps> = ({ children }) 
   // ===== Initialize from localStorage =====
 
   useEffect(() => {
-    // Load authentication state
-    const isAuthenticated = localStorage.getItem('app_authenticated') === 'true';
+    // Remember the account name only. The shell confirms auth.status before trusting it.
     const accountName = localStorage.getItem('app_account_name');
-    if (isAuthenticated && accountName) {
+    if (accountName) {
       login(accountName);
     }
 
@@ -202,6 +208,7 @@ export const AppStoreProvider: React.FC<AppStoreProviderProps> = ({ children }) 
     if (savedPrefs) {
       try {
         const prefs = JSON.parse(savedPrefs);
+        preferencesRef.current = prefs;
         setState((prev) => ({ ...prev, preferences: prefs }));
         
         // Apply saved theme

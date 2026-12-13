@@ -16,6 +16,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+
 from middleware.src.stitching.core.pipeline._frame_utils import _sort_frames_by_index
 from middleware.src.stitching.core.pipeline.manager import AnimeStitchPipeline
 from middleware.src.stitching.core.pipeline.safety_policy import (
@@ -36,8 +37,12 @@ def bench_legacy_enabled() -> bool:
 
 
 def bench_ungated_enabled() -> bool:
-    """#30: keep Raw ASP as the published result; still record Safe/SCANS."""
-    return os.environ.get("ASP_BENCH_UNGATED", "0") == "1"
+    """#30: keep Raw ASP as the published result; still record Safe/SCANS.
+
+    Default since 2026-11-05: the policy swapped OpenCV's whole output in for
+    ASP's, which hid what ASP produced. ASP_BENCH_UNGATED=0 restores it.
+    """
+    return os.environ.get("ASP_BENCH_UNGATED", "1") == "1"
 
 
 # Run-internal floors that can replace a would-be Raw ASP composite with
@@ -54,8 +59,13 @@ _UNGATED_RUN_ENV = {
 
 
 def apply_ungated_gate_env() -> dict[str, str]:
-    """Force run-internal ungated knobs. Returns the effective config."""
-    if not bench_ungated_enabled():
+    """Force run-internal ungated knobs. Returns the effective config.
+
+    Only for an explicit ASP_BENCH_UNGATED=1: since 2026-11-05 those
+    gates switch the renderer instead of returning SCANS, so the default
+    (ungated) run has nothing to force.
+    """
+    if os.environ.get("ASP_BENCH_UNGATED") != "1":
         return {}
     for key, value in _UNGATED_RUN_ENV.items():
         os.environ[key] = value
@@ -99,7 +109,7 @@ def run_canonical_asp(
     scans_path: str | None,
     policy: SafeAspPolicy | None = None,
     pipeline: AnimeStitchPipeline | None = None,
-    renderer: str = "median",
+    renderer: str = "seam",
 ) -> CanonicalStitchResult:
     """Stitch with the product runner, then apply the injectable Safe ASP policy.
 
@@ -152,15 +162,9 @@ def run_canonical_asp(
 
     # Ungated counterfactual must use frozen product defaults, not
     # inherited ASP_GATE_* from the caller's shell.
-    policy = policy or (
-        product_safe_asp_policy() if ungated else default_benchmark_policy()
-    )
+    policy = policy or (product_safe_asp_policy() if ungated else default_benchmark_policy())
     affines = _affines_from_session(session)
-    decisions = (
-        policy.evaluate_all(raw_img, scans_img, affines or None)
-        if raw_img is not None
-        else []
-    )
+    decisions = policy.evaluate_all(raw_img, scans_img, affines or None) if raw_img is not None else []
     for decision in decisions:
         if decision.log_line:
             print(decision.log_line)

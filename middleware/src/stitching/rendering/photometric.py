@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
-from middleware.src.stitching.core.stateless import _luma
 from scipy.optimize import least_squares
+
+from middleware.src.stitching.core.stateless import _luma
 
 try:
     import backend as _batch_photo
+
     _BATCH_PHOTO = (
         getattr(_batch_photo, "__file__", None) is not None
         and hasattr(_batch_photo, "exposure")
@@ -56,13 +58,10 @@ def _apply_basic(
         dim_frames = [i for i, bi in enumerate(baselines) if bi < 0.75]
         if dim_frames:
             print(
-                f"[Stitch]   Broadcast-dimming detected in frames: {dim_frames} "
-                f"(b_i correction deferred to renderer)"
+                f"[Stitch]   Broadcast-dimming detected in frames: {dim_frames} (b_i correction deferred to renderer)"
             )
         # Apply flat-field only (b=1.0 -> no per-frame brightness change)
-        corrected = [
-            basic_wrapper.apply_correction(img, baseline_override=1.0) for img in frames
-        ]
+        corrected = [basic_wrapper.apply_correction(img, baseline_override=1.0) for img in frames]
         return corrected, baselines_list
 
     # Legacy fallback
@@ -137,9 +136,7 @@ def _correct_vignetting(frames: list[np.ndarray]) -> list[np.ndarray]:
 
         if _BATCH_PHOTO:
             try:
-                corrected.append(
-                    np.asarray(_batch_photo.exposure.correct_vignetting(img, curr_gain))
-                )
+                corrected.append(np.asarray(_batch_photo.exposure.correct_vignetting(img, curr_gain)))
                 continue
             except Exception:
                 pass

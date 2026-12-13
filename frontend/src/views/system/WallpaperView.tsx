@@ -1,3 +1,4 @@
+import { open } from "@tauri-apps/plugin-dialog";
 import React, { useState, useEffect, useCallback } from "react";
 import {
   Monitor as MonitorIcon,
@@ -15,10 +16,23 @@ import {
   ExternalLink,
 } from "lucide-react";
 import type { HostClient } from "../../hostclient";
+import { ThumbnailGallery } from "../../components/common/ThumbnailGallery";
 import type {
   MonitorInfo,
   SetWallpaperParams,
+  WallpaperGraphEdge,
+  WallpaperGraphNode,
 } from "../../../../contracts/generated/ts";
+
+/** Classic node dialog browse: a picked file fills the path and does not save the graph. */
+async function pickNodePath(apply: (path: string) => void): Promise<void> {
+  try {
+    const picked = await open({ directory: false, multiple: false });
+    if (typeof picked === "string" && picked.length > 0) apply(picked);
+  } catch {
+    // Leave the node path unchanged when the dialog fails.
+  }
+}
 
 export interface WallpaperViewProps {
   hostClient: HostClient;
@@ -36,9 +50,19 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
   const [status, setStatus] = useState<string>("");
   const [statusType, setStatusType] = useState<"info" | "error" | "success">("info");
   const [loading, setLoading] = useState<boolean>(false);
-  const [selectedMonitorQueue, setSelectedMonitorQueue] = useState<string>("0");
+  const [selectedMonitorQueue, setSelectedMonitorQueue] = useState<string>("");
   const [monitorQueues, setMonitorQueues] = useState<Record<string, string[]>>({});
   const [newQueuePath, setNewQueuePath] = useState<string>("");
+  const [graphPath, setGraphPath] = useState<string>("");
+  const [graphNodes, setGraphNodes] = useState<WallpaperGraphNode[]>([]);
+  const [graphEdges, setGraphEdges] = useState<WallpaperGraphEdge[]>([]);
+  const [endBehavior, setEndBehavior] = useState<"repeat" | "stay" | "solid">("repeat");
+  const [endColor, setEndColor] = useState<string>("#000000");
+  const [nodePath, setNodePath] = useState<string>("");
+  const [nodeDuration, setNodeDuration] = useState<number>(10);
+  const [graphViewBox, setGraphViewBox] = useState<string>("0 0 480 72");
+  const [edgeFrom, setEdgeFrom] = useState<string>("");
+  const [edgeTo, setEdgeTo] = useState<string>("");
 
   const refreshMonitors = useCallback(async () => {
     try {
@@ -47,7 +71,9 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
       setMonitors(res.monitors);
       setDesktopEnv(res.desktop_environment);
       if (res.monitors.length > 0) {
-        setSelectedMonitorQueue((prev) => (prev ? prev : res.monitors[0].id));
+        setSelectedMonitorQueue((prev) =>
+          res.monitors.some((monitor) => monitor.id === prev) ? prev : res.monitors[0].id,
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -165,33 +191,208 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
     }
   };
 
+  const queueId = monitors.some((monitor) => monitor.id === selectedMonitorQueue)
+    ? selectedMonitorQueue
+    : (monitors[0]?.id ?? "");
+
   const handleAddQueueItem = () => {
-    if (!newQueuePath.trim()) return;
-    const currentList = monitorQueues[selectedMonitorQueue] || [];
+    if (!newQueuePath.trim() || !queueId) return;
+    const currentList = monitorQueues[queueId] || [];
     setMonitorQueues({
       ...monitorQueues,
-      [selectedMonitorQueue]: [...currentList, newQueuePath.trim()],
+      [queueId]: [...currentList, newQueuePath.trim()],
     });
     setNewQueuePath("");
   };
 
-  const handleRemoveQueueItem = (idx: number) => {
-    const currentList = monitorQueues[selectedMonitorQueue] || [];
+  const handleClearQueue = () => {
+    if (!queueId) return;
     setMonitorQueues({
       ...monitorQueues,
-      [selectedMonitorQueue]: currentList.filter((_, i) => i !== idx),
+      [queueId]: [],
     });
   };
 
+  const handleRemoveQueueItem = (idx: number) => {
+    if (!queueId) return;
+    const currentList = monitorQueues[queueId] || [];
+    setMonitorQueues({
+      ...monitorQueues,
+      [queueId]: currentList.filter((_, i) => i !== idx),
+    });
+  };
+
+  const handleAddGraphNode = () => {
+    const path = nodePath.trim();
+    if (!path) return;
+    setGraphNodes((nodes) => {
+      let suffix = nodes.length + 1;
+      while (nodes.some((node) => node.id === `n${suffix}`)) suffix += 1;
+      return [...nodes, { id: `n${suffix}`, path, duration_seconds: Math.max(1, Math.floor(nodeDuration) || 1) }];
+    });
+    setNodePath("");
+  };
+
+  const handleGraphNodeDuration = (id: string, raw: string) => {
+    if (raw.trim() === "") return;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    const duration = Math.min(86400, Math.max(1, Math.floor(parsed)));
+    setGraphNodes((nodes) =>
+      nodes.map((node) => (node.id === id ? { ...node, duration_seconds: duration } : node)),
+    );
+  };
+
+  const handleRemoveGraphNode = (id: string) => {
+    setGraphNodes((nodes) => nodes.filter((node) => node.id !== id));
+    setGraphEdges((edges) => edges.filter((edge) => edge.source !== id && edge.target !== id));
+    setEdgeFrom((value) => value === id ? "" : value);
+    setEdgeTo((value) => value === id ? "" : value);
+  };
+
+  const handleAddGraphEdge = () => {
+    if (![edgeFrom, edgeTo].every((id) => graphNodes.some((node) => node.id === id))) return;
+    setGraphEdges([...graphEdges, { source: edgeFrom, target: edgeTo }]);
+  };
+
+  const handleSelfEdge = () => {
+    if (!edgeFrom || !graphNodes.some((node) => node.id === edgeFrom)) return;
+    setGraphEdges([...graphEdges, { source: edgeFrom, target: edgeFrom }]);
+  };
+
+  const handleRemoveGraphEdge = (index: number) => {
+    setGraphEdges((edges) => edges.filter((_, i) => i !== index));
+  };
+
+  const handleClearGraph = () => {
+    setGraphNodes([]);
+    setGraphEdges([]);
+    setEdgeFrom("");
+    setEdgeTo("");
+  };
+
+  const handleFitView = () => {
+    if (graphNodes.length === 0) {
+      setGraphViewBox("0 0 480 72");
+      return;
+    }
+    const rightEdge = 24 + (graphNodes.length - 1) * 110 + 88 + 24;
+    const width = Math.max(480, rightEdge);
+    setGraphViewBox(`0 0 ${width} 72`);
+  };
+
+  const handleSaveGraph = async () => {
+    const path = graphPath.trim();
+    if (!path) {
+      setStatus("Error: graph file path is required");
+      setStatusType("error");
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await hostClient.wallpaperMonitorGraph({
+        update: true,
+        path,
+        nodes: graphNodes,
+        edges: graphEdges,
+        end_behavior: endBehavior,
+        end_color: endColor,
+      });
+      if (res.error) {
+        setStatus(res.error);
+        setStatusType("error");
+        return;
+      }
+      setStatus(`Graph saved ${res.path}`);
+      setStatusType("success");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus(`Failed to save graph: ${msg}`);
+      setStatusType("error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLoadGraph = async () => {
+    const path = graphPath.trim();
+    if (!path) {
+      setStatus("Error: graph file path is required");
+      setStatusType("error");
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await hostClient.wallpaperMonitorGraph({ update: false, path });
+      setGraphNodes(res.nodes);
+      setGraphEdges(res.edges);
+      setEndBehavior(res.end_behavior);
+      setEndColor(res.end_color || "#000000");
+      setStatus(res.error ? res.error : `Graph loaded ${res.path}`);
+      setStatusType(res.error ? "error" : "success");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus(`Failed to load graph: ${msg}`);
+      setStatusType("error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const galleryPath = queueId ? monitorPaths[queueId] || "" : "";
+
+  // In-memory exchange only. Apply and slideshow still push the display.
+  const handleSwapMonitors = (left: string, right: string) => {
+    if (left === right) return;
+    if (!monitors.some((monitor) => monitor.id === left)) return;
+    if (!monitors.some((monitor) => monitor.id === right)) return;
+    setMonitorPaths((prev) => ({
+      ...prev,
+      [left]: prev[right] ?? "",
+      [right]: prev[left] ?? "",
+    }));
+    setMonitorQueues((prev) => ({
+      ...prev,
+      [left]: [...(prev[right] ?? [])],
+      [right]: [...(prev[left] ?? [])],
+    }));
+  };
+
+  // Marks the queue path as the monitor's assigned image. Apply still pushes it.
+  const handleSetQueueActive = (idx: number) => {
+    if (!queueId) return;
+    const path = (monitorQueues[queueId] || [])[idx];
+    if (path === undefined) return;
+    setMonitorPaths((prev) => ({ ...prev, [queueId]: path }));
+  };
+
+  const handleGallerySelect = (paths: string[]) => {
+    if (!queueId) return;
+    setMonitorPaths((prev) => ({ ...prev, [queueId]: paths[0] ?? "" }));
+  };
+
+  const handleAddScannedImage = () => {
+    const path = galleryPath.trim();
+    if (!path || !queueId) return;
+    setMonitorQueues((prev) => ({
+      ...prev,
+      [queueId]: [...(prev[queueId] || []), path],
+    }));
+    if (selectedMonitorQueue !== queueId) {
+      setSelectedMonitorQueue(queueId);
+    }
+  };
+
   const handleMoveQueueItem = (idx: number, direction: "up" | "down") => {
-    const currentList = [...(monitorQueues[selectedMonitorQueue] || [])];
+    if (!queueId) return;
+    const currentList = [...(monitorQueues[queueId] || [])];
     const targetIdx = direction === "up" ? idx - 1 : idx + 1;
     if (targetIdx < 0 || targetIdx >= currentList.length) return;
     const [item] = currentList.splice(idx, 1);
     currentList.splice(targetIdx, 0, item);
     setMonitorQueues({
       ...monitorQueues,
-      [selectedMonitorQueue]: currentList,
+      [queueId]: currentList,
     });
   };
 
@@ -271,15 +472,43 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
                   <input
                     type="text"
                     placeholder="/absolute/path/to/wallpaper.png"
+                    aria-label={`Assigned image ${m.id}`}
                     value={monitorPaths[m.id] || ""}
                     onChange={(e) =>
                       setMonitorPaths({ ...monitorPaths, [m.id]: e.target.value })
                     }
                     className="w-full text-xs p-2 rounded border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 font-mono outline-none focus:ring-1 focus:ring-violet-500"
                   />
+                  {monitors.length > 1 && (
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {monitors
+                        .filter((other) => other.id !== m.id)
+                        .map((other) => (
+                          <button
+                            key={other.id}
+                            type="button"
+                            onClick={() => handleSwapMonitors(m.id, other.id)}
+                            className="px-2 py-1 border rounded text-xs"
+                          >
+                            {`Swap with ${other.id}`}
+                          </button>
+                        ))}
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
+          </div>
+          <div className="mt-4">
+            <ThumbnailGallery
+              multiple={false}
+              directoryLabel="Image directory"
+              selected={galleryPath ? [galleryPath] : []}
+              onSelectedChange={handleGallerySelect}
+            />
+            <button type="button" onClick={handleAddScannedImage} className="mt-2 px-3 py-1.5 bg-violet-600 text-white rounded text-xs font-semibold">
+              Add scanned image
+            </button>
           </div>
         </section>
 
@@ -363,7 +592,8 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
                     Monitor Queue Selection
                   </label>
                   <select
-                    value={selectedMonitorQueue}
+                    aria-label="Monitor queue"
+                    value={queueId}
                     onChange={(e) => setSelectedMonitorQueue(e.target.value)}
                     className="w-full rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white p-2 text-sm outline-none"
                   >
@@ -376,13 +606,20 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
                 </div>
                 {/* Queue list */}
                 <div className="space-y-1.5 max-h-36 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded p-2 text-xs">
-                  {(monitorQueues[selectedMonitorQueue] || []).map((path, idx) => (
+                  {(monitorQueues[queueId] || []).map((path, idx) => (
                     <div
                       key={idx}
                       className="flex items-center justify-between bg-gray-100 dark:bg-gray-700/60 p-1.5 rounded"
                     >
                       <span className="truncate max-w-[200px] font-mono">{path}</span>
                       <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSetQueueActive(idx)}
+                          className="px-1 hover:text-violet-500"
+                        >
+                          Set active {idx}
+                        </button>
                         <button
                           onClick={() => handleMoveQueueItem(idx, "up")}
                           disabled={idx === 0}
@@ -393,7 +630,7 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
                         </button>
                         <button
                           onClick={() => handleMoveQueueItem(idx, "down")}
-                          disabled={idx === (monitorQueues[selectedMonitorQueue]?.length || 0) - 1}
+                          disabled={idx === (monitorQueues[queueId]?.length || 0) - 1}
                           className="p-1 hover:text-violet-500 disabled:opacity-30"
                           title="Move down"
                         >
@@ -409,8 +646,7 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
                       </div>
                     </div>
                   ))}
-                  {(!monitorQueues[selectedMonitorQueue] ||
-                    monitorQueues[selectedMonitorQueue].length === 0) && (
+                  {(!monitorQueues[queueId] || monitorQueues[queueId].length === 0) && (
                     <div className="text-gray-400 text-center py-2">Queue is empty</div>
                   )}
                 </div>
@@ -428,6 +664,13 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
                     className="px-3 py-1 bg-violet-600 text-white rounded text-xs font-semibold hover:bg-violet-700 flex items-center gap-1"
                   >
                     <Plus size={12} /> Add
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearQueue}
+                    className="px-3 py-1 border border-gray-300 dark:border-gray-600 rounded text-xs font-semibold hover:bg-gray-100 dark:hover:bg-gray-700"
+                  >
+                    Clear queue
                   </button>
                 </div>
               </div>
@@ -462,6 +705,181 @@ export function WallpaperView({ hostClient, showModal }: WallpaperViewProps) {
             </div>
           </div>
         </div>
+
+        <section className="bg-white dark:bg-gray-800 p-5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
+          <h3 className="text-sm font-bold mb-4">Monitor display graph</h3>
+          <div className="space-y-3 text-sm">
+            <label className="block text-xs font-medium text-gray-500 uppercase">
+              Graph file
+              <input
+                type="text"
+                aria-label="Graph file"
+                placeholder="/tmp/monitor-graph.json"
+                value={graphPath}
+                onChange={(e) => setGraphPath(e.target.value)}
+                className="mt-1 w-full text-xs p-2 rounded border border-gray-300 dark:border-gray-600 dark:bg-gray-700 font-mono"
+              />
+            </label>
+            <div className="flex flex-wrap gap-2 items-end">
+              <label className="text-xs">
+                Node path
+                <input
+                  type="text"
+                  aria-label="Node path"
+                  value={nodePath}
+                  onChange={(e) => setNodePath(e.target.value)}
+                  className="block mt-1 text-xs p-1.5 rounded border border-gray-300 dark:border-gray-600 dark:bg-gray-700 font-mono"
+                />
+              </label>
+              <button type="button" onClick={() => void pickNodePath(setNodePath)} className="px-3 py-1.5 border rounded text-xs">
+                Browse node
+              </button>
+              <label className="text-xs">
+                Duration seconds
+                <input
+                  type="number"
+                  aria-label="Duration seconds"
+                  min={1}
+                  value={nodeDuration}
+                  onChange={(e) => setNodeDuration(Number(e.target.value))}
+                  className="block mt-1 w-24 text-xs p-1.5 rounded border border-gray-300 dark:border-gray-600 dark:bg-gray-700"
+                />
+              </label>
+              <button type="button" onClick={handleAddGraphNode} className="px-3 py-1.5 bg-violet-600 text-white rounded text-xs">
+                Add node
+              </button>
+            </div>
+            <ul className="text-xs font-mono space-y-1">
+              {graphNodes.map((node) => (
+                <li key={node.id} className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {node.id} {node.path} {node.duration_seconds}s
+                  </span>
+                  <input
+                    type="number"
+                    aria-label={`Duration ${node.id}`}
+                    min={1}
+                    max={86400}
+                    value={node.duration_seconds}
+                    onChange={(e) => handleGraphNodeDuration(node.id, e.target.value)}
+                    className="w-24 text-xs p-1.5 rounded border border-gray-300 dark:border-gray-600 dark:bg-gray-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveGraphNode(node.id)}
+                    className="px-2 py-1 border rounded text-xs"
+                  >
+                    {`Remove ${node.id}`}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap gap-2 items-end">
+              <label className="text-xs">
+                From
+                <select aria-label="Edge from" value={edgeFrom} onChange={(e) => setEdgeFrom(e.target.value)} className="block mt-1 text-xs p-1.5 rounded border dark:bg-gray-700">
+                  <option value="">source</option>
+                  {graphNodes.map((node) => (
+                    <option key={node.id} value={node.id}>{node.id}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs">
+                To
+                <select aria-label="Edge to" value={edgeTo} onChange={(e) => setEdgeTo(e.target.value)} className="block mt-1 text-xs p-1.5 rounded border dark:bg-gray-700">
+                  <option value="">target</option>
+                  {graphNodes.map((node) => (
+                    <option key={`t-${node.id}`} value={node.id}>{node.id}</option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" onClick={handleAddGraphEdge} className="px-3 py-1.5 border rounded text-xs">
+                Add edge
+              </button>
+              <button type="button" onClick={handleSelfEdge} className="px-3 py-1.5 border rounded text-xs">
+                Self-edge
+              </button>
+            </div>
+            <ul className="text-xs font-mono space-y-1">
+              {graphEdges.map((edge, index) => (
+                <li key={`${edge.source}-${edge.target}-${index}`} className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {edge.source} {edge.target}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveGraphEdge(index)}
+                    className="px-2 py-1 border rounded text-xs"
+                  >
+                    {`Remove edge ${index}`}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <label className="block text-xs">
+              End behavior
+              <select
+                aria-label="End behavior"
+                value={endBehavior}
+                onChange={(e) => setEndBehavior(e.target.value as "repeat" | "stay" | "solid")}
+                className="block mt-1 text-xs p-1.5 rounded border dark:bg-gray-700"
+              >
+                <option value="repeat">repeat</option>
+                <option value="stay">stay</option>
+                <option value="solid">solid</option>
+              </select>
+            </label>
+            {endBehavior === "solid" && (
+              <label className="block text-xs">
+                End color
+                <input
+                  type="text"
+                  aria-label="End color"
+                  value={endColor}
+                  onChange={(e) => setEndColor(e.target.value)}
+                  className="block mt-1 text-xs p-1.5 rounded border font-mono dark:bg-gray-700"
+                />
+              </label>
+            )}
+            <svg data-testid="monitor-graph" width="480" height="72" viewBox={graphViewBox} role="img" aria-label="Monitor display graph">
+              {graphEdges.map((edge, index) => {
+                const source = graphNodes.findIndex((node) => node.id === edge.source);
+                const target = graphNodes.findIndex((node) => node.id === edge.target);
+                if (source < 0 || target < 0) return null;
+                return (
+                  <line
+                    key={`${edge.source}-${edge.target}-${index}`}
+                    x1={24 + source * 110 + 88}
+                    y1={36}
+                    x2={24 + target * 110}
+                    y2={36}
+                    stroke="currentColor"
+                  />
+                );
+              })}
+              {graphNodes.map((node, index) => (
+                <g key={node.id}>
+                  <rect x={24 + index * 110} y={16} width={88} height={40} fill="none" stroke="currentColor" />
+                  <text x={28 + index * 110} y={40} fontSize="11">{node.id}</text>
+                </g>
+              ))}
+            </svg>
+            <div className="flex gap-2">
+              <button type="button" onClick={handleSaveGraph} disabled={loading} className="px-3 py-1.5 bg-violet-600 text-white rounded text-xs">
+                Save graph
+              </button>
+              <button type="button" onClick={handleClearGraph} className="px-3 py-1.5 border rounded text-xs">
+                Clear graph
+              </button>
+              <button type="button" onClick={handleFitView} className="px-3 py-1.5 border rounded text-xs">
+                Fit view
+              </button>
+              <button type="button" onClick={handleLoadGraph} disabled={loading} className="px-3 py-1.5 border rounded text-xs">
+                Load graph
+              </button>
+            </div>
+          </div>
+        </section>
 
         {/* Live Status Notification */}
         {status && (
