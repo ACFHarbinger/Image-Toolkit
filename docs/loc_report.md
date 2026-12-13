@@ -56,4 +56,4 @@
 | `middleware/src/csg/learning/curriculum.py` | 422 | 0 | 10 | 432 |
 | `gui/src/tabs/core/image_extractor_subtab.py` | 418 | 27 | 20 | 465 |
 | `middleware/src/stitching/rendering/compositing/_plate_compositor.py` | 417 | 43 | 54 | 514 |
-| **TOTALS** | **187514** | **9520** | **20574** | **217608** |
+| **TOTALS** | **187531** | **9525** | **20582** | **217638** |
