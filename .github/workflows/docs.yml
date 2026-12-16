@@ -217,6 +217,9 @@ jobs:
             --exclude 'https://www\.mdpi\.com'
             --exclude 'https://www\.researchgate\.net'
             --exclude 'https://www\.scirp\.org'
+            --exclude 'https://medium\.com'
+            --exclude 'https://www\.reddit\.com'
+            --exclude 'https://nhentai\.net'
             --root-dir .
             README.md
             frontend/README.md
