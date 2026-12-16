@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 
 from middleware.src.constants import IMAGE_TOOLKIT_DIR
 from middleware.src.constants.core import _U64, CORE_DIR_PHASH_INDEX__IMG_EXTS, NATIVE_SCAN_LOCK
+from middleware.src.core.hashing import hamming64
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +43,6 @@ DEFAULT_DB_PATH = BRIDGE_DIR / "phash_index.db"
 def _to_signed64(v: int) -> int:
     """Two's-complement fold so the hash fits SQLite's signed INTEGER."""
     return v - (1 << 64) if v >= (1 << 63) else v
-
-
-def _hamming64(a: int, b: int) -> int:
-    """Hamming distance of two 64-bit hashes regardless of sign encoding."""
-    return ((a ^ b) & _U64).bit_count()
 
 
 def compute_phash_bytes(data: bytes) -> Optional[int]:
@@ -195,7 +191,7 @@ class DirPhashIndex:
             "SELECT path, phash FROM files WHERE phash IS NOT NULL"
         )
         return [
-            {"path": path, "hamming": _hamming64(phash, stored)}
+            {"path": path, "hamming": hamming64(phash, stored)}
             for path, stored in cur.fetchall()
         ]
 

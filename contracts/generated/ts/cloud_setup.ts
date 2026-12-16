@@ -1,4 +1,4 @@
-// GENERATED — contract hash baec34e2419728e2806db1917d6efc86e3718862e2b438a7f03ac109ac971aa8. Do not edit; edit the schema and regenerate.
+// GENERATED — contract hash a4ac95665cb8c90816d247ba0c0935cd691663c080f084d22114fde3f187b877. Do not edit; edit the schema and regenerate.
 
 export type CloudSetupEmptyParams = Record<string, unknown>;
 export interface ProviderDescriptor {

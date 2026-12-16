@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from middleware.src.constants.database import _SELECT_IMAGE, UNIFIED__IMAGE_COLUMNS
+from middleware.src.core.hashing import hamming64
 
 from ._util import transaction
 from .tag_repo import TagRepo
@@ -216,9 +217,17 @@ class ImageRepo:
             )
 
     def delete_image(self, image_id: int) -> bool:
-        return self._db.execute(
-            "DELETE FROM images WHERE id = ?", (image_id,)
-        ) > 0
+        # embeddings is polymorphic (owner_type + TEXT owner_id) so it cannot
+        # take a real FK to images.id. Drop the row here so a delete cannot
+        # leave an orphan vector (DB.7 / library integrity).
+        with transaction(self._db):
+            self._db.execute(
+                "DELETE FROM embeddings WHERE owner_type = 'image' AND owner_id = ?",
+                (str(image_id),),
+            )
+            return self._db.execute(
+                "DELETE FROM images WHERE id = ?", (image_id,)
+            ) > 0
 
     def get_image_by_path(self, file_path: str) -> Optional[Dict[str, Any]]:
         abs_path = str(Path(file_path).absolute())
@@ -289,7 +298,7 @@ class ImageRepo:
         rows = self.get_all_phashes()
         scored = []
         for img_id, file_path, phash in rows:
-            dist = bin(int(phash) ^ int(phash_int)).count("1")
+            dist = hamming64(phash, phash_int)
             if dist <= threshold:
                 scored.append((dist, img_id, file_path, phash))
         scored.sort(key=lambda t: t[0])

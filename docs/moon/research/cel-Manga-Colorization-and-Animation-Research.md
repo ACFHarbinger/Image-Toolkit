@@ -409,7 +409,7 @@ The two paradigms are strongest combined. Successful deployment relies on Human-
 2. The artificial cartoonist: key characteristics of ai-assisted sequential storytelling, [https://revistas.ulusofona.pt/index.php/ijfma/article/view/10681/6290](https://revistas.ulusofona.pt/index.php/ijfma/article/view/10681/6290)
 3. cGAN-based Manga Colorization Using a Single Training Image - arXiv, [https://arxiv.org/abs/1706.06918](https://arxiv.org/abs/1706.06918)
 4. arXiv:2412.11815v1 [cs.CV] 16 Dec 2024, [https://arxiv.org/pdf/2412.11815](https://arxiv.org/pdf/2412.11815)
-5. MangaNinja: Line Art Colorization with Precise Reference Following, [https://www.themoonlight.io/en/review/manganinja-line-art-colorization-with-precise-reference-following](https://www.themoonlight.io/en/review/manganinja-line-art-colorization-with-precise-reference-following)
+5. MangaNinja: Line Art Colorization with Precise Reference Following (arXiv), [https://arxiv.org/abs/2501.08332](https://arxiv.org/abs/2501.08332)
 6. Image Referenced Sketch Colorization Based on Animation Creation Workflow - arXiv, [https://arxiv.org/html/2502.19937v1](https://arxiv.org/html/2502.19937v1)
 7. MangaNinja: Line Art Colorization with Precise Reference Following - arXiv, [https://arxiv.org/html/2501.08332v1](https://arxiv.org/html/2501.08332v1)
 8. Diffusion Model Alignment Using Direct Preference Optimization, [https://cvpr.thecvf.com/virtual/2024/poster/31416](https://cvpr.thecvf.com/virtual/2024/poster/31416)

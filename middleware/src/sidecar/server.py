@@ -65,7 +65,22 @@ from middleware.src.sidecar.handlers.csg import (
     handle_propagate_sequence,
 )
 from middleware.src.sidecar.handlers.desk import handle_logs_read, handle_metadata_describe
-from middleware.src.sidecar.handlers.dl import handle_inspect
+from middleware.src.sidecar.handlers.dl import (
+    handle_cancel,
+    handle_comfy_queue,
+    handle_comfy_run_status,
+    handle_comfy_start,
+    handle_comfy_status,
+    handle_comfy_stop,
+    handle_evaluate,
+    handle_generate,
+    handle_infer,
+    handle_inspect,
+    handle_train,
+)
+from middleware.src.sidecar.handlers.dl import (
+    handle_status as handle_dl_status,
+)
 from middleware.src.sidecar.handlers.drive_sync import handle_drive_plan
 from middleware.src.sidecar.handlers.entity_recon import (
     handle_entity_recon_describe,
@@ -193,9 +208,12 @@ class SidecarServer:
         recon_engine: Any | None = None,
         webreq_service: Any | None = None,
         hie_service: Any | None = None,
+        dl_service: Any | None = None,
         vault_opener: Any | None = None,
         library_session: Any | None = None,
         stitch_service: Any | None = None,
+        cloud_service: Any | None = None,
+        vault_session: Any | None = None,
     ) -> None:
         self.table = table or catalog()
         self.stdin = stdin or sys.stdin
@@ -212,6 +230,7 @@ class SidecarServer:
         self.recon_engine = recon_engine
         self.webreq_service = webreq_service
         self.hie_service = hie_service or HieService()
+        self.dl_service = dl_service
         self.stitch_service = stitch_service
         self.auth = VaultHub(vault_opener)
         self.vault_session = None
@@ -221,7 +240,9 @@ class SidecarServer:
 
             attach_library(self, library_session)
         self.jobs = JobRegistry(table=self.table, event_sink=self._write_event)
-        self.cloud_service = None
+        self.cloud_service = cloud_service
+        if vault_session is not None:
+            self.vault_session = vault_session
         self._handshaken = False
         self._write_mu = threading.Lock()
         from middleware.src.services.library.lifecycle import register_server
@@ -300,6 +321,18 @@ class SidecarServer:
             return
         self._opened_library_session = True
         attach_library(self, handle)
+
+    def set_vault_session(self, vault_session: Any | None) -> None:
+        """Store the authenticated vault session used by drive sync."""
+        self.vault_session = vault_session
+
+    def _get_cloud_service(self) -> Any:
+        """Return the injected cloud service, or None.
+
+        The sidecar does not open ``cloud_jobs.db`` or construct a provider
+        on its own (Gate B). Tests and the daemon inject a service.
+        """
+        return self.cloud_service
 
     @property
     def handshaken(self) -> bool:
@@ -428,11 +461,11 @@ class SidecarServer:
         if method == "cloud_jobs.preview":
             from middleware.src.sidecar.handlers.cloud_submit import handle_preview
 
-            return handle_preview(self.cloud_service, params)
+            return handle_preview(self._get_cloud_service(), params)
         if method == "cloud_jobs.submit":
             from middleware.src.sidecar.handlers.cloud_submit import handle_submit
 
-            return handle_submit(self.cloud_service, params)
+            return handle_submit(self._get_cloud_service(), params)
         if method == "cloud_offer.prefill":
             return handle_prefill(params)
         return _UNHANDLED
@@ -607,12 +640,13 @@ class SidecarServer:
         stitch_result = self._dispatch_stitch(method, params)
         if stitch_result is not _UNHANDLED:
             return stitch_result
-        if method == "logs.read":
+        if method == "desk.logs_read":
             return handle_logs_read(params)
-        if method == "metadata.describe":
+        if method == "desk.metadata_describe":
             return handle_metadata_describe(params)
-        if method == "dl.inspect":
-            return handle_inspect(params)
+        dl_result = self._dispatch_dl(method, params)
+        if dl_result is not _UNHANDLED:
+            return dl_result
         auth_handler = {
             "auth.status": handle_status,
             "auth.unlock": handle_unlock,
@@ -624,11 +658,53 @@ class SidecarServer:
             return auth_handler(self.auth, params)
         return _UNHANDLED
 
+    def _dispatch_dl(self, method: str, params: dict[str, Any]) -> Any:
+        if method == "dl.inspect":
+            return handle_inspect(params)
+        if method == "dl.train":
+            return handle_train(self._get_dl_service(), params)
+        if method == "dl.status":
+            return handle_dl_status(self._get_dl_service(), params)
+        if method == "dl.cancel":
+            return handle_cancel(self._get_dl_service(), params)
+        if method == "dl.generate":
+            return handle_generate(self._get_dl_service(), params)
+        if method == "dl.evaluate":
+            return handle_evaluate(self._get_dl_service(), params)
+        if method == "dl.infer":
+            return handle_infer(self._get_dl_service(), params)
+        if method == "dl.comfy_status":
+            return handle_comfy_status(self._get_dl_service(), params)
+        if method == "dl.comfy_start":
+            return handle_comfy_start(self._get_dl_service(), params)
+        if method == "dl.comfy_stop":
+            return handle_comfy_stop(self._get_dl_service(), params)
+        if method == "dl.comfy_queue":
+            return handle_comfy_queue(self._get_dl_service(), params)
+        if method == "dl.comfy_run_status":
+            return handle_comfy_run_status(self._get_dl_service(), params)
+        return _UNHANDLED
+
+    def _get_dl_service(self) -> Any:
+        if self.dl_service is None:
+            from middleware.src.services.dl.service import DeepLearningService
+
+            self.dl_service = DeepLearningService()
+        return self.dl_service
+
     def _dispatch_web(self, method: str, params: dict[str, Any]) -> Any:
         if method == "drive_sync.plan":
             return handle_drive_plan(params)
+        if method == "drive_sync.sync":
+            from middleware.src.sidecar.handlers.drive_sync import handle_drive_sync
+
+            return handle_drive_sync(params, getattr(self, "vault_session", None))
         if method == "media_loader.plan":
             return handle_media_plan(params)
+        if method == "media_loader.fetch":
+            from middleware.src.sidecar.handlers.media_loader import handle_media_fetch
+
+            return handle_media_fetch(params)
         return _UNHANDLED
 
     def _handshake(self, params: dict[str, Any]) -> dict[str, Any]:

@@ -1,4 +1,4 @@
-"""logs.read and metadata.describe dispatch without opening a database (#919)."""
+"""desk.logs_read and desk.metadata_describe dispatch without opening a database (#919)."""
 
 from __future__ import annotations
 
@@ -29,13 +29,13 @@ def test_desk_methods_dispatch(tmp_path) -> None:
     )
     assert "desk" in handshake["result"]["capabilities"]
 
-    logs = _request(server, "logs.read", {"path": str(log), "limit": 2}, "logs")
+    logs = _request(server, "desk.logs_read", {"path": str(log), "limit": 2}, "logs")
     assert logs["result"]["lines"] == ["ERROR two", "three"]
     assert logs["result"]["error_count"] == 1
     assert logs["result"]["reason"] == "log is not followed"
     assert logs["result"]["found"] is True
 
-    meta = _request(server, "metadata.describe", {"path": str(note)}, "meta")
+    meta = _request(server, "desk.metadata_describe", {"path": str(note)}, "meta")
     assert meta["result"]["found"] is True
     assert meta["result"]["name"] == "note.txt"
     assert meta["result"]["size"] == 3

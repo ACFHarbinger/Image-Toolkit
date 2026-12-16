@@ -566,7 +566,7 @@ Current pgvector HNSW index likely uses defaults (`m=16`, `ef_construction=64`).
 - Increase `ef_construction=128–200` for better index quality at build time.
 - Tune `hnsw.ef_search=80–100` at query time for the speed-recall tradeoff.
 - Expected improvement: 5–10× search latency for large collections.
-- Reference: [pgvector HNSW tuning guide](https://deepwiki.com/pgvector/pgvector/5.1.4-hnsw-configuration-parameters); [Nerd Level Tech 2026 tuning tutorial](https://nerdleveltech.com/pgvector-hnsw-postgres-18-production-tuning-tutorial)
+- Reference: [pgvector HNSW docs](https://github.com/pgvector/pgvector#hnsw)
 
 **E — Materialized view for tag aggregations**
 Pre-compute common aggregations (image count per tag, most-used tags) as a PostgreSQL materialized view. Refresh on bulk ingest. Replaces slow `GROUP BY` queries in the search tab.

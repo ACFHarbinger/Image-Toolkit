@@ -8,19 +8,18 @@
 |---|---:|---:|---:|---:|
 | `middleware/src/csg/integrations/krita/pykrita/cel_shaded_generator/docker.py` | 1479 | 4 | 9 | 1492 |
 | `middleware/src/stitching/core/pipeline/run_stage.py` | 1107 | 132 | 72 | 1311 |
-| `middleware/src/services/media/gif_upscale/pipeline.py` | 972 | 14 | 30 | 1016 |
+| `middleware/src/services/media/gif_upscale/pipeline.py` | 973 | 14 | 30 | 1017 |
 | `middleware/src/csg/project/service.py` | 856 | 0 | 83 | 939 |
 | `middleware/src/csg/integrations/krita/pykrita/cel_shaded_generator/color_docker.py` | 823 | 5 | 45 | 873 |
 | `middleware/src/services/media/gif_upscale/gpu_schedule.py` | 806 | 13 | 33 | 852 |
 | `gui/src/legacy/asp_gui/helpers/_progress_pipeline.py` | 789 | 39 | 43 | 871 |
 | `middleware/src/core/gpu_lease_arbiter.py` | 783 | 20 | 64 | 867 |
 | `gui/src/legacy/csg_gui/tabs/reference_coloring_tab.py` | 677 | 0 | 146 | 823 |
-| `middleware/src/sidecar/server.py` | 599 | 1 | 16 | 616 |
+| `middleware/src/sidecar/server.py` | 662 | 1 | 21 | 684 |
 | `middleware/src/services/media/gif_upscale/classical/_resize.py` | 597 | 16 | 26 | 639 |
 | `middleware/src/csg/project/model.py` | 593 | 0 | 59 | 652 |
 | `middleware/src/csg/integrations/krita/pykrita/cel_shaded_generator/exercise.py` | 587 | 0 | 10 | 597 |
 | `middleware/src/services/media/gif_upscale/gpu_batch.py` | 585 | 21 | 46 | 652 |
-| `middleware/src/services/media/gif_upscale/encode.py` | 534 | 9 | 35 | 578 |
 | `middleware/src/stitching/alignment/bundle_adjust.py` | 523 | 24 | 61 | 608 |
 | `middleware/src/csg/learning/engine_protocol.py` | 523 | 0 | 3 | 526 |
 | `gui/src/legacy/asp_gui/elements/dialog/seam_diagnostic_dialog.py` | 508 | 41 | 79 | 628 |
@@ -47,6 +46,7 @@
 | `middleware/src/stitching/core/pipeline/session.py` | 443 | 1 | 37 | 481 |
 | `middleware/src/csg/integrations/krita/pykrita/cel_shaded_generator/engine_client.py` | 442 | 0 | 1 | 443 |
 | `gui/src/helpers/core/_queue_extraction_process.py` | 440 | 10 | 32 | 482 |
+| `middleware/src/services/media/gif_upscale/encode.py` | 434 | 7 | 31 | 472 |
 | `gui/src/tabs/models/dl_workspace_host.py` | 434 | 5 | 24 | 463 |
 | `gui/src/tabs/web/reverse_search_tab.py` | 434 | 45 | 21 | 500 |
 | `gui/src/windows/settings/_reset_state.py` | 432 | 16 | 17 | 465 |
@@ -56,4 +56,4 @@
 | `middleware/src/csg/learning/curriculum.py` | 422 | 0 | 10 | 432 |
 | `gui/src/tabs/core/image_extractor_subtab.py` | 418 | 27 | 20 | 465 |
 | `middleware/src/stitching/rendering/compositing/_plate_compositor.py` | 417 | 43 | 54 | 514 |
-| **TOTALS** | **186461** | **9502** | **20480** | **216443** |
+| **TOTALS** | **188212** | **9536** | **20613** | **218361** |
