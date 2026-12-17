@@ -83,7 +83,7 @@ dependencies = [
     "tqdm>=4.67.1",
     "transformers>=5.14.1",
     "webdriver-manager>=4.0.2",
-    "chardet<6.0.0",
+    "chardet<8.0.0",
     "yarl>=1.23.0",
     "albumentations>=2.0.8",
     "pytorch-lightning>=2.6.1",
